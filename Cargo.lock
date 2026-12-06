@@ -5942,7 +5942,9 @@ dependencies = [
  "slint",
  "slint-build",
  "ureq",
+ "ytm-api",
  "ytm-core",
+ "ytm-player",
 ]
 
 [[package]]

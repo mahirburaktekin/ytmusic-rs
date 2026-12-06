@@ -21,6 +21,8 @@ femtovg = ["slint/renderer-femtovg"]
 
 [dependencies]
 ytm-core.workspace = true
+ytm-api.workspace = true
+ytm-player.workspace = true
 log.workspace = true
 crossbeam-channel.workspace = true
 # Slint: winit backend only, femtovg (GL) renderer by default plus the

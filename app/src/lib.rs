@@ -9,6 +9,7 @@ mod bridge;
 mod controller;
 mod convert;
 pub mod mock;
+pub mod real;
 mod thumbs;
 
 use slint::ComponentHandle;
