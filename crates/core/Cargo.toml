@@ -1,0 +1,13 @@
+[package]
+name = "ytm-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared models, queue logic and message types for ytmusic-rs"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

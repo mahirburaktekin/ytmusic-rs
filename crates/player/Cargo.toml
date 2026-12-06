@@ -1,0 +1,8 @@
+[package]
+name = "ytm-player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ytm-core.workspace = true

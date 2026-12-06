@@ -1,0 +1,123 @@
+//! Message types between the UI thread and the background workers.
+//!
+//! The UI never blocks: it sends a [`Request`] (tagged with an id) to the
+//! service worker and a [`PlayerCommand`] to the audio thread, and receives
+//! [`Response`]s and [`PlayerEvent`]s back over channels.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::*;
+
+pub type RequestId = u64;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Request {
+    Home { continuation: Option<String> },
+    /// Home feed filtered by a mood chip.
+    HomeChip { params: String },
+    Search { query: String, filter: SearchFilter },
+    SearchSuggestions { query: String },
+    Album { browse_id: String },
+    Artist { browse_id: String },
+    Playlist { id: String, continuation: Option<String> },
+    /// Radio / up-next for a track (optionally inside a playlist).
+    WatchPlaylist { video_id: Option<String>, playlist_id: Option<String>, radio: bool },
+    Lyrics { browse_id: String },
+    Related { browse_id: String },
+    MoodCategories,
+    MoodPlaylists { params: String },
+    Charts { country: Option<String> },
+    NewReleases,
+    Explore,
+    // --- requires sign-in ---
+    Account,
+    LibraryPlaylists,
+    LibrarySongs,
+    LibraryAlbums,
+    LibraryArtists,
+    LikedSongs,
+    History,
+    Rate { video_id: String, status: LikeStatus },
+    CreatePlaylist { title: String, description: String, video_ids: Vec<String> },
+    AddToPlaylist { playlist_id: String, video_ids: Vec<String> },
+    RemoveFromPlaylist { playlist_id: String, tracks: Vec<Track> },
+    DeletePlaylist { playlist_id: String },
+    Subscribe { channel_id: String, subscribe: bool },
+    // --- playback ---
+    /// Resolve a playable audio url for a track.
+    Stream { video_id: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Response {
+    Home(HomeFeed),
+    Search(SearchResults),
+    SearchSuggestions(Vec<String>),
+    Album(Album),
+    Artist(Artist),
+    Playlist(Playlist),
+    WatchPlaylist(WatchPlaylist),
+    Lyrics(Option<Lyrics>),
+    Related(Vec<Shelf>),
+    MoodCategories(Vec<(String, Vec<MoodChip>)>),
+    Shelves(Vec<Shelf>),
+    Account(Option<UserAccount>),
+    Playlists(Vec<PlaylistSummary>),
+    Tracks(Vec<Track>),
+    Albums(Vec<AlbumSummary>),
+    Artists(Vec<ArtistSummary>),
+    /// Generic success for mutations; carries a new id when one was created.
+    Done { created_id: Option<String> },
+    Stream { video_id: String, info: StreamInfo },
+    Error { message: String },
+}
+
+/// A request plus the id the UI uses to match the response.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Envelope<T> {
+    pub id: RequestId,
+    pub body: T,
+}
+
+// ---------------------------------------------------------------- player
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerCommand {
+    /// Start streaming `url` (http(s) or a local file path). Replaces the current source.
+    Load { url: String, content_length: Option<u64>, autoplay: bool },
+    /// Fetch `url` in the background so the next `Load` of it starts instantly.
+    Preload { url: String, content_length: Option<u64> },
+    Play,
+    Pause,
+    TogglePause,
+    Stop,
+    Seek(Duration),
+    /// 0.0 ..= 1.0
+    SetVolume(f32),
+    Shutdown,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlaybackState {
+    #[default]
+    Stopped,
+    Loading,
+    Playing,
+    Paused,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerEvent {
+    State(PlaybackState),
+    /// Sent about 4 times per second while playing.
+    Position { position: Duration, duration: Option<Duration> },
+    /// Download progress of the current source, 0.0 ..= 1.0.
+    Buffered(f32),
+    /// Normalised peak levels (0..=1) of the current track, for the waveform.
+    Waveform(Vec<f32>),
+    /// The current track played to the end.
+    Ended,
+    Error(String),
+}
