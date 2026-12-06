@@ -245,6 +245,20 @@ mod tests {
     }
 
     #[test]
+    fn falls_back_to_yt_dlp_when_direct_fails() {
+        let r = StreamResolver::new(Some("/nonexistent/yt-dlp".into()));
+        let direct = |_: &str| -> Result<StreamInfo, ApiError> { Err(ApiError::Status(403)) };
+        // the fallback was tried: it fails only because yt-dlp is absent here
+        assert!(matches!(r.resolve("dQw4w9WgXcQ", Some(&direct)), Err(ApiError::YtDlpMissing)));
+        let ok = |_: &str| -> Result<StreamInfo, ApiError> {
+            Ok(StreamInfo { url: "https://x/?expire=9999999999".into(), expires_at: Some(9_999_999_999), ..Default::default() })
+        };
+        assert_eq!(r.resolve("dQw4w9WgXcQ", Some(&ok)).unwrap().url, "https://x/?expire=9999999999");
+        // now cached: no resolver needed
+        assert!(r.resolve("dQw4w9WgXcQ", Some(&direct)).is_ok());
+    }
+
+    #[test]
     fn rejects_weird_ids() {
         let r = StreamResolver::new(Some("/nonexistent/yt-dlp".into()));
         assert!(matches!(

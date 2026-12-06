@@ -109,8 +109,11 @@ impl Http {
             "hl": self.cfg.language,
             "gl": self.cfg.region,
         });
-        if let Some(v) = self.visitor_data.lock().ok().and_then(|g| g.clone()) {
-            client["visitorData"] = Value::String(v);
+        // A visitor id belongs to a signed-out session: never mix it with the cookie.
+        if !self.is_authenticated() {
+            if let Some(v) = self.visitor() {
+                client["visitorData"] = Value::String(v);
+            }
         }
         json!({ "client": client, "user": {} })
     }
@@ -203,9 +206,33 @@ impl Http {
         if !(200..300).contains(&status) {
             return Err(ApiError::Status(status));
         }
-        let v: Value = serde_json::from_str(&text)?;
-        self.remember_visitor(&v);
-        Ok(v)
+        // Do not remember this response's visitorData: it belongs to another
+        // client and would break the music session.
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    /// True when `url` answers a 1-byte range request with `user_agent`
+    /// (googlevideo urls of some clients 403 for other user agents).
+    pub(crate) fn probe(&self, url: &str, user_agent: &str) -> bool {
+        match self
+            .agent
+            .get(url)
+            .header("User-Agent", user_agent)
+            .header("Range", "bytes=0-0")
+            .call()
+        {
+            Ok(r) => {
+                let s = r.status().as_u16();
+                if !(200..300).contains(&s) {
+                    log::warn!("stream probe: HTTP {s}");
+                }
+                (200..300).contains(&s)
+            }
+            Err(e) => {
+                log::warn!("stream probe failed: {e}");
+                false
+            }
+        }
     }
 
     fn remember_visitor(&self, v: &Value) {
@@ -282,6 +309,15 @@ mod tests {
             h,
             "SAPISIDHASH 1700000000_2f3ec011e870f3fbd0238c090c2062c208cead32"
         );
+    }
+
+    #[test]
+    fn signed_in_context_has_no_visitor_id() {
+        let http = Http::new(Config { cookie: Some("SAPISID=abc; SID=x".into()), ..Default::default() }).unwrap();
+        *http.visitor_data.lock().unwrap() = Some("vr-visitor".into());
+        assert!(http.context(ClientKind::WebRemix)["client"].get("visitorData").is_none());
+        http.set_cookie(None).unwrap();
+        assert_eq!(http.context(ClientKind::WebRemix)["client"]["visitorData"], "vr-visitor");
     }
 
     #[test]

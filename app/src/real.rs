@@ -17,7 +17,7 @@ pub fn spawn_real() -> Result<Backend, String> {
     let mut api = ytm_api::YtMusic::new(cfg).map_err(|e| e.to_string())?;
     if let Some(dir) = crate::config::dir() {
         let _ = std::fs::create_dir_all(&dir);
-        api = api.with_stream_cache(dir.join("streams.json"));
+        api = api.with_stream_cache(dir.join("streams-v2.json"));
     }
     let api = Arc::new(api);
 

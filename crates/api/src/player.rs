@@ -76,7 +76,12 @@ pub(crate) fn request_body(c: &PlayerClient, video_id: &str, hl: &str, gl: &str,
     })
 }
 
-/// Resolve `video_id` with each client in turn; the first playable answer wins.
+/// User-Agent the audio engine downloads with (ytm-player's default).
+pub(crate) const DOWNLOAD_UA: &str =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/// Resolve `video_id` with each client in turn; the first answer whose url
+/// really downloads (checked with a 1-byte request) wins.
 pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
     let mut last = ApiError::Parse("no player client tried".into());
     for c in CLIENTS {
@@ -91,6 +96,10 @@ pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, 
             ])
             .and_then(|v| parse_player_response(&v));
         match res {
+            Ok(info) if !http.probe(&info.url, DOWNLOAD_UA) => {
+                log::warn!("{} url for {video_id} is not downloadable", c.name);
+                last = ApiError::Parse(format!("{} url not downloadable", c.name));
+            }
             Ok(info) => {
                 log::info!("{} resolved {video_id} in {} ms", c.name, t0.elapsed().as_millis());
                 return Ok(info);
