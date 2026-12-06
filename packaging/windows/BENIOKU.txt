@@ -1,0 +1,15 @@
+ytmusic-rs - Windows
+====================
+
+1. Zip'i bir klasöre çıkar.
+2. ytmusic-rs.exe'ye çift tıkla.
+
+yt-dlp.exe aynı klasörde olmalı: şarkıların ses adresini o alır.
+YouTube zaman zaman değişiklik yapar. Şarkılar çalmazsa yt-dlp'yi
+güncelle: bu klasörde bir terminal açıp "yt-dlp.exe -U" yaz.
+
+Google hesabıyla giriş: sağ üstteki ayarlar simgesi > tarayıcını seç
+(Firefox en sorunsuzu) ya da Cookie başlığını yapıştır. Şifren hiçbir
+yerde saklanmaz.
+
+Ayarlar ve oturum: %APPDATA%\ytmusic-rs

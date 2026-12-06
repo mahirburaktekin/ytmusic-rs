@@ -16,7 +16,8 @@ pub const FORMAT: &str = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio";
 /// Urls are dropped from the cache this many seconds before they expire.
 const EXPIRY_MARGIN: u64 = 120;
 
-/// Locate the yt-dlp executable: configured path, else `PATH`.
+/// Locate the yt-dlp executable: configured path, else next to our own
+/// executable (the Windows zip ships it there), else `PATH`.
 pub fn find_yt_dlp(configured: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = configured {
         return p.is_file().then(|| p.to_path_buf());
@@ -26,8 +27,13 @@ pub fn find_yt_dlp(configured: Option<&Path>) -> Option<PathBuf> {
     } else {
         &["yt-dlp"]
     };
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    let own_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    let path_dirs = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default();
+    own_dir
+        .into_iter()
+        .chain(path_dirs)
         .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
         .find(|p| p.is_file())
 }

@@ -1,0 +1,55 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build (release)
+        run: cargo build --release -p ytmusic-rs
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/ytmusic-rs.exe dist/
+          Copy-Item packaging/windows/BENIOKU.txt dist/
+          Invoke-WebRequest -Uri https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile dist/yt-dlp.exe
+          Compress-Archive -Path dist/* -DestinationPath ytmusic-rs-windows-x64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytmusic-rs-windows-x64
+          path: ytmusic-rs-windows-x64.zip
+
+      - name: Publish "latest" release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>$null
+          $LASTEXITCODE = 0
+          gh release create latest ytmusic-rs-windows-x64.zip `
+            --title "Son sürüm (main)" `
+            --notes "main dalının son hali, otomatik derlendi: ${{ github.sha }}" `
+            --prerelease --target ${{ github.sha }}
