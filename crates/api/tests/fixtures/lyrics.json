@@ -1,0 +1,30 @@
+{
+ "responseContext": {
+  "visitorData": "CgtWaXNpdG9yRGF0YQ%3D%3D",
+  "serviceTrackingParams": []
+ },
+ "contents": {
+  "sectionListRenderer": {
+   "contents": [
+    {
+     "musicDescriptionShelfRenderer": {
+      "description": {
+       "runs": [
+        {
+         "text": "Satır bir\nSatır iki\nSatır üç"
+        }
+       ]
+      },
+      "footer": {
+       "runs": [
+        {
+         "text": "Kaynak: LyricFind"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

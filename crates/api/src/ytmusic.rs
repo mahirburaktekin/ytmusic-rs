@@ -1,0 +1,532 @@
+//! The public [`YtMusic`] client: one method per page / action.
+
+use serde_json::{json, Value};
+use ytm_core::*;
+
+use crate::client::{ClientKind, Config, Http};
+use crate::error::ApiError;
+use crate::nav::{arr, find_all};
+use crate::parse::{self, common::*};
+use crate::stream::StreamResolver;
+
+/// Maximum number of continuation pages fetched for library lists.
+const MAX_LIBRARY_PAGES: usize = 20;
+
+/// Blocking YouTube Music client. `Send + Sync`; share it with `Arc`.
+pub struct YtMusic {
+    http: Http,
+    streams: StreamResolver,
+}
+
+impl YtMusic {
+    /// Create a client. Fails only if a cookie is given that has no `SAPISID`.
+    pub fn new(cfg: Config) -> Result<Self, ApiError> {
+        let streams = StreamResolver::new(cfg.yt_dlp_path.clone());
+        Ok(YtMusic {
+            http: Http::new(cfg)?,
+            streams,
+        })
+    }
+
+    /// True when a signed-in cookie was configured.
+    pub fn is_authenticated(&self) -> bool {
+        self.http.is_authenticated()
+    }
+
+    fn browse(&self, body: Value) -> Result<Value, ApiError> {
+        self.http.post("browse", body, "")
+    }
+
+    // ------------------------------------------------------------ browsing
+
+    /// Home feed; pass the previous page's `continuation` to load more shelves.
+    pub fn home(&self, continuation: Option<&str>) -> Result<HomeFeed, ApiError> {
+        let body = json!({"browseId": "FEmusic_home"});
+        let resp = match continuation {
+            Some(c) => self.http.post("browse", body, &continuation_query(c))?,
+            None => self.browse(body)?,
+        };
+        Ok(parse::home::parse_home(&resp))
+    }
+
+    /// Home feed filtered by a mood chip (`MoodChip::params`).
+    pub fn home_chip(&self, params: &str) -> Result<HomeFeed, ApiError> {
+        let resp = self.browse(json!({"browseId": "FEmusic_home", "params": params}))?;
+        Ok(parse::home::parse_home(&resp))
+    }
+
+    /// Search. `SearchFilter::All` returns the mixed page with a top result.
+    pub fn search(&self, query: &str, filter: SearchFilter) -> Result<SearchResults, ApiError> {
+        let mut body = json!({"query": query});
+        if let Some(p) = parse::search::filter_params(filter) {
+            body["params"] = json!(p);
+        }
+        let resp = self.http.post("search", body, "")?;
+        Ok(parse::search::parse_search(&resp))
+    }
+
+    /// Autocomplete suggestions for a partial query.
+    pub fn search_suggestions(&self, query: &str) -> Result<Vec<String>, ApiError> {
+        let resp = self
+            .http
+            .post("music/get_search_suggestions", json!({"input": query}), "")?;
+        Ok(parse::search::parse_suggestions(&resp))
+    }
+
+    /// Album page (`MPREb_...`).
+    pub fn album(&self, browse_id: &str) -> Result<Album, ApiError> {
+        let resp = self.browse(json!({"browseId": browse_id}))?;
+        parse::album::parse_album(browse_id, &resp)
+            .ok_or_else(|| ApiError::Parse("album header not found".into()))
+    }
+
+    /// Artist page (`UC...`; an `MPLA` prefix is stripped).
+    pub fn artist(&self, browse_id: &str) -> Result<Artist, ApiError> {
+        let id = browse_id.strip_prefix("MPLA").unwrap_or(browse_id);
+        let resp = self.browse(json!({"browseId": id}))?;
+        parse::artist::parse_artist(id, &resp)
+            .ok_or_else(|| ApiError::Parse("artist header not found".into()))
+    }
+
+    /// Playlist page (id with or without `VL`). With `continuation`, only the
+    /// next batch of tracks (and the next token) is returned.
+    pub fn playlist(&self, id: &str, continuation: Option<&str>) -> Result<Playlist, ApiError> {
+        let id = playlist_id_from_browse(id);
+        let resp = match continuation {
+            Some(c) => self.browse(json!({"continuation": c}))?,
+            None => self.browse(json!({"browseId": format!("VL{id}")}))?,
+        };
+        Ok(parse::playlist::parse_playlist(&id, &resp))
+    }
+
+    /// Up-next queue for a track and/or playlist; `radio` starts a radio station.
+    pub fn watch_playlist(
+        &self,
+        video_id: Option<&str>,
+        playlist_id: Option<&str>,
+        radio: bool,
+    ) -> Result<WatchPlaylist, ApiError> {
+        if video_id.is_none() && playlist_id.is_none() {
+            return Err(ApiError::InvalidArgument(
+                "need a video id or a playlist id".into(),
+            ));
+        }
+        let mut body = json!({
+            "enablePersistentPlaylistPanel": true,
+            "isAudioOnly": true,
+            "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
+        });
+        let mut pid = playlist_id.map(playlist_id_from_browse);
+        if let Some(v) = video_id {
+            body["videoId"] = json!(v);
+            if pid.is_none() {
+                pid = Some(format!("RDAMVM{v}"));
+            }
+            if !radio {
+                body["watchEndpointMusicSupportedConfigs"] = json!({"watchEndpointMusicConfig": {
+                    "hasPersistentPlaylistPanel": true, "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}});
+            }
+        }
+        if let Some(p) = pid {
+            body["playlistId"] = json!(p);
+        }
+        if radio {
+            body["params"] = json!("wAEB");
+        }
+        let resp = self.http.post("next", body, "")?;
+        Ok(parse::watch::parse_watch(&resp))
+    }
+
+    /// Lyrics for a `MPLYt...` browse id (from [`WatchPlaylist::lyrics_browse_id`]).
+    /// Time-synced lines are returned when YouTube has them.
+    pub fn lyrics(&self, browse_id: &str) -> Result<Option<Lyrics>, ApiError> {
+        let body = json!({"browseId": browse_id});
+        match self
+            .http
+            .post_as(ClientKind::AndroidMusic, "browse", body.clone(), "")
+        {
+            Ok(resp) => {
+                if let Some(l) =
+                    parse::lyrics::parse_timed(&resp).or_else(|| parse::lyrics::parse_plain(&resp))
+                {
+                    return Ok(Some(l));
+                }
+            }
+            Err(e) => log::debug!("timed lyrics unavailable: {e}"),
+        }
+        let resp = self.browse(body)?;
+        Ok(parse::lyrics::parse_plain(&resp))
+    }
+
+    /// "Related" tab of a track (`MPTRt...` browse id).
+    pub fn related(&self, browse_id: &str) -> Result<Vec<Shelf>, ApiError> {
+        Ok(browse_shelves(
+            &self.browse(json!({"browseId": browse_id}))?,
+        ))
+    }
+
+    /// Mood & genre categories, grouped by section title.
+    pub fn mood_categories(&self) -> Result<Vec<(String, Vec<MoodChip>)>, ApiError> {
+        let resp = self.browse(json!({"browseId": "FEmusic_moods_and_genres"}))?;
+        Ok(parse::library::parse_mood_categories(&resp))
+    }
+
+    /// Playlists of a mood / genre category.
+    pub fn mood_playlists(&self, params: &str) -> Result<Vec<Shelf>, ApiError> {
+        let resp = self
+            .browse(json!({"browseId": "FEmusic_moods_and_genres_category", "params": params}))?;
+        Ok(browse_shelves(&resp))
+    }
+
+    /// Charts for a country code (`None` = global, "ZZ").
+    pub fn charts(&self, country: Option<&str>) -> Result<Vec<Shelf>, ApiError> {
+        let country = country.unwrap_or("ZZ");
+        let resp = self.browse(
+            json!({"browseId": "FEmusic_charts", "formData": {"selectedValues": [country]}}),
+        )?;
+        Ok(browse_shelves(&resp))
+    }
+
+    /// New albums & singles and new music videos.
+    pub fn new_releases(&self) -> Result<Vec<Shelf>, ApiError> {
+        Ok(browse_shelves(
+            &self.browse(json!({"browseId": "FEmusic_new_releases"}))?,
+        ))
+    }
+
+    /// The "Explore" page.
+    pub fn explore(&self) -> Result<Vec<Shelf>, ApiError> {
+        Ok(browse_shelves(
+            &self.browse(json!({"browseId": "FEmusic_explore"}))?,
+        ))
+    }
+
+    // ------------------------------------------------------------ signed-in
+
+    /// Signed-in account name and avatar.
+    pub fn account(&self) -> Result<Option<UserAccount>, ApiError> {
+        self.http.require_auth()?;
+        let resp = self.http.post("account/account_menu", json!({}), "")?;
+        Ok(parse::library::parse_account(&resp))
+    }
+
+    /// Browse a library page and follow its continuations.
+    fn library_all(&self, browse_id: &str) -> Result<Vec<ShelfItem>, ApiError> {
+        self.http.require_auth()?;
+        let body = json!({"browseId": browse_id});
+        let resp = self.browse(body.clone())?;
+        let mut items = parse::library::library_items(&resp);
+        let mut token = first_continuation(&resp);
+        let mut pages = 1;
+        while let Some(t) = token.take() {
+            if pages >= MAX_LIBRARY_PAGES {
+                break;
+            }
+            pages += 1;
+            let resp = self
+                .http
+                .post("browse", body.clone(), &continuation_query(&t))?;
+            let more = parse::library::library_continuation_items(&resp);
+            if more.is_empty() {
+                break;
+            }
+            items.extend(more);
+            token = nav!(&resp, "continuationContents")
+                .and_then(|c| c.as_object())
+                .and_then(|o| o.values().find_map(next_continuation));
+        }
+        Ok(items)
+    }
+
+    /// Playlists saved in / created by the signed-in user.
+    pub fn library_playlists(&self) -> Result<Vec<PlaylistSummary>, ApiError> {
+        Ok(parse::library::playlists(
+            self.library_all("FEmusic_liked_playlists")?,
+        ))
+    }
+
+    /// Songs in the library.
+    pub fn library_songs(&self) -> Result<Vec<Track>, ApiError> {
+        Ok(parse::library::tracks(
+            self.library_all("FEmusic_liked_videos")?,
+        ))
+    }
+
+    /// Albums in the library.
+    pub fn library_albums(&self) -> Result<Vec<AlbumSummary>, ApiError> {
+        Ok(parse::library::albums(
+            self.library_all("FEmusic_liked_albums")?,
+        ))
+    }
+
+    /// Artists of songs in the library.
+    pub fn library_artists(&self) -> Result<Vec<ArtistSummary>, ApiError> {
+        Ok(parse::library::artists(
+            self.library_all("FEmusic_library_corpus_track_artists")?,
+        ))
+    }
+
+    /// The "Liked music" playlist (`LM`); load more with [`YtMusic::playlist`]`("LM", token)`.
+    pub fn liked_songs(&self) -> Result<Playlist, ApiError> {
+        self.http.require_auth()?;
+        self.playlist("LM", None)
+    }
+
+    /// Recently played tracks.
+    pub fn history(&self) -> Result<Vec<Track>, ApiError> {
+        self.http.require_auth()?;
+        let resp = self.browse(json!({"browseId": "FEmusic_history"}))?;
+        Ok(parse::library::tracks(parse::library::library_items(&resp)))
+    }
+
+    /// Like / dislike / clear rating of a track.
+    pub fn rate(&self, video_id: &str, status: LikeStatus) -> Result<(), ApiError> {
+        self.http.require_auth()?;
+        let ep = match status {
+            LikeStatus::Like => "like/like",
+            LikeStatus::Dislike => "like/dislike",
+            LikeStatus::Indifferent => "like/removelike",
+        };
+        self.http
+            .post(ep, json!({"target": {"videoId": video_id}}), "")?;
+        Ok(())
+    }
+
+    /// Create a private playlist, optionally with initial tracks. Returns its id.
+    pub fn create_playlist(
+        &self,
+        title: &str,
+        description: &str,
+        video_ids: &[String],
+    ) -> Result<String, ApiError> {
+        self.http.require_auth()?;
+        if title.contains(['<', '>']) {
+            return Err(ApiError::InvalidArgument(
+                "title must not contain < or >".into(),
+            ));
+        }
+        let mut body =
+            json!({"title": title, "description": description, "privacyStatus": "PRIVATE"});
+        if !video_ids.is_empty() {
+            body["videoIds"] = json!(video_ids);
+        }
+        let resp = self.http.post("playlist/create", body, "")?;
+        nav_str!(&resp, "playlistId").ok_or_else(|| ApiError::Rejected(status_of(&resp)))
+    }
+
+    /// Append tracks to a playlist.
+    pub fn add_to_playlist(&self, playlist_id: &str, video_ids: &[String]) -> Result<(), ApiError> {
+        self.http.require_auth()?;
+        let actions: Vec<Value> = video_ids
+            .iter()
+            .map(|v| json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": v}))
+            .collect();
+        self.edit_playlist(playlist_id, actions)
+    }
+
+    /// Remove tracks (they need `set_video_id`, i.e. come from the playlist itself).
+    pub fn remove_from_playlist(
+        &self,
+        playlist_id: &str,
+        tracks: &[Track],
+    ) -> Result<(), ApiError> {
+        self.http.require_auth()?;
+        let actions: Vec<Value> = tracks
+            .iter()
+            .filter_map(|t| {
+                let s = t.set_video_id.as_ref()?;
+                Some(json!({"action": "ACTION_REMOVE_VIDEO", "setVideoId": s, "removedVideoId": t.video_id}))
+            })
+            .collect();
+        if actions.is_empty() {
+            return Err(ApiError::InvalidArgument(
+                "tracks have no set_video_id (not from an owned playlist)".into(),
+            ));
+        }
+        self.edit_playlist(playlist_id, actions)
+    }
+
+    fn edit_playlist(&self, playlist_id: &str, actions: Vec<Value>) -> Result<(), ApiError> {
+        if actions.is_empty() {
+            return Ok(());
+        }
+        let body = json!({"playlistId": playlist_id_from_browse(playlist_id), "actions": actions});
+        let resp = self.http.post("browse/edit_playlist", body, "")?;
+        check_status(&resp)
+    }
+
+    /// Delete an owned playlist.
+    pub fn delete_playlist(&self, playlist_id: &str) -> Result<(), ApiError> {
+        self.http.require_auth()?;
+        let resp = self.http.post(
+            "playlist/delete",
+            json!({"playlistId": playlist_id_from_browse(playlist_id)}),
+            "",
+        )?;
+        check_status(&resp)
+    }
+
+    /// Subscribe to (or unsubscribe from) an artist channel.
+    pub fn subscribe(&self, channel_id: &str, subscribe: bool) -> Result<(), ApiError> {
+        self.http.require_auth()?;
+        let ep = if subscribe {
+            "subscription/subscribe"
+        } else {
+            "subscription/unsubscribe"
+        };
+        self.http
+            .post(ep, json!({"channelIds": [channel_id]}), "")?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ playback
+
+    /// Resolve a playable audio url via yt-dlp (cached until shortly before it expires).
+    pub fn stream(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
+        self.streams.resolve(video_id)
+    }
+
+    // ------------------------------------------------------------ dispatch
+
+    /// Run any core [`Request`]; errors become [`Response::Error`].
+    pub fn handle(&self, req: Request) -> Response {
+        self.try_handle(req).unwrap_or_else(|e| Response::Error {
+            message: e.to_string(),
+        })
+    }
+
+    fn try_handle(&self, req: Request) -> Result<Response, ApiError> {
+        use Request as Q;
+        use Response as R;
+        let done = |_: ()| R::Done { created_id: None };
+        Ok(match req {
+            Q::Home { continuation } => R::Home(self.home(continuation.as_deref())?),
+            Q::HomeChip { params } => R::Home(self.home_chip(&params)?),
+            Q::Search { query, filter } => R::Search(self.search(&query, filter)?),
+            Q::SearchSuggestions { query } => {
+                R::SearchSuggestions(self.search_suggestions(&query)?)
+            }
+            Q::Album { browse_id } => R::Album(self.album(&browse_id)?),
+            Q::Artist { browse_id } => R::Artist(self.artist(&browse_id)?),
+            Q::Playlist { id, continuation } => {
+                R::Playlist(self.playlist(&id, continuation.as_deref())?)
+            }
+            Q::WatchPlaylist {
+                video_id,
+                playlist_id,
+                radio,
+            } => R::WatchPlaylist(self.watch_playlist(
+                video_id.as_deref(),
+                playlist_id.as_deref(),
+                radio,
+            )?),
+            Q::Lyrics { browse_id } => R::Lyrics(self.lyrics(&browse_id)?),
+            Q::Related { browse_id } => R::Related(self.related(&browse_id)?),
+            Q::MoodCategories => R::MoodCategories(self.mood_categories()?),
+            Q::MoodPlaylists { params } => R::Shelves(self.mood_playlists(&params)?),
+            Q::Charts { country } => R::Shelves(self.charts(country.as_deref())?),
+            Q::NewReleases => R::Shelves(self.new_releases()?),
+            Q::Explore => R::Shelves(self.explore()?),
+            Q::Account => R::Account(self.account()?),
+            Q::LibraryPlaylists => R::Playlists(self.library_playlists()?),
+            Q::LibrarySongs => R::Tracks(self.library_songs()?),
+            Q::LibraryAlbums => R::Albums(self.library_albums()?),
+            Q::LibraryArtists => R::Artists(self.library_artists()?),
+            Q::LikedSongs => R::Playlist(self.liked_songs()?),
+            Q::History => R::Tracks(self.history()?),
+            Q::Rate { video_id, status } => done(self.rate(&video_id, status)?),
+            Q::CreatePlaylist {
+                title,
+                description,
+                video_ids,
+            } => R::Done {
+                created_id: Some(self.create_playlist(&title, &description, &video_ids)?),
+            },
+            Q::AddToPlaylist {
+                playlist_id,
+                video_ids,
+            } => done(self.add_to_playlist(&playlist_id, &video_ids)?),
+            Q::RemoveFromPlaylist {
+                playlist_id,
+                tracks,
+            } => done(self.remove_from_playlist(&playlist_id, &tracks)?),
+            Q::DeletePlaylist { playlist_id } => done(self.delete_playlist(&playlist_id)?),
+            Q::Subscribe {
+                channel_id,
+                subscribe,
+            } => done(self.subscribe(&channel_id, subscribe)?),
+            Q::Stream { video_id } => {
+                let info = self.stream(&video_id)?;
+                R::Stream { video_id, info }
+            }
+        })
+    }
+}
+
+/// First old-style continuation token of any grid / shelf in a response.
+fn first_continuation(resp: &Value) -> Option<String> {
+    let root = resp.get("contents")?;
+    ["gridRenderer", "musicShelfRenderer"].iter().find_map(|k| {
+        let mut found = Vec::new();
+        find_all(root, k, &mut found);
+        found.into_iter().find_map(|r| {
+            next_continuation(r)
+                .or_else(|| item_continuation(arr(r.get("contents").or_else(|| r.get("items")))))
+        })
+    })
+}
+
+fn status_of(resp: &Value) -> String {
+    nav_str!(resp, "status").unwrap_or_else(|| "unexpected response".into())
+}
+
+fn check_status(resp: &Value) -> Result<(), ApiError> {
+    match resp.get("status").and_then(Value::as_str) {
+        Some(s) if !s.contains("SUCCEEDED") => Err(ApiError::Rejected(s.to_string())),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_methods_need_cookie() {
+        let yt = YtMusic::new(Config::default()).unwrap();
+        assert!(!yt.is_authenticated());
+        assert!(matches!(yt.account(), Err(ApiError::NotAuthenticated)));
+        assert!(matches!(
+            yt.library_songs(),
+            Err(ApiError::NotAuthenticated)
+        ));
+        assert!(matches!(
+            yt.rate("x", LikeStatus::Like),
+            Err(ApiError::NotAuthenticated)
+        ));
+        match yt.handle(Request::LikedSongs) {
+            Response::Error { message } => assert!(message.contains("sign")),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            yt.watch_playlist(None, None, false),
+            Err(ApiError::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
+    fn edit_status() {
+        assert!(check_status(&json!({"status": "STATUS_SUCCEEDED"})).is_ok());
+        assert!(check_status(&json!({})).is_ok());
+        assert!(matches!(
+            check_status(&json!({"status": "STATUS_FAILED"})),
+            Err(ApiError::Rejected(_))
+        ));
+    }
+
+    #[test]
+    fn is_send_sync() {
+        fn assert_ss<T: Send + Sync>() {}
+        assert_ss::<YtMusic>();
+    }
+}

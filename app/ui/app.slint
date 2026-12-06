@@ -1,0 +1,238 @@
+// Main window: warm taupe backdrop, glass sidebar, white card, floating player.
+import "../fonts/Poppins-Light.ttf";
+import "../fonts/Poppins-Regular.ttf";
+import "../fonts/Poppins-Medium.ttf";
+import "../fonts/Poppins-SemiBold.ttf";
+import "../fonts/Poppins-Bold.ttf";
+
+import { Theme, App, Src, Icons, Icon } from "theme.slint";
+import { Sidebar } from "sidebar.slint";
+import { TopBar } from "topbar.slint";
+import { HomeView } from "home.slint";
+import { SearchView } from "search.slint";
+import { CollectionView, ArtistView, TrackListView, GridView, ShelvesView, InfoView } from "pages.slint";
+import { NowPlaying } from "now_playing.slint";
+import { PlayerBar } from "player_bar.slint";
+
+export { Theme, App, Src }
+
+component MenuPopup inherits PopupWindow {
+    width: 220px;
+    height: App.menu-items.length * 40px + 12px;
+    Rectangle {
+        border-radius: 14px;
+        background: #ffffff;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: #28221e40;
+        for item[i] in App.menu-items: Rectangle {
+            x: 6px;
+            y: 6px + i * 40px;
+            width: parent.width - 12px;
+            height: 40px;
+            border-radius: 10px;
+            background: ta.has-hover ? Theme.light : transparent;
+            Text {
+                x: 12px;
+                text: item;
+                font-size: 14px;
+                color: Theme.ink;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    App.menu-action(i);
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <image> backdrop;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+
+    title: "ytmusic-rs";
+    preferred-width: 1440px;
+    preferred-height: 960px;
+    min-width: 1100px;
+    min-height: 720px;
+    default-font-family: "Poppins";
+    background: #b5a9a4;
+
+    property <length> pad-y: min(40px, root.height * 0.042);
+    property <length> cw: min(1280px, root.width) - 56px;
+    property <length> cx: (root.width - cw) / 2;
+    property <length> bar-h: 72px;
+    property <length> row-h: root.height - 2 * pad-y - 24px - bar-h;
+    property <int> view: App.view;
+    property <int> menu-tick: App.menu-tick;
+
+    changed view => {
+        if view != 1 {
+            keys.focus();
+        }
+    }
+    changed menu-tick => {
+        menu.show();
+    }
+    init => {
+        keys.focus();
+    }
+
+    // soft radial light, pre-rendered (blurred) in Rust: src/backdrop.rs
+    Image {
+        width: root.width;
+        height: root.height;
+        source: root.backdrop;
+        image-fit: fill;
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && (event.text == "f" || event.text == "F") {
+                App.open-search();
+                return accept;
+            }
+            if event.text == " " {
+                App.play-pause();
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                App.seek-relative(-5);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                App.seek-relative(5);
+                return accept;
+            }
+            if event.text == Key.Escape {
+                self.focus();
+                return accept;
+            }
+            if event.modifiers.alt && event.text == Key.LeftArrow {
+                App.back();
+                return accept;
+            }
+            reject
+        }
+
+        Sidebar {
+            x: root.cx;
+            y: root.pad-y;
+            width: 310px;
+            height: root.row-h;
+        }
+
+        // the big white card overlaps the sidebar by 46px
+        Rectangle {
+            x: root.cx + 310px - 46px;
+            y: root.pad-y;
+            width: root.cw - 310px + 46px;
+            height: root.row-h;
+            border-radius: 28px;
+            background: Theme.card;
+            drop-shadow-offset-y: 30px;
+            drop-shadow-blur: 80px;
+            drop-shadow-color: #28221e2e;
+
+            VerticalLayout {
+                padding: 30px;
+                spacing: 24px;
+                TopBar {
+                    avatar: root.avatar;
+                    has-avatar: root.has-avatar;
+                }
+
+                HorizontalLayout {
+                    spacing: 24px;
+                    content := Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 380px;
+                        if App.view == 0: HomeView {
+                            width: content.width;
+                            height: content.height;
+                        }
+                        if App.view == 1: SearchView {
+                            width: content.width;
+                            height: content.height;
+                        }
+                        if App.view == 2 || App.view == 4: CollectionView {
+                            width: content.width;
+                            height: content.height;
+                        }
+                        if App.view == 3: ArtistView {
+                            width: content.width;
+                            height: content.height;
+                        }
+                        if App.view == 5: TrackListView {
+                            width: content.width;
+                            height: content.height;
+                        }
+                        if App.view == 6: ShelvesView {
+                            width: content.width;
+                            height: content.height;
+                        }
+                        if App.view == 7: GridView {
+                            width: content.width;
+                            height: content.height;
+                        }
+                        if App.view == 8: InfoView {
+                            width: content.width;
+                            height: content.height;
+                        }
+                        if App.loading: Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: 8px;
+                            width: 130px;
+                            height: 34px;
+                            border-radius: 17px;
+                            background: Theme.dark;
+                            Text {
+                                text: "Yükleniyor…";
+                                color: Theme.accent;
+                                font-size: 13px;
+                            }
+                        }
+                    }
+
+                    NowPlaying {
+                        width: 260px;
+                    }
+                }
+            }
+        }
+
+        PlayerBar {
+            width: min(860px, root.cw);
+            height: root.bar-h;
+            x: (root.width - self.width) / 2;
+            y: root.pad-y + root.row-h + 24px;
+        }
+
+        if App.toast != "": Rectangle {
+            x: (root.width - self.width) / 2;
+            y: root.pad-y + root.row-h - 58px;
+            width: toast-text.preferred-width + 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.dark;
+            toast-text := Text {
+                text: App.toast;
+                font-size: 13px;
+                color: #ffffff;
+            }
+        }
+
+        menu := MenuPopup {
+            x: max(8px, min(root.width - 228px, App.menu-x));
+            y: min(root.height - self.height - 8px, App.menu-y);
+        }
+    }
+}

@@ -1,0 +1,304 @@
+// Album, playlist, artist, library list, grid, shelves and info pages.
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader } from "theme.slint";
+
+component Header inherits HorizontalLayout {
+    in property <PageHeader> page;
+    in property <bool> playable: true;
+    spacing: 24px;
+    height: 180px;
+    Cover {
+        width: 180px;
+        height: 180px;
+        radius: 22px;
+        round: root.page.round;
+        cover: root.page.cover;
+        art: root.page.art;
+        has-art: root.page.has-art;
+        if root.page.round && !root.page.has-art: Silhouette {
+            width: parent.width * 0.7;
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height;
+        }
+    }
+
+    VerticalLayout {
+        spacing: 6px;
+        alignment: center;
+        Text {
+            text: root.page.kicker;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.32px;
+            color: Theme.orange;
+        }
+
+        Text {
+            text: root.page.title;
+            font-size: 30px;
+            font-weight: 700;
+            color: Theme.ink;
+            overflow: elide;
+        }
+
+        if root.page.subtitle != "": Text {
+            text: root.page.subtitle;
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.icon;
+            overflow: elide;
+        }
+        if root.page.meta != "": Text {
+            text: root.page.meta;
+            font-size: 13px;
+            color: Theme.muted;
+            overflow: elide;
+        }
+        if root.page.description != "": Text {
+            text: root.page.description;
+            font-size: 13px;
+            color: Theme.muted;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 40px;
+        }
+        if root.playable: HorizontalLayout {
+            padding-top: 8px;
+            spacing: 10px;
+            alignment: start;
+            PillButton {
+                text: "Çal";
+                icon: Icons.play;
+                primary: true;
+                clicked => {
+                    App.play-page(false);
+                }
+            }
+
+            PillButton {
+                text: "Karıştır";
+                icon: Icons.shuffle;
+                clicked => {
+                    App.play-page(true);
+                }
+            }
+
+            if root.page.extra != "": PillButton {
+                text: root.page.extra;
+                clicked => {
+                    App.page-extra();
+                }
+            }
+        }
+    }
+}
+
+/// Album and playlist pages: header + virtualised track list.
+export component CollectionView inherits VerticalLayout {
+    spacing: 18px;
+    Header {
+        page: App.page;
+    }
+
+    list := ListView {
+        vertical-stretch: 1;
+        for r[i] in App.page-tracks: TrackRowItem {
+            track: r;
+            src: Src.page-tracks;
+            index: i;
+            show-album: App.view == 4;
+        }
+    }
+
+    // ask for the next page when the list is scrolled near its end
+    property <bool> near-end: list.visible-height - list.content-y > list.content-height - 400px;
+    changed near-end => {
+        if self.near-end {
+            App.load-more();
+        }
+    }
+}
+
+export component ArtistView inherits Rectangle {
+    sv := ScrollView {
+        width: root.width;
+        height: root.height;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: sv.visible-width;
+            spacing: 24px;
+            padding-bottom: 12px;
+            Header {
+                page: App.page;
+            }
+
+            if App.page-tracks.length > 0: VerticalLayout {
+                spacing: 4px;
+                SectionHeader {
+                    title: "Popüler şarkılar";
+                    link: false;
+                }
+
+                for r[i] in App.page-tracks: TrackRowItem {
+                    track: r;
+                    src: Src.page-tracks;
+                    index: i;
+                    show-album: true;
+                }
+            }
+            for s[i] in App.page-sections: ShelfView {
+                shelf: s;
+                src: Src.page-sections;
+                shelf-index: i;
+            }
+        }
+    }
+}
+
+component ListTitle inherits VerticalLayout {
+    in property <bool> playable;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: App.list-title;
+                font-size: 26px;
+                font-weight: 600;
+                color: Theme.ink;
+                overflow: elide;
+            }
+
+            if App.list-subtitle != "": Text {
+                text: App.list-subtitle;
+                font-size: 13px;
+                color: Theme.muted;
+            }
+        }
+
+        if root.playable: HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            PillButton {
+                y: (parent.height - self.height) / 2;
+                text: "Çal";
+                icon: Icons.play;
+                primary: true;
+                clicked => {
+                    App.play-page(false);
+                }
+            }
+
+            PillButton {
+                y: (parent.height - self.height) / 2;
+                text: "Karıştır";
+                icon: Icons.shuffle;
+                clicked => {
+                    App.play-page(true);
+                }
+            }
+        }
+    }
+}
+
+/// Library songs, liked songs, history: title + virtualised list.
+export component TrackListView inherits VerticalLayout {
+    spacing: 14px;
+    ListTitle {
+        playable: App.page-tracks.length > 0;
+    }
+
+    list := ListView {
+        vertical-stretch: 1;
+        for r[i] in App.page-tracks: TrackRowItem {
+            track: r;
+            src: Src.page-tracks;
+            index: i;
+            show-album: true;
+        }
+    }
+
+    property <bool> near-end: list.visible-height - list.content-y > list.content-height - 400px;
+    changed near-end => {
+        if self.near-end {
+            App.load-more();
+        }
+    }
+}
+
+/// Albums / artists / playlists / moods as a wrapping grid.
+export component GridView inherits VerticalLayout {
+    spacing: 14px;
+    ListTitle { }
+
+    if App.grid-chips.length > 0: Flickable {
+        height: 34px;
+        interactive: true;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for c[i] in App.grid-chips: Chip {
+                text: c;
+                active: App.grid-chip == i;
+                clicked => {
+                    App.select-grid-chip(i);
+                }
+            }
+        }
+    }
+    sv := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: sv.visible-width;
+            padding-bottom: 12px;
+            CardGrid {
+                items: App.grid;
+                src: Src.grid;
+            }
+        }
+    }
+}
+
+/// Explore / charts / related: titled shelves.
+export component ShelvesView inherits VerticalLayout {
+    spacing: 14px;
+    ListTitle { }
+
+    sv := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: sv.visible-width;
+            spacing: 24px;
+            padding-bottom: 12px;
+            for s[i] in App.shelves: ShelfView {
+                shelf: s;
+                src: Src.shelves;
+                shelf-index: i;
+            }
+        }
+    }
+}
+
+export component InfoView inherits VerticalLayout {
+    alignment: center;
+    spacing: 10px;
+    Text {
+        text: App.list-title;
+        font-size: 22px;
+        font-weight: 600;
+        color: Theme.ink;
+        horizontal-alignment: center;
+    }
+
+    Text {
+        text: App.empty-text;
+        font-size: 14px;
+        color: Theme.muted;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}

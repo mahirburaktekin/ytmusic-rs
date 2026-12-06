@@ -1,0 +1,24 @@
+{
+ "id": "vidW00000001",
+ "title": "Geceler",
+ "format_id": "140",
+ "ext": "m4a",
+ "acodec": "mp4a.40.2",
+ "vcodec": "none",
+ "abr": 129.478,
+ "asr": 44100,
+ "filesize": 3273536,
+ "protocol": "https",
+ "url": "https://rr3---sn-x.googlevideo.com/videoplayback?expire=1765056000&ei=abc&ip=1.2.3.4&id=o-x&itag=140&source=youtube&mime=audio%2Fmp4&sig=AJfQdSs",
+ "formats": [
+  {
+   "format_id": "251",
+   "ext": "webm",
+   "acodec": "opus",
+   "url": "https://x/251"
+  }
+ ],
+ "http_headers": {
+  "User-Agent": "Mozilla/5.0"
+ }
+}

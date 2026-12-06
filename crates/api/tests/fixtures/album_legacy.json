@@ -1,0 +1,210 @@
+{
+ "responseContext": {
+  "visitorData": "CgtWaXNpdG9yRGF0YQ%3D%3D",
+  "serviceTrackingParams": []
+ },
+ "contents": {
+  "singleColumnBrowseResultsRenderer": {
+   "tabs": [
+    {
+     "tabRenderer": {
+      "content": {
+       "sectionListRenderer": {
+        "contents": [
+         {
+          "musicShelfRenderer": {
+           "contents": [
+            {
+             "musicResponsiveListItemRenderer": {
+              "flexColumns": [
+               {
+                "musicResponsiveListItemFlexColumnRenderer": {
+                 "text": {
+                  "runs": [
+                   {
+                    "text": "Eski",
+                    "navigationEndpoint": {
+                     "watchEndpoint": {
+                      "videoId": "vidOLD000001",
+                      "watchEndpointMusicSupportedConfigs": {
+                       "watchEndpointMusicConfig": {
+                        "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                       }
+                      },
+                      "playlistId": "OLAK5uy_album1"
+                     }
+                    }
+                   }
+                  ]
+                 },
+                 "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+                }
+               },
+               {
+                "musicResponsiveListItemFlexColumnRenderer": {
+                 "text": {},
+                 "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+                }
+               },
+               {
+                "musicResponsiveListItemFlexColumnRenderer": {
+                 "text": {
+                  "runs": [
+                   {
+                    "text": "1 B çalınma"
+                   }
+                  ]
+                 },
+                 "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+                }
+               }
+              ],
+              "overlay": {
+               "musicItemThumbnailOverlayRenderer": {
+                "content": {
+                 "musicPlayButtonRenderer": {
+                  "playNavigationEndpoint": {
+                   "watchEndpoint": {
+                    "videoId": "vidOLD000001",
+                    "watchEndpointMusicSupportedConfigs": {
+                     "watchEndpointMusicConfig": {
+                      "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                     }
+                    },
+                    "playlistId": "OLAK5uy_album1"
+                   }
+                  }
+                 }
+                }
+               }
+              },
+              "menu": {
+               "menuRenderer": {
+                "items": [],
+                "topLevelButtons": []
+               }
+              },
+              "playlistItemData": {
+               "videoId": "vidOLD000001"
+              },
+              "fixedColumns": [
+               {
+                "musicResponsiveListItemFixedColumnRenderer": {
+                 "text": {
+                  "runs": [
+                   {
+                    "text": "3:11"
+                   }
+                  ]
+                 }
+                }
+               }
+              ],
+              "index": {
+               "runs": [
+                {
+                 "text": "1"
+                }
+               ]
+              }
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      },
+      "selected": true
+     }
+    }
+   ]
+  }
+ },
+ "header": {
+  "musicDetailHeaderRenderer": {
+   "title": {
+    "runs": [
+     {
+      "text": "Legacy Album"
+     }
+    ]
+   },
+   "subtitle": {
+    "runs": [
+     {
+      "text": "EP"
+     },
+     {
+      "text": " • "
+     },
+     {
+      "text": "Old Artist",
+      "navigationEndpoint": {
+       "browseEndpoint": {
+        "browseId": "UColdart",
+        "browseEndpointContextSupportedConfigs": {
+         "browseEndpointContextMusicConfig": {
+          "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+         }
+        }
+       }
+      }
+     },
+     {
+      "text": " • "
+     },
+     {
+      "text": "2015"
+     }
+    ]
+   },
+   "secondSubtitle": {
+    "runs": [
+     {
+      "text": "4 songs"
+     },
+     {
+      "text": " • "
+     },
+     {
+      "text": "14 minutes"
+     }
+    ]
+   },
+   "thumbnail": {
+    "croppedSquareThumbnailRenderer": {
+     "thumbnail": {
+      "thumbnails": [
+       {
+        "url": "https://lh3.googleusercontent.com/legacy=w226-h226-l90-rj",
+        "width": 226,
+        "height": 226
+       },
+       {
+        "url": "https://lh3.googleusercontent.com/legacy=w544-h544-l90-rj",
+        "width": 544,
+        "height": 544
+       }
+      ]
+     }
+    }
+   },
+   "menu": {
+    "menuRenderer": {
+     "topLevelButtons": [
+      {
+       "buttonRenderer": {
+        "navigationEndpoint": {
+         "watchPlaylistEndpoint": {
+          "playlistId": "OLAK5uy_legacy"
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

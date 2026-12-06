@@ -3,6 +3,37 @@ name = "ytmusic-rs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Lightweight YouTube Music desktop client (Slint UI)"
+build = "build.rs"
+
+[lib]
+name = "ytmusic_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ytmusic-rs"
+path = "src/main.rs"
+
+[features]
+default = ["femtovg"]
+# GPU (OpenGL) renderer: cheap redraws and smooth scrolling/animation.
+femtovg = ["slint/renderer-femtovg"]
 
 [dependencies]
 ytm-core.workspace = true
+log.workspace = true
+crossbeam-channel.workspace = true
+# Slint: winit backend only, femtovg (GL) renderer by default plus the
+# software renderer as a fallback for machines without usable OpenGL
+# (select with SLINT_BACKEND=winit-software).
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-software",
+] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[build-dependencies]
+slint-build = "1.19"

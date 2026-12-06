@@ -1,0 +1,327 @@
+{
+ "responseContext": {
+  "visitorData": "CgtWaXNpdG9yRGF0YQ%3D%3D",
+  "serviceTrackingParams": []
+ },
+ "contents": {
+  "twoColumnBrowseResultsRenderer": {
+   "tabs": [
+    {
+     "tabRenderer": {
+      "content": {
+       "sectionListRenderer": {
+        "contents": [
+         {
+          "musicEditablePlaylistDetailHeaderRenderer": {
+           "header": {
+            "musicResponsiveHeaderRenderer": {
+             "thumbnail": {
+              "musicThumbnailRenderer": {
+               "thumbnail": {
+                "thumbnails": [
+                 {
+                  "url": "https://lh3.googleusercontent.com/pl_PLtest=w60-h60-l90-rj",
+                  "width": 60,
+                  "height": 60
+                 },
+                 {
+                  "url": "https://lh3.googleusercontent.com/pl_PLtest=w120-h120-l90-rj",
+                  "width": 120,
+                  "height": 120
+                 },
+                 {
+                  "url": "https://lh3.googleusercontent.com/pl_PLtest=w226-h226-l90-rj",
+                  "width": 226,
+                  "height": 226
+                 },
+                 {
+                  "url": "https://lh3.googleusercontent.com/pl_PLtest=w544-h544-l90-rj",
+                  "width": 544,
+                  "height": 544
+                 }
+                ]
+               },
+               "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED"
+              }
+             },
+             "title": {
+              "runs": [
+               {
+                "text": "Chill Türkçe"
+               }
+              ]
+             },
+             "subtitle": {
+              "runs": [
+               {
+                "text": "Çalma listesi"
+               },
+               {
+                "text": " • "
+               },
+               {
+                "text": "Herkese açık"
+               },
+               {
+                "text": " • "
+               },
+               {
+                "text": "2024"
+               }
+              ]
+             },
+             "secondSubtitle": {
+              "runs": [
+               {
+                "text": "1,2 B görüntüleme"
+               },
+               {
+                "text": " • "
+               },
+               {
+                "text": "120 şarkı"
+               },
+               {
+                "text": " • "
+               },
+               {
+                "text": "6+ saat"
+               }
+              ]
+             },
+             "facepile": {
+              "avatarStackViewModel": {
+               "text": {
+                "content": "Mert"
+               },
+               "rendererContext": {
+                "commandContext": {
+                 "onTap": {
+                  "innertubeCommand": {
+                   "browseEndpoint": {
+                    "browseId": "UCmert"
+                   }
+                  }
+                 }
+                }
+               }
+              }
+             },
+             "description": {
+              "musicDescriptionShelfRenderer": {
+               "description": {
+                "runs": [
+                 {
+                  "text": "Rahat "
+                 },
+                 {
+                  "text": "parçalar"
+                 }
+                ]
+               }
+              }
+             },
+             "buttons": [
+              {
+               "musicPlayButtonRenderer": {
+                "playNavigationEndpoint": {
+                 "watchEndpoint": {
+                  "videoId": "vidPL0000001",
+                  "playlistId": "PLtest"
+                 }
+                }
+               }
+              }
+             ]
+            }
+           },
+           "playlistId": "PLmine",
+           "editHeader": {
+            "musicPlaylistEditHeaderRenderer": {
+             "privacy": "PRIVATE"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "secondaryContents": {
+    "sectionListRenderer": {
+     "contents": [
+      {
+       "musicPlaylistShelfRenderer": {
+        "contents": [
+         {
+          "musicResponsiveListItemRenderer": {
+           "flexColumns": [
+            {
+             "musicResponsiveListItemFlexColumnRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Parça 1",
+                 "navigationEndpoint": {
+                  "watchEndpoint": {
+                   "videoId": "vidPL0000001",
+                   "watchEndpointMusicSupportedConfigs": {
+                    "watchEndpointMusicConfig": {
+                     "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                    }
+                   },
+                   "playlistId": "PLtest"
+                  }
+                 }
+                }
+               ]
+              },
+              "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+             }
+            },
+            {
+             "musicResponsiveListItemFlexColumnRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "A",
+                 "navigationEndpoint": {
+                  "browseEndpoint": {
+                   "browseId": "UCa",
+                   "browseEndpointContextSupportedConfigs": {
+                    "browseEndpointContextMusicConfig": {
+                     "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                    }
+                   }
+                  }
+                 }
+                }
+               ]
+              },
+              "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+             }
+            },
+            {
+             "musicResponsiveListItemFlexColumnRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "Alb A",
+                 "navigationEndpoint": {
+                  "browseEndpoint": {
+                   "browseId": "MPREb_a",
+                   "browseEndpointContextSupportedConfigs": {
+                    "browseEndpointContextMusicConfig": {
+                     "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                    }
+                   }
+                  }
+                 }
+                }
+               ]
+              },
+              "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+             }
+            }
+           ],
+           "overlay": {
+            "musicItemThumbnailOverlayRenderer": {
+             "content": {
+              "musicPlayButtonRenderer": {
+               "playNavigationEndpoint": {
+                "watchEndpoint": {
+                 "videoId": "vidPL0000001",
+                 "watchEndpointMusicSupportedConfigs": {
+                  "watchEndpointMusicConfig": {
+                   "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                  }
+                 },
+                 "playlistId": "PLtest"
+                }
+               }
+              }
+             }
+            }
+           },
+           "menu": {
+            "menuRenderer": {
+             "items": [
+              {
+               "menuServiceItemRenderer": {
+                "serviceEndpoint": {
+                 "playlistEditEndpoint": {
+                  "playlistId": "PLtest",
+                  "actions": [
+                   {
+                    "setVideoId": "SETVID1",
+                    "action": "ACTION_REMOVE_VIDEO",
+                    "removedVideoId": "vidPL0000001"
+                   }
+                  ]
+                 }
+                }
+               }
+              }
+             ],
+             "topLevelButtons": []
+            }
+           },
+           "playlistItemData": {
+            "videoId": "vidPL0000001",
+            "playlistSetVideoId": "SETVID1"
+           },
+           "thumbnail": {
+            "musicThumbnailRenderer": {
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "url": "https://lh3.googleusercontent.com/th_vidPL0000001=w60-h60-l90-rj",
+                "width": 60,
+                "height": 60
+               },
+               {
+                "url": "https://lh3.googleusercontent.com/th_vidPL0000001=w120-h120-l90-rj",
+                "width": 120,
+                "height": 120
+               },
+               {
+                "url": "https://lh3.googleusercontent.com/th_vidPL0000001=w226-h226-l90-rj",
+                "width": 226,
+                "height": 226
+               },
+               {
+                "url": "https://lh3.googleusercontent.com/th_vidPL0000001=w544-h544-l90-rj",
+                "width": 544,
+                "height": 544
+               }
+              ]
+             },
+             "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED"
+            }
+           },
+           "fixedColumns": [
+            {
+             "musicResponsiveListItemFixedColumnRenderer": {
+              "text": {
+               "runs": [
+                {
+                 "text": "3:01"
+                }
+               ]
+              }
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

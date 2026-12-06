@@ -1,0 +1,331 @@
+//! Chunked HTTP Range downloader that fills a [`SharedBuffer`].
+//!
+//! googlevideo throttles or rejects large single requests, so the file is
+//! fetched in ~1 MiB `Range` requests. Between 64 KiB pieces the downloader
+//! checks whether a reader is blocked on a byte this request will not
+//! deliver (e.g. symphonia seeking to a `moov` atom at the end); if so it
+//! drops the request and fetches that region first.
+
+use std::io::Read;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use crate::buffer::SharedBuffer;
+
+/// Bytes per Range request.
+pub const CHUNK: u64 = 1024 * 1024;
+/// Bytes per read from the socket (and granularity of reader wake-ups).
+const PIECE: usize = 64 * 1024;
+const MAX_RETRIES: u32 = 4;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DownloadEvent {
+    /// Download progress, 0..=1 (throttled to ~1 % steps).
+    Progress(f32),
+    /// Every byte is present.
+    Done,
+    /// Fatal failure; the buffer carries the same error.
+    Error(String),
+}
+
+/// Build the HTTP agent shared by all downloads.
+pub fn make_agent(user_agent: &str, use_env_proxy: bool) -> ureq::Agent {
+    let mut b = ureq::Agent::config_builder()
+        .user_agent(user_agent)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(15)))
+        .timeout_per_read(Some(Duration::from_secs(20)))
+        .http_status_as_error(true);
+    if !use_env_proxy {
+        b = b.proxy(None);
+    }
+    b.build().into()
+}
+
+/// Start a downloader thread. It exits when the buffer is complete, failed
+/// or cancelled ([`SharedBuffer::cancel`]).
+pub fn spawn(
+    agent: ureq::Agent,
+    url: String,
+    buf: Arc<SharedBuffer>,
+    on_event: impl Fn(DownloadEvent) + Send + 'static,
+) -> thread::JoinHandle<()> {
+    thread::Builder::new()
+        .name("ytm-download".into())
+        .spawn(move || run(&agent, &url, &buf, &on_event))
+        .expect("spawn download thread")
+}
+
+enum FetchErr {
+    /// The reader wants another region (or the buffer was cancelled).
+    Aborted,
+    Retry(String),
+    Fatal(String),
+}
+
+fn run(agent: &ureq::Agent, url: &str, buf: &SharedBuffer, on_event: &dyn Fn(DownloadEvent)) {
+    let mut failures = 0u32;
+    let mut last_reported = -1.0f32;
+    loop {
+        if buf.is_cancelled() {
+            return;
+        }
+        let (start, end) = match buf.content_len() {
+            None => (0, CHUNK),
+            Some(_) => match buf.next_request(CHUNK) {
+                Some(r) => r,
+                None => {
+                    on_event(DownloadEvent::Progress(1.0));
+                    on_event(DownloadEvent::Done);
+                    return;
+                }
+            },
+        };
+        match fetch(agent, url, buf, start, end, &mut |f| {
+            if f - last_reported >= 0.01 {
+                last_reported = f;
+                on_event(DownloadEvent::Progress(f));
+            }
+        }) {
+            Ok(()) => failures = 0,
+            Err(FetchErr::Aborted) => {}
+            Err(FetchErr::Retry(msg)) => {
+                failures += 1;
+                log::warn!("download {start}-{end} failed ({failures}): {msg}");
+                if failures > MAX_RETRIES {
+                    fail(buf, on_event, msg);
+                    return;
+                }
+                // Interruptible back-off.
+                buf.wait_for_want(Duration::from_millis(250 << failures));
+            }
+            Err(FetchErr::Fatal(msg)) => {
+                fail(buf, on_event, msg);
+                return;
+            }
+        }
+    }
+}
+
+fn fail(buf: &SharedBuffer, on_event: &dyn Fn(DownloadEvent), msg: String) {
+    if buf.is_cancelled() {
+        return;
+    }
+    buf.set_error(msg.clone());
+    on_event(DownloadEvent::Error(msg));
+}
+
+/// Parse `bytes START-END/TOTAL` (TOTAL may be `*`).
+pub fn parse_content_range(v: &str) -> Option<(u64, Option<u64>)> {
+    let rest = v.trim().strip_prefix("bytes")?.trim_start();
+    let (range, total) = rest.split_once('/')?;
+    let (s, _) = range.split_once('-')?;
+    let start = s.trim().parse().ok()?;
+    let total = total.trim().parse().ok();
+    Some((start, total))
+}
+
+fn fetch(
+    agent: &ureq::Agent,
+    url: &str,
+    buf: &SharedBuffer,
+    start: u64,
+    end: u64,
+    progress: &mut dyn FnMut(f32),
+) -> Result<(), FetchErr> {
+    let resp = agent
+        .get(url)
+        .header("Range", format!("bytes={}-{}", start, end - 1))
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(c) if c == 429 || c >= 500 => FetchErr::Retry(format!("HTTP {c}")),
+            ureq::Error::StatusCode(c) => FetchErr::Fatal(format!("HTTP {c}")),
+            e => FetchErr::Retry(e.to_string()),
+        })?;
+    let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let partial = resp.status().as_u16() == 206;
+    let (mut offset, total) = if partial {
+        header("content-range")
+            .as_deref()
+            .and_then(parse_content_range)
+            .ok_or_else(|| FetchErr::Fatal("bad Content-Range".into()))?
+    } else {
+        // Server ignored Range: the body is the whole file.
+        (0, header("content-length").and_then(|v| v.parse().ok()))
+    };
+    if buf.content_len().is_none() {
+        match total {
+            Some(t) => buf.set_len(t),
+            None => return read_unknown_length(resp, buf),
+        }
+    }
+    let mut reader = resp.into_body().into_reader();
+    let mut piece = vec![0u8; PIECE];
+    let req_end = if partial { end } else { u64::MAX };
+    loop {
+        let n = read_full(&mut reader, &mut piece).map_err(|e| FetchErr::Retry(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        buf.write_at(offset, &piece[..n]);
+        offset += n as u64;
+        progress(buf.fraction());
+        if buf.is_cancelled() {
+            return Err(FetchErr::Aborted);
+        }
+        // A reader is blocked on a byte this request will not deliver.
+        if partial {
+            if let Some(w) = buf.wanted() {
+                if w < offset || w >= req_end {
+                    return Err(FetchErr::Aborted);
+                }
+            }
+        }
+        if n < piece.len() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Fallback for a 200 response without Content-Length.
+fn read_unknown_length(resp: ureq::http::Response<ureq::Body>, buf: &SharedBuffer) -> Result<(), FetchErr> {
+    let mut all = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .read_to_end(&mut all)
+        .map_err(|e| FetchErr::Retry(e.to_string()))?;
+    buf.set_len(all.len() as u64);
+    buf.write_at(0, &all);
+    Ok(())
+}
+
+fn read_full(r: &mut impl Read, out: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < out.len() {
+        match r.read(&mut out[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(n)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::buffer::BufferReader;
+    use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    #[test]
+    fn content_range() {
+        assert_eq!(parse_content_range("bytes 0-1023/4096"), Some((0, Some(4096))));
+        assert_eq!(parse_content_range("bytes 100-199/*"), Some((100, None)));
+        assert_eq!(parse_content_range("items 1-2/3"), None);
+    }
+
+    /// Minimal HTTP/1.1 server on localhost that honours `Range` and logs
+    /// the requested ranges. `status` overrides every response (e.g. 403).
+    pub(crate) fn serve(data: Vec<u8>, status: Option<u16>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let log2 = log.clone();
+        thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let data = data.clone();
+                let log = log2.clone();
+                thread::spawn(move || {
+                    let mut r = BufReader::new(s.try_clone().unwrap());
+                    loop {
+                        let mut range = None;
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        loop {
+                            let mut h = String::new();
+                            if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                                break;
+                            }
+                            if let Some(v) = h.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                                let (a, b) = v.trim().split_once('-').unwrap();
+                                range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
+                            }
+                        }
+                        if let Some(code) = status {
+                            let _ = write!(s, "HTTP/1.1 {code} Nope\r\nContent-Length: 0\r\n\r\n");
+                            continue;
+                        }
+                        let (a, b) = range.unwrap_or((0, data.len() - 1));
+                        let b = b.min(data.len() - 1);
+                        log.lock().unwrap().push(format!("{a}-{b}"));
+                        let body = &data[a..=b];
+                        let _ = write!(
+                            s,
+                            "HTTP/1.1 206 Partial\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\n\r\n",
+                            body.len(),
+                            data.len()
+                        );
+                        let _ = s.write_all(body);
+                    }
+                });
+            }
+        });
+        (format!("http://{addr}/audio"), log)
+    }
+
+    #[test]
+    fn downloads_in_chunks_and_jumps_to_tail() {
+        let data: Vec<u8> = (0..3_500_000u32).map(|i| (i % 253) as u8).collect();
+        let (url, log) = serve(data.clone(), None);
+        let buf = SharedBuffer::new(None);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let ev2 = events.clone();
+        let h = spawn(make_agent("test", false), url, buf.clone(), move |e| ev2.lock().unwrap().push(e));
+        let mut r = BufferReader::new(buf.clone(), Default::default()).unwrap();
+        assert_eq!(buf.content_len(), Some(3_500_000));
+        r.seek(SeekFrom::End(-10)).unwrap();
+        let mut tail = [0u8; 10];
+        r.read_exact(&mut tail).unwrap();
+        assert_eq!(&tail[..], &data[data.len() - 10..]);
+        h.join().unwrap();
+        assert!(buf.is_complete());
+        r.seek(SeekFrom::Start(0)).unwrap();
+        let mut all = Vec::new();
+        r.read_to_end(&mut all).unwrap();
+        assert_eq!(all, data);
+        let log = log.lock().unwrap();
+        assert_eq!(log[0], "0-1048575");
+        // No request larger than one chunk.
+        for r in log.iter() {
+            let (a, b) = r.split_once('-').unwrap();
+            assert!(b.parse::<u64>().unwrap() - a.parse::<u64>().unwrap() < CHUNK);
+        }
+        // The tail was requested before the file finished sequentially.
+        let tail_at = log.iter().position(|r| r.starts_with("3499990-")).expect("tail range");
+        assert!(tail_at <= 2, "{log:?}");
+        let ev = events.lock().unwrap();
+        assert_eq!(ev.last(), Some(&DownloadEvent::Done));
+    }
+
+    #[test]
+    fn http_error_is_reported() {
+        let (url, _) = serve(vec![0; 10], Some(403));
+        let buf = SharedBuffer::new(Some(10));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let ev2 = events.clone();
+        spawn(make_agent("test", false), url, buf.clone(), move |e| ev2.lock().unwrap().push(e))
+            .join()
+            .unwrap();
+        assert_eq!(events.lock().unwrap().as_slice(), &[DownloadEvent::Error("HTTP 403".into())]);
+        let mut r = BufferReader::new(buf, Default::default()).unwrap();
+        assert!(r.read(&mut [0; 4]).is_err());
+    }
+}

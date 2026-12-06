@@ -1,0 +1,175 @@
+{
+ "responseContext": {
+  "visitorData": "CgtWaXNpdG9yRGF0YQ%3D%3D",
+  "serviceTrackingParams": []
+ },
+ "onResponseReceivedActions": [
+  {
+   "appendContinuationItemsAction": {
+    "continuationItems": [
+     {
+      "musicResponsiveListItemRenderer": {
+       "flexColumns": [
+        {
+         "musicResponsiveListItemFlexColumnRenderer": {
+          "text": {
+           "runs": [
+            {
+             "text": "Parça 3",
+             "navigationEndpoint": {
+              "watchEndpoint": {
+               "videoId": "vidPL0000003",
+               "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {
+                 "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                }
+               },
+               "playlistId": "PLtest"
+              }
+             }
+            }
+           ]
+          },
+          "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+         }
+        },
+        {
+         "musicResponsiveListItemFlexColumnRenderer": {
+          "text": {
+           "runs": [
+            {
+             "text": "D",
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "UCd",
+               "browseEndpointContextSupportedConfigs": {
+                "browseEndpointContextMusicConfig": {
+                 "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                }
+               }
+              }
+             }
+            }
+           ]
+          },
+          "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+         }
+        },
+        {
+         "musicResponsiveListItemFlexColumnRenderer": {
+          "text": {
+           "runs": [
+            {
+             "text": "Alb D",
+             "navigationEndpoint": {
+              "browseEndpoint": {
+               "browseId": "MPREb_d",
+               "browseEndpointContextSupportedConfigs": {
+                "browseEndpointContextMusicConfig": {
+                 "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                }
+               }
+              }
+             }
+            }
+           ]
+          },
+          "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH"
+         }
+        }
+       ],
+       "overlay": {
+        "musicItemThumbnailOverlayRenderer": {
+         "content": {
+          "musicPlayButtonRenderer": {
+           "playNavigationEndpoint": {
+            "watchEndpoint": {
+             "videoId": "vidPL0000003",
+             "watchEndpointMusicSupportedConfigs": {
+              "watchEndpointMusicConfig": {
+               "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+              }
+             },
+             "playlistId": "PLtest"
+            }
+           }
+          }
+         }
+        }
+       },
+       "menu": {
+        "menuRenderer": {
+         "items": [
+          {
+           "menuServiceItemRenderer": {
+            "serviceEndpoint": {
+             "playlistEditEndpoint": {
+              "playlistId": "PLtest",
+              "actions": [
+               {
+                "setVideoId": "SETVID3",
+                "action": "ACTION_REMOVE_VIDEO",
+                "removedVideoId": "vidPL0000003"
+               }
+              ]
+             }
+            }
+           }
+          }
+         ],
+         "topLevelButtons": []
+        }
+       },
+       "playlistItemData": {
+        "videoId": "vidPL0000003",
+        "playlistSetVideoId": "SETVID3"
+       },
+       "thumbnail": {
+        "musicThumbnailRenderer": {
+         "thumbnail": {
+          "thumbnails": [
+           {
+            "url": "https://lh3.googleusercontent.com/th_vidPL0000003=w60-h60-l90-rj",
+            "width": 60,
+            "height": 60
+           },
+           {
+            "url": "https://lh3.googleusercontent.com/th_vidPL0000003=w120-h120-l90-rj",
+            "width": 120,
+            "height": 120
+           },
+           {
+            "url": "https://lh3.googleusercontent.com/th_vidPL0000003=w226-h226-l90-rj",
+            "width": 226,
+            "height": 226
+           },
+           {
+            "url": "https://lh3.googleusercontent.com/th_vidPL0000003=w544-h544-l90-rj",
+            "width": 544,
+            "height": 544
+           }
+          ]
+         },
+         "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED"
+        }
+       },
+       "fixedColumns": [
+        {
+         "musicResponsiveListItemFixedColumnRenderer": {
+          "text": {
+           "runs": [
+            {
+             "text": "2:59"
+            }
+           ]
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

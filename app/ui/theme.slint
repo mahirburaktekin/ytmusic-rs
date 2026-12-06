@@ -1,0 +1,663 @@
+// Shared colours, data structs, the global app state/callbacks and a few
+// small building blocks (icons, icon buttons, covers) used by every view.
+// Values follow docs/design/beyaz-kart.dc.html ("Beyaz Kart").
+
+export global Theme {
+    out property <color> orange: #be5c2b;
+    out property <color> accent: #f8f77a;
+    out property <color> dark: #242424;
+    out property <color> ink: #1e1d1c;
+    out property <color> muted: #6b6660;
+    out property <color> crumb: #7a756e;
+    out property <color> tab: #7d7d7d;
+    out property <color> panel: #f1f1f1;
+    out property <color> light: #f3f3f3;
+    out property <color> card: #ffffff;
+    // rgba(78,74,72,.82)
+    out property <color> glass: #4e4a48d1;
+    // rgba(255,255,255,.08)
+    out property <color> glass-border: #ffffff14;
+    out property <color> pill: #3a3735;
+    out property <color> line: #ebe8e4;
+    out property <color> divider: #dcd8d3;
+    out property <color> icon: #3b3936;
+    // rgba(127,120,110,.14)
+    out property <color> hover: #7f786e24;
+    out property <color> bell-dot: #c98a7e;
+
+    // Placeholder cover art (the design's abstract gradients). Index 8 is the
+    // "now playing" gradient.
+    out property <[brush]> covers: [
+        @linear-gradient(135deg, #8a7f9a 0%, #5e5a73 55%, #3a3a4a 100%),
+        @linear-gradient(160deg, #7d93a3 0%, #4f6476 60%, #2e3a46 100%),
+        @radial-gradient(circle, #c9a98a 0%, #9c7a63 55%, #5e4a40 100%),
+        @linear-gradient(135deg, #8fa394 0%, #5f7668 55%, #34443c 100%),
+        @linear-gradient(200deg, #a28a8c 0%, #76626a 55%, #423a44 100%),
+        @linear-gradient(200deg, #c2b59b 0%, #8f8670 50%, #565246 100%),
+        @radial-gradient(circle, #b3adc4 0%, #7f7a96 55%, #4a4760 100%),
+        @linear-gradient(135deg, #6f8288 0%, #46585e 50%, #2a3538 100%),
+        @linear-gradient(180deg, #b8bcb4 0%, #9aa096 55%, #6f766c 100%),
+    ];
+}
+
+// ------------------------------------------------------------------ data
+
+/// A song row (lists, queue, search results).
+export struct TrackRow {
+    id: string,
+    title: string,
+    artist: string,
+    album: string,
+    duration: string,
+    cover: int,
+    art: image,
+    has-art: bool,
+    explicit: bool,
+}
+
+/// A tile: album, playlist, artist or song in a shelf / grid.
+/// kind: 0 song, 1 album, 2 playlist, 3 artist
+export struct Card {
+    id: string,
+    kind: int,
+    title: string,
+    subtitle: string,
+    cover: int,
+    art: image,
+    has-art: bool,
+}
+
+export struct Shelf {
+    title: string,
+    items: [Card],
+}
+
+export struct Banner {
+    visible: bool,
+    kicker: string,
+    title: string,
+    description: string,
+    strong: string,
+    meta: string,
+    cover: int,
+    art: image,
+    has-art: bool,
+}
+
+export struct PageHeader {
+    kicker: string,
+    title: string,
+    subtitle: string,
+    meta: string,
+    description: string,
+    cover: int,
+    art: image,
+    has-art: bool,
+    round: bool,
+    // label of the third button ("" = hidden)
+    extra: string,
+}
+
+/// Sources passed back to Rust with a row index so it can find the item.
+export global Src {
+    out property <int> home-recent: 0;
+    out property <int> search-songs: 1;
+    out property <int> search-videos: 2;
+    out property <int> page-tracks: 3;
+    out property <int> queue: 4;
+    out property <int> home-artists: 10;
+    out property <int> home-shelves: 11;
+    out property <int> search-top: 12;
+    out property <int> search-albums: 13;
+    out property <int> search-artists: 14;
+    out property <int> search-playlists: 15;
+    out property <int> page-sections: 16;
+    out property <int> grid: 17;
+    out property <int> shelves: 18;
+    out property <int> related: 19;
+    out property <int> banner: 20;
+}
+
+/// Views: 0 home, 1 search, 2 album, 3 artist, 4 playlist, 5 track list,
+/// 6 shelves, 7 grid, 8 empty/info
+export global App {
+    // ---- navigation
+    in-out property <int> view: 0;
+    in-out property <int> nav: 0;
+    in-out property <int> tab: 0;
+    in property <string> crumb-parent: "Göz at";
+    in property <string> crumb-current: "Senin için";
+    in property <bool> loading;
+    in property <string> toast;
+    in property <int> focus-search-tick;
+
+    // ---- home
+    in property <Banner> banner;
+    in property <[string]> home-chips;
+    in-out property <int> home-chip: -1;
+    in property <[Card]> home-artists;
+    in property <[TrackRow]> home-recent;
+    in property <[Shelf]> home-shelves;
+
+    // ---- search
+    in-out property <string> query;
+    in property <[string]> suggestions;
+    in property <[string]> search-history;
+    in-out property <int> search-filter: 0;
+    in property <bool> has-results;
+    in property <bool> has-top;
+    in property <Card> search-top;
+    in property <[TrackRow]> search-songs;
+    in property <[TrackRow]> search-videos;
+    in property <[Card]> search-albums;
+    in property <[Card]> search-artists;
+    in property <[Card]> search-playlists;
+
+    // ---- album / artist / playlist / list / grid / shelves pages
+    in property <PageHeader> page;
+    in property <[TrackRow]> page-tracks;
+    in property <[Shelf]> page-sections;
+    in property <string> list-title;
+    in property <string> list-subtitle;
+    in property <[string]> grid-chips;
+    in-out property <int> grid-chip: -1;
+    in property <[Card]> grid;
+    in property <[Shelf]> shelves;
+    in property <string> empty-text;
+
+    // ---- now playing
+    in property <bool> has-track;
+    in property <string> current-id;
+    in property <string> np-title;
+    in property <string> np-artist;
+    in property <int> np-cover: 8;
+    in property <image> np-art;
+    in property <bool> np-has-art;
+    in property <bool> np-liked;
+    in property <bool> playing;
+    in property <bool> buffering;
+    in property <string> time-text: "00:00";
+    in property <string> duration-text: "";
+    in property <[float]> wave;
+    in property <int> played-bars;
+    in property <float> volume: 0.8;
+    in property <bool> muted;
+    in property <bool> shuffle;
+    // 0 off, 1 all, 2 one
+    in property <int> repeat;
+    in-out property <int> np-tab: 0;
+    in property <[TrackRow]> up-next;
+    in property <[string]> lyrics;
+    in property <int> lyric-line: -1;
+    in property <string> lyrics-note;
+    in property <[Card]> related;
+
+    // ---- context menu
+    in property <[string]> menu-items;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in property <int> menu-tick;
+
+    // ---- callbacks (handled in Rust, src/controller.rs)
+    callback navigate(int);
+    callback select-tab(int);
+    callback back();
+    callback open-search();
+    callback top-action(int);
+    callback play-track(int, int);
+    callback track-menu(int, int, length, length);
+    callback menu-action(int);
+    callback open-card(int, int, int);
+    callback see-all(int, int);
+    callback select-home-chip(int);
+    callback select-grid-chip(int);
+    callback play-page(bool);
+    callback page-extra();
+    callback load-more();
+    callback search-edited(string);
+    callback search-submit(string);
+    callback select-filter(int);
+    callback play-pause();
+    callback next();
+    callback previous();
+    callback seek(float);
+    callback seek-relative(int);
+    callback set-volume(float);
+    callback toggle-mute();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-like();
+    callback select-np-tab(int);
+    callback play-queue(int);
+    // a row with this (source, index) became visible and has no art yet
+    callback want-art(int, int);
+}
+
+// ------------------------------------------------------------- building blocks
+
+/// Stroke icon drawn from a 24x24 SVG path (like the design's `.i` class).
+export component Icon inherits Path {
+    in property <color> tint: Theme.icon;
+    in property <bool> filled;
+    width: 20px;
+    height: 20px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: filled ? transparent : tint;
+    stroke-width: filled ? 0px : 1.6px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: filled ? tint : transparent;
+}
+
+export global Icons {
+    out property <string> search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0 -14 M20 20 L16.5 16.5";
+    out property <string> chevron: "M9 6 L15 12 L9 18";
+    out property <string> back: "M15 6 L9 12 L15 18";
+    out property <string> settings: "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0 -6 M12 2v3 M12 19v3 M4.2 4.2l2.1 2.1 M17.7 17.7l2.1 2.1 M2 12h3 M19 12h3 M4.2 19.8l2.1 -2.1 M17.7 6.3l2.1 -2.1";
+    out property <string> bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4";
+    out property <string> plus: "M12 5v14 M5 12h14";
+    out property <string> bars: "M4 10v4 M8 7v10 M12 4v16 M16 8v8 M20 11v2";
+    out property <string> queue: "M4 6h16 M4 12h10 M4 18h8 M16 15l5 3 -5 3z";
+    out property <string> prev: "M6 5v14 M19 5 L9 12 L19 19z";
+    out property <string> next: "M18 5v14 M5 5 L15 12 L5 19z";
+    out property <string> play: "M7 4.5v15l13 -7.5z";
+    out property <string> pause: "M7 4h3.5v16H7z M13.5 4H17v16h-3.5z";
+    out property <string> shuffle: "M3 7h3c5 0 7 10 12 10h3 M3 17h3c2 0 3.5 -1.5 4.5 -3.5 M14 8.5C15 7.5 16 7 18 7h3 M18 4l3 3 -3 3 M18 14l3 3 -3 3";
+    out property <string> repeat: "M4 11V9a3 3 0 0 1 3 -3h12 M16 3l3 3 -3 3 M20 13v2a3 3 0 0 1 -3 3H5 M8 21l-3 -3 3 -3";
+    out property <string> volume: "M4 9h4l5 -4v14l-5 -4H4z M16.5 8.5a5 5 0 0 1 0 7";
+    out property <string> mute: "M4 9h4l5 -4v14l-5 -4H4z M17 9l5 6 M22 9l-5 6";
+    out property <string> heart: "M12 20s-7 -4.5 -9 -9a5 5 0 0 1 9 -3a5 5 0 0 1 9 3c-2 4.5 -9 9 -9 9z";
+    out property <string> close: "M6 6l12 12 M18 6L6 18";
+    out property <string> more: "M5 12h.01 M12 12h.01 M19 12h.01";
+}
+
+/// 44x44 transparent button with a hover tint (design `.ib`).
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <color> tint: Theme.icon;
+    in property <length> icon-size: 20px;
+    in property <bool> filled;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    Icon {
+        commands: root.icon;
+        tint: root.tint;
+        filled: root.filled;
+        width: root.icon-size;
+        height: root.icon-size;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// Cover art: a real thumbnail when available, else a gradient placeholder
+/// with the design's soft highlight (`.cv::after`).
+export component Cover inherits Rectangle {
+    in property <int> cover;
+    in property <image> art;
+    in property <bool> has-art;
+    in property <bool> round;
+    in property <length> radius: 10px;
+    border-radius: round ? self.width / 2 : radius;
+    clip: true;
+    background: has-art ? #d9d4cf : Theme.covers[cover];
+    if root.has-art: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.art;
+        image-fit: ImageFit.cover;
+    }
+    if !root.has-art: Rectangle {
+        // radial-gradient(60% 50% at 25% 20%, rgba(255,255,255,.16), transparent 60%)
+        width: parent.width * 0.9;
+        height: self.width;
+        x: parent.width * 0.25 - self.width / 2;
+        y: parent.height * 0.2 - self.height / 2;
+        background: @radial-gradient(circle, #ffffff29 0%, #ffffff00 70%);
+    }
+    @children
+}
+
+/// Person silhouette shown on placeholder artist avatars.
+export component Silhouette inherits Path {
+    viewbox-width: 100;
+    viewbox-height: 100;
+    commands: "M50 23a17 17 0 1 0 0 34a17 17 0 1 0 0 -34 M18 100c2 -22 16 -34 32 -34s30 12 32 34z";
+    fill: #ffffff59;
+    stroke-width: 0px;
+}
+
+/// Section title with a "Tümünü gör" link.
+export component SectionHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <bool> link: true;
+    callback see-all();
+    alignment: space-between;
+    Text {
+        text: root.title;
+        font-size: 18px;
+        font-weight: 500;
+        color: Theme.ink;
+        vertical-alignment: bottom;
+    }
+
+    if root.link: Text {
+        text: "Tümünü gör";
+        font-size: 13px;
+        color: ta.has-hover ? Theme.ink : Theme.muted;
+        vertical-alignment: bottom;
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.see-all();
+            }
+        }
+    }
+}
+
+/// Pill button (Çal / Karıştır ...).
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> primary;
+    callback clicked();
+    height: 40px;
+    min-width: lay.preferred-width;
+    border-radius: 20px;
+    background: primary ? (ta.has-hover ? #f2f06a : Theme.accent) : (ta.has-hover ? #e9e6e2 : Theme.light);
+    lay := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 20px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            commands: root.icon;
+            width: 16px;
+            height: 16px;
+            filled: root.primary;
+            tint: Theme.dark;
+        }
+        Text {
+            text: root.text;
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.dark;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// Filter / mood chip.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    height: 34px;
+    width: label.preferred-width + 32px;
+    border-radius: 17px;
+    background: active ? Theme.pill : (ta.has-hover ? #e9e6e2 : Theme.light);
+    label := Text {
+        text: root.text;
+        font-size: 13px;
+        font-weight: root.active ? 500 : 400;
+        color: root.active ? Theme.accent : Theme.icon;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// One "Son çalınanlar"-style row: cover | title | artist | duration | +.
+export component TrackRowItem inherits Rectangle {
+    in property <TrackRow> track;
+    in property <int> src;
+    in property <int> index;
+    in property <bool> show-album;
+    property <bool> current: track.id != "" && track.id == App.current-id;
+    height: 65px;
+    init => {
+        if !root.track.has-art {
+            App.want-art(root.src, root.index);
+        }
+    }
+    changed index => {
+        if !root.track.has-art {
+            App.want-art(root.src, root.index);
+        }
+    }
+    background: ta.has-hover ? #faf9f8 : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            App.play-track(root.src, root.index);
+        }
+    }
+
+    // grid-template-columns: 44px minmax(0,1.4fr) minmax(0,1fr) 56px 44px; gap 14px
+    property <length> flex: root.width - 44px - 56px - 44px - 4 * 14px;
+    Cover {
+        x: 0;
+        y: 10px;
+        width: 44px;
+        height: 44px;
+        cover: root.track.cover;
+        art: root.track.art;
+        has-art: root.track.has-art;
+        if root.current: Rectangle {
+            background: #0000004d;
+            Icon {
+                commands: App.playing ? Icons.bars : Icons.play;
+                tint: Theme.accent;
+                filled: !App.playing;
+                width: 18px;
+                height: 18px;
+            }
+        }
+    }
+
+    Text {
+        x: 44px + 14px;
+        width: root.flex * 1.4 / 2.4;
+        height: root.height - 1px;
+        text: root.track.title;
+        font-size: 14px;
+        font-weight: 600;
+        color: root.current ? Theme.orange : Theme.ink;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    Text {
+        x: 44px + 14px + root.flex * 1.4 / 2.4 + 14px;
+        width: root.flex / 2.4;
+        height: root.height - 1px;
+        text: root.show-album && root.track.album != "" ? root.track.artist + " · " + root.track.album : root.track.artist;
+        font-size: 13px;
+        color: Theme.muted;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    Text {
+        x: root.width - 44px - 14px - 56px;
+        width: 56px;
+        height: root.height - 1px;
+        text: root.track.duration;
+        font-size: 13px;
+        color: Theme.muted;
+        vertical-alignment: center;
+    }
+
+    plus := IconButton {
+        x: root.width - 44px;
+        y: 10px;
+        icon: Icons.plus;
+        clicked => {
+            App.track-menu(root.src, root.index, self.absolute-position.x - 150px, self.absolute-position.y + 40px);
+        }
+    }
+
+    Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+}
+
+/// Tile for albums / playlists / songs / artists in shelves and grids.
+export component CardTile inherits Rectangle {
+    in property <Card> card;
+    in property <int> src;
+    in property <int> shelf-index;
+    in property <int> index;
+    property <bool> round: card.kind == 3;
+    height: self.width + 52px;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            App.open-card(root.src, root.shelf-index, root.index);
+        }
+    }
+
+    Cover {
+        x: root.round ? (root.width - self.width) / 2 : 0;
+        y: 0;
+        width: root.round ? min(root.width, 104px * root.width / 110px) : root.width;
+        height: self.width;
+        radius: 18px;
+        round: root.round;
+        cover: root.card.cover;
+        art: root.card.art;
+        has-art: root.card.has-art;
+        if root.round && !root.card.has-art: Silhouette {
+            width: parent.width * 0.7;
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height;
+        }
+        if ta.has-hover && !root.round: Rectangle {
+            background: #00000026;
+            Rectangle {
+                x: parent.width - 52px;
+                y: parent.height - 52px;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.accent;
+                Icon {
+                    commands: root.card.kind == 0 ? Icons.play : Icons.chevron;
+                    filled: root.card.kind == 0;
+                    tint: Theme.dark;
+                    width: 16px;
+                    height: 16px;
+                }
+            }
+        }
+    }
+
+    Text {
+        y: root.width + 10px;
+        width: root.width;
+        text: root.card.title;
+        font-size: 13px;
+        font-weight: 500;
+        color: Theme.ink;
+        overflow: elide;
+        horizontal-alignment: root.round ? center : left;
+    }
+
+    Text {
+        y: root.width + 30px;
+        width: root.width;
+        text: root.card.subtitle;
+        font-size: 12px;
+        color: Theme.muted;
+        overflow: elide;
+        horizontal-alignment: root.round ? center : left;
+    }
+}
+
+/// A single row of tiles that shows as many as fit (CSS auto-fill grid),
+/// no nested horizontal scrolling.
+export component CardRow inherits Rectangle {
+    in property <[Card]> items;
+    in property <int> src;
+    in property <int> shelf-index;
+    in property <length> min-tile: 132px;
+    in property <length> gap: 16px;
+    property <int> fit: max(1, floor((root.width + gap) / (min-tile + gap)));
+    property <length> tile: (root.width - (fit - 1) * gap) / fit;
+    height: tile + 52px;
+    for c[i] in root.items: CardTile {
+        visible: i < root.fit;
+        x: i * (root.tile + root.gap);
+        y: 0;
+        width: root.tile;
+        card: c;
+        src: root.src;
+        shelf-index: root.shelf-index;
+        index: i;
+    }
+}
+
+/// Wrapping grid of tiles.
+export component CardGrid inherits Rectangle {
+    in property <[Card]> items;
+    in property <int> src;
+    in property <length> min-tile: 150px;
+    in property <length> gap: 18px;
+    property <int> cols: max(1, floor((root.width + gap) / (min-tile + gap)));
+    property <length> tile: (root.width - (cols - 1) * gap) / cols;
+    property <int> rows: ceil(items.length / cols);
+    height: rows * (tile + 52px + gap);
+    for c[i] in root.items: CardTile {
+        x: mod(i, root.cols) * (root.tile + root.gap);
+        y: floor(i / root.cols) * (root.tile + 52px + root.gap);
+        width: root.tile;
+        card: c;
+        src: root.src;
+        shelf-index: 0;
+        index: i;
+    }
+}
+
+/// Title + card row, used for home / artist / explore shelves.
+export component ShelfView inherits VerticalLayout {
+    in property <Shelf> shelf;
+    in property <int> src;
+    in property <int> shelf-index;
+    spacing: 14px;
+    SectionHeader {
+        title: root.shelf.title;
+        see-all => {
+            App.see-all(root.src, root.shelf-index);
+        }
+    }
+
+    CardRow {
+        items: root.shelf.items;
+        src: root.src;
+        shelf-index: root.shelf-index;
+    }
+}

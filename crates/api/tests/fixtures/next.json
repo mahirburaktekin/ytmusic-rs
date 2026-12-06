@@ -1,0 +1,408 @@
+{
+ "responseContext": {
+  "visitorData": "CgtWaXNpdG9yRGF0YQ%3D%3D",
+  "serviceTrackingParams": []
+ },
+ "contents": {
+  "singleColumnMusicWatchNextResultsRenderer": {
+   "tabbedRenderer": {
+    "watchNextTabbedResultsRenderer": {
+     "tabs": [
+      {
+       "tabRenderer": {
+        "title": "Sıradaki",
+        "content": {
+         "musicQueueRenderer": {
+          "content": {
+           "playlistPanelRenderer": {
+            "playlistId": "RDAMVMvidW00000001",
+            "contents": [
+             {
+              "playlistPanelVideoRenderer": {
+               "title": {
+                "runs": [
+                 {
+                  "text": "Geceler"
+                 }
+                ]
+               },
+               "longBylineText": {
+                "runs": [
+                 {
+                  "text": "Ezhel",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCezhel",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "Müptezhel",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "MPREb_muptezhel",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "2017"
+                 }
+                ]
+               },
+               "thumbnail": {
+                "thumbnails": [
+                 {
+                  "url": "https://lh3.googleusercontent.com/w_vidW00000001=w60-h60-l90-rj",
+                  "width": 60,
+                  "height": 60
+                 },
+                 {
+                  "url": "https://lh3.googleusercontent.com/w_vidW00000001=w120-h120-l90-rj",
+                  "width": 120,
+                  "height": 120
+                 },
+                 {
+                  "url": "https://lh3.googleusercontent.com/w_vidW00000001=w226-h226-l90-rj",
+                  "width": 226,
+                  "height": 226
+                 },
+                 {
+                  "url": "https://lh3.googleusercontent.com/w_vidW00000001=w544-h544-l90-rj",
+                  "width": 544,
+                  "height": 544
+                 }
+                ]
+               },
+               "lengthText": {
+                "runs": [
+                 {
+                  "text": "3:21"
+                 }
+                ]
+               },
+               "selected": true,
+               "navigationEndpoint": {
+                "watchEndpoint": {
+                 "videoId": "vidW00000001",
+                 "watchEndpointMusicSupportedConfigs": {
+                  "watchEndpointMusicConfig": {
+                   "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                  }
+                 },
+                 "playlistId": "RDAMVMvidW00000001"
+                }
+               },
+               "videoId": "vidW00000001",
+               "playlistSetVideoId": "SV_vidW00000001",
+               "menu": {
+                "menuRenderer": {
+                 "items": [
+                  {
+                   "toggleMenuServiceItemRenderer": {
+                    "defaultServiceEndpoint": {
+                     "likeEndpoint": {
+                      "status": "INDIFFERENT",
+                      "target": {
+                       "videoId": "vidW00000001"
+                      }
+                     }
+                    }
+                   }
+                  }
+                 ]
+                }
+               }
+              }
+             },
+             {
+              "playlistPanelVideoWrapperRenderer": {
+               "primaryRenderer": {
+                "playlistPanelVideoRenderer": {
+                 "title": {
+                  "runs": [
+                   {
+                    "text": "Felaket"
+                   }
+                  ]
+                 },
+                 "longBylineText": {
+                  "runs": [
+                   {
+                    "text": "Ezhel",
+                    "navigationEndpoint": {
+                     "browseEndpoint": {
+                      "browseId": "UCezhel",
+                      "browseEndpointContextSupportedConfigs": {
+                       "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                       }
+                      }
+                     }
+                    }
+                   },
+                   {
+                    "text": " • "
+                   },
+                   {
+                    "text": "5 Mn görüntüleme"
+                   },
+                   {
+                    "text": " • "
+                   },
+                   {
+                    "text": "2021"
+                   }
+                  ]
+                 },
+                 "thumbnail": {
+                  "thumbnails": [
+                   {
+                    "url": "https://lh3.googleusercontent.com/w_vidW00000002=w60-h60-l90-rj",
+                    "width": 60,
+                    "height": 60
+                   },
+                   {
+                    "url": "https://lh3.googleusercontent.com/w_vidW00000002=w120-h120-l90-rj",
+                    "width": 120,
+                    "height": 120
+                   },
+                   {
+                    "url": "https://lh3.googleusercontent.com/w_vidW00000002=w226-h226-l90-rj",
+                    "width": 226,
+                    "height": 226
+                   },
+                   {
+                    "url": "https://lh3.googleusercontent.com/w_vidW00000002=w544-h544-l90-rj",
+                    "width": 544,
+                    "height": 544
+                   }
+                  ]
+                 },
+                 "lengthText": {
+                  "runs": [
+                   {
+                    "text": "2:58"
+                   }
+                  ]
+                 },
+                 "selected": false,
+                 "navigationEndpoint": {
+                  "watchEndpoint": {
+                   "videoId": "vidW00000002",
+                   "watchEndpointMusicSupportedConfigs": {
+                    "watchEndpointMusicConfig": {
+                     "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                    }
+                   },
+                   "playlistId": "RDAMVMvidW00000001"
+                  }
+                 },
+                 "videoId": "vidW00000002",
+                 "playlistSetVideoId": "SV_vidW00000002",
+                 "menu": {
+                  "menuRenderer": {
+                   "items": [
+                    {
+                     "toggleMenuServiceItemRenderer": {
+                      "defaultServiceEndpoint": {
+                       "likeEndpoint": {
+                        "status": "LIKE",
+                        "target": {
+                         "videoId": "vidW00000002"
+                        }
+                       }
+                      }
+                     }
+                    }
+                   ]
+                  }
+                 }
+                }
+               },
+               "counterpart": [
+                {
+                 "counterpartRenderer": {
+                  "playlistPanelVideoRenderer": {
+                   "title": {
+                    "runs": [
+                     {
+                      "text": "Felaket (Video)"
+                     }
+                    ]
+                   },
+                   "longBylineText": {
+                    "runs": [
+                     {
+                      "text": "Ezhel",
+                      "navigationEndpoint": {
+                       "browseEndpoint": {
+                        "browseId": "UCezhel",
+                        "browseEndpointContextSupportedConfigs": {
+                         "browseEndpointContextMusicConfig": {
+                          "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                         }
+                        }
+                       }
+                      }
+                     }
+                    ]
+                   },
+                   "thumbnail": {
+                    "thumbnails": [
+                     {
+                      "url": "https://lh3.googleusercontent.com/w_vidW0000002V=w60-h60-l90-rj",
+                      "width": 60,
+                      "height": 60
+                     },
+                     {
+                      "url": "https://lh3.googleusercontent.com/w_vidW0000002V=w120-h120-l90-rj",
+                      "width": 120,
+                      "height": 120
+                     },
+                     {
+                      "url": "https://lh3.googleusercontent.com/w_vidW0000002V=w226-h226-l90-rj",
+                      "width": 226,
+                      "height": 226
+                     },
+                     {
+                      "url": "https://lh3.googleusercontent.com/w_vidW0000002V=w544-h544-l90-rj",
+                      "width": 544,
+                      "height": 544
+                     }
+                    ]
+                   },
+                   "lengthText": {
+                    "runs": [
+                     {
+                      "text": "3:05"
+                     }
+                    ]
+                   },
+                   "selected": false,
+                   "navigationEndpoint": {
+                    "watchEndpoint": {
+                     "videoId": "vidW0000002V",
+                     "watchEndpointMusicSupportedConfigs": {
+                      "watchEndpointMusicConfig": {
+                       "musicVideoType": "MUSIC_VIDEO_TYPE_OMV"
+                      }
+                     },
+                     "playlistId": "RDAMVMvidW00000001"
+                    }
+                   },
+                   "videoId": "vidW0000002V",
+                   "playlistSetVideoId": "SV_vidW0000002V",
+                   "menu": {
+                    "menuRenderer": {
+                     "items": [
+                      {
+                       "toggleMenuServiceItemRenderer": {
+                        "defaultServiceEndpoint": {
+                         "likeEndpoint": {
+                          "status": "LIKE",
+                          "target": {
+                           "videoId": "vidW0000002V"
+                          }
+                         }
+                        }
+                       }
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "playlistPanelVideoRenderer": {
+               "title": {
+                "runs": [
+                 {
+                  "text": "Kullanılamaz"
+                 }
+                ]
+               },
+               "unplayableText": {
+                "runs": [
+                 {
+                  "text": "Video kullanılamıyor"
+                 }
+                ]
+               },
+               "videoId": "vidUNPLAY001"
+              }
+             },
+             {
+              "automixPreviewVideoRenderer": {
+               "content": {}
+              }
+             }
+            ],
+            "continuations": [
+             {
+              "nextRadioContinuationData": {
+               "continuation": "CBQSRxILdmlkVzAwMDAwMDE"
+              }
+             }
+            ]
+           }
+          }
+         }
+        }
+       }
+      },
+      {
+       "tabRenderer": {
+        "title": "Sözler",
+        "endpoint": {
+         "browseEndpoint": {
+          "browseId": "MPLYt_lyrics1",
+          "browseEndpointContextSupportedConfigs": {
+           "browseEndpointContextMusicConfig": {
+            "pageType": "MUSIC_PAGE_TYPE_TRACK_LYRICS"
+           }
+          }
+         }
+        }
+       }
+      },
+      {
+       "tabRenderer": {
+        "title": "İlgili",
+        "endpoint": {
+         "browseEndpoint": {
+          "browseId": "MPTRt_related1",
+          "browseEndpointContextSupportedConfigs": {
+           "browseEndpointContextMusicConfig": {
+            "pageType": "MUSIC_PAGE_TYPE_TRACK_RELATED"
+           }
+          }
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

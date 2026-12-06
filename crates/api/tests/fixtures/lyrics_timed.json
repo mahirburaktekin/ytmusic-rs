@@ -1,0 +1,45 @@
+{
+ "responseContext": {
+  "visitorData": "CgtWaXNpdG9yRGF0YQ%3D%3D",
+  "serviceTrackingParams": []
+ },
+ "contents": {
+  "elementRenderer": {
+   "newElement": {
+    "type": {
+     "componentType": {
+      "model": {
+       "timedLyricsModel": {
+        "lyricsData": {
+         "timedLyricsData": [
+          {
+           "lyricLine": "Satır bir",
+           "cueRange": {
+            "startTimeMilliseconds": "1500",
+            "endTimeMilliseconds": "4000",
+            "metadata": {
+             "id": "1"
+            }
+           }
+          },
+          {
+           "lyricLine": "Satır iki",
+           "cueRange": {
+            "startTimeMilliseconds": "4000",
+            "endTimeMilliseconds": "7000",
+            "metadata": {
+             "id": "2"
+            }
+           }
+          }
+         ],
+         "sourceMessage": "Kaynak: Musixmatch"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

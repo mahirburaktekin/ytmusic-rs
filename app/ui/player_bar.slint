@@ -1,0 +1,253 @@
+// Floating dark glass player bar (design <footer>).
+import { Theme, App, Icon, Icons, IconButton, Cover } from "theme.slint";
+
+component Waveform inherits Rectangle {
+    property <int> n: max(1, App.wave.length);
+    // design: 3px gaps, bars >= 2px; tighten the gap on narrow bars
+    property <length> gap: max(1px, min(3px, (root.width - n * 2px) / max(1, n - 1)));
+    property <length> bar: max(2px, (root.width - (n - 1) * gap) / n);
+    // -1 while not dragging
+    property <float> drag: -1;
+    property <int> lit: drag >= 0 ? round(drag * n) : App.played-bars;
+    height: 40px;
+    for h[i] in App.wave: Rectangle {
+        x: i * (root.bar + root.gap);
+        width: root.bar;
+        height: root.height * h;
+        y: (root.height - self.height) / 2;
+        border-radius: 2px;
+        background: i < root.lit ? Theme.accent : #ffffff47;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.drag = max(0, min(1, self.mouse-x / self.width));
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.drag >= 0 {
+                App.seek(root.drag);
+                root.drag = -1;
+            } else if e.kind == PointerEventKind.cancel {
+                root.drag = -1;
+            }
+        }
+        moved => {
+            if root.drag >= 0 {
+                root.drag = max(0, min(1, self.mouse-x / self.width));
+            }
+        }
+    }
+}
+
+component VolumePopup inherits PopupWindow {
+    width: 200px;
+    height: 52px;
+    Rectangle {
+        border-radius: 16px;
+        background: #3a3735f2;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #1e1a1640;
+        IconButton {
+            x: 4px;
+            width: 40px;
+            icon: App.muted ? Icons.mute : Icons.volume;
+            tint: #ffffffd9;
+            clicked => {
+                App.toggle-mute();
+            }
+        }
+
+        track := Rectangle {
+            x: 52px;
+            width: parent.width - 52px - 18px;
+            height: 24px;
+            property <float> value: App.muted ? 0 : App.volume;
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: #ffffff47;
+            }
+
+            Rectangle {
+                x: 0;
+                width: parent.width * track.value;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+
+            Rectangle {
+                x: parent.width * track.value - 7px;
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: Theme.accent;
+            }
+
+            vta := TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        App.set-volume(max(0, min(1, self.mouse-x / self.width)));
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        App.set-volume(max(0, min(1, self.mouse-x / self.width)));
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PlayerBar inherits Rectangle {
+    border-radius: 22px;
+    background: Theme.glass;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    drop-shadow-offset-y: 20px;
+    drop-shadow-blur: 50px;
+    drop-shadow-color: #1e1a1640;
+
+    vol := VolumePopup {
+        x: root.width - 200px - 8px;
+        y: -60px;
+    }
+
+    HorizontalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 18px;
+        // cover + text
+        HorizontalLayout {
+            spacing: 12px;
+            horizontal-stretch: 0;
+            width: 150px;
+            Cover {
+                y: (parent.height - 46px) / 2;
+                width: 46px;
+                height: 46px;
+                cover: App.np-cover;
+                art: App.np-art;
+                has-art: App.np-has-art;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: App.has-track ? App.np-artist : "ytmusic-rs";
+                    font-size: 11px;
+                    color: #ffffffbf;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: App.has-track ? App.np-title : "Çalan bir şey yok";
+                    font-size: 15px;
+                    font-weight: 500;
+                    color: #ffffff;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // transport
+        HorizontalLayout {
+            spacing: 4px;
+            horizontal-stretch: 0;
+            IconButton {
+                y: (parent.height - 44px) / 2;
+                icon: Icons.prev;
+                icon-size: 16px;
+                filled: true;
+                tint: #ffffff;
+                clicked => {
+                    App.previous();
+                }
+            }
+
+            Rectangle {
+                y: (parent.height - 44px) / 2;
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: pta.pressed ? #e9e86c : Theme.accent;
+                Icon {
+                    commands: App.playing ? Icons.pause : Icons.play;
+                    filled: true;
+                    tint: Theme.dark;
+                    width: 16px;
+                    height: 16px;
+                }
+
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        App.play-pause();
+                    }
+                }
+            }
+
+            IconButton {
+                y: (parent.height - 44px) / 2;
+                icon: Icons.next;
+                icon-size: 16px;
+                filled: true;
+                tint: #ffffff;
+                clicked => {
+                    App.next();
+                }
+            }
+        }
+
+        Waveform {
+            y: (parent.height - 40px) / 2;
+            horizontal-stretch: 1;
+            min-width: 120px;
+        }
+
+        Text {
+            text: App.time-text;
+            font-size: 13px;
+            color: #ffffffcc;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+            min-width: 40px;
+        }
+
+        HorizontalLayout {
+            spacing: 2px;
+            horizontal-stretch: 0;
+            IconButton {
+                y: (parent.height - 44px) / 2;
+                icon: Icons.shuffle;
+                tint: App.shuffle ? Theme.accent : #ffffffd9;
+                clicked => {
+                    App.toggle-shuffle();
+                }
+            }
+
+            IconButton {
+                y: (parent.height - 44px) / 2;
+                icon: Icons.queue;
+                tint: #ffffffd9;
+                clicked => {
+                    App.select-np-tab(0);
+                }
+            }
+
+            IconButton {
+                y: (parent.height - 44px) / 2;
+                icon: App.muted ? Icons.mute : Icons.volume;
+                tint: #ffffffd9;
+                clicked => {
+                    vol.show();
+                }
+            }
+        }
+    }
+}

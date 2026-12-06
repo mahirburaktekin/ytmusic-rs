@@ -3,6 +3,13 @@ name = "ytm-player"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Audio engine of ytmusic-rs: streaming buffer, symphonia decoding, rodio output"
 
 [dependencies]
 ytm-core.workspace = true
+crossbeam-channel.workspace = true
+log.workspace = true
+thiserror.workspace = true
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac", "mp3", "flac", "ogg", "vorbis", "wav", "pcm"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }

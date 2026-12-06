@@ -1,0 +1,319 @@
+// Search: input with live suggestions, filter chips and sectioned results.
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme, App, Src, Icon, Icons, IconButton, Chip, SectionHeader, TrackRowItem, CardRow, CardGrid, CardTile } from "theme.slint";
+
+export component SearchView inherits Rectangle {
+    property <int> tick: App.focus-search-tick;
+    property <bool> suggest-open;
+    property <bool> show-suggest: suggest-open && App.suggestions.length > 0 && input.text != "";
+    changed tick => {
+        input.focus();
+    }
+    init => {
+        input.focus();
+    }
+
+    VerticalLayout {
+        spacing: 16px;
+        // search field
+        Rectangle {
+            height: 50px;
+            border-radius: 16px;
+            background: Theme.light;
+            border-width: input.has-focus ? 1px : 0px;
+            border-color: #d6d1cb;
+            Icon {
+                x: 16px;
+                commands: Icons.search;
+                tint: #5e5a55;
+            }
+
+            input := TextInput {
+                x: 48px;
+                width: parent.width - 48px - 48px;
+                height: parent.height;
+                text <=> App.query;
+                font-size: 15px;
+                color: Theme.ink;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: #f8f77a;
+                selection-foreground-color: Theme.ink;
+                edited => {
+                    root.suggest-open = true;
+                    App.search-edited(self.text);
+                }
+                accepted => {
+                    root.suggest-open = false;
+                    App.search-submit(self.text);
+                }
+            }
+
+            if input.text == "": Text {
+                x: 48px;
+                text: "Şarkı, albüm, sanatçı ara";
+                font-size: 15px;
+                color: #a29d97;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+            if input.text != "": IconButton {
+                x: parent.width - 47px;
+                icon: Icons.close;
+                icon-size: 16px;
+                clicked => {
+                    App.query = "";
+                    App.search-edited("");
+                    input.focus();
+                }
+            }
+        }
+
+        // filter chips (scroll sideways when they do not fit)
+        Flickable {
+            height: 34px;
+            interactive: true;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for f[i] in ["Tümü", "Şarkılar", "Videolar", "Albümler", "Sanatçılar", "Çalma listeleri", "Topluluk", "Podcast'ler"]: Chip {
+                    text: f;
+                    active: App.search-filter == i;
+                    clicked => {
+                        App.select-filter(i);
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            // no query yet: recent searches
+            if !App.has-results: VerticalLayout {
+                alignment: start;
+                spacing: 6px;
+                Text {
+                    text: App.search-history.length > 0 ? "Son aramalar" : "Aramaya başla";
+                    font-size: 18px;
+                    font-weight: 500;
+                    color: Theme.ink;
+                }
+
+                if App.search-history.length == 0: Text {
+                    text: "Yazmaya başlayın; öneriler anında gelir. Enter ile arayın.";
+                    font-size: 13px;
+                    color: Theme.muted;
+                }
+                for h in App.search-history: Rectangle {
+                    height: 40px;
+                    border-radius: 10px;
+                    background: hta.has-hover ? Theme.light : transparent;
+                    Icon {
+                        x: 8px;
+                        commands: Icons.search;
+                        width: 16px;
+                        height: 16px;
+                        tint: Theme.muted;
+                    }
+
+                    Text {
+                        x: 34px;
+                        text: h;
+                        font-size: 14px;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+
+                    hta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            App.query = h;
+                            App.search-submit(h);
+                        }
+                    }
+                }
+            }
+
+            // everything
+            if App.has-results && App.search-filter == 0: sv1 := ScrollView {
+                content-width: self.visible-width;
+                VerticalLayout {
+                    width: sv1.visible-width;
+                    spacing: 24px;
+                    padding-bottom: 12px;
+                    if App.has-top || App.search-songs.length > 0: HorizontalLayout {
+                        spacing: 24px;
+                        if App.has-top: VerticalLayout {
+                            spacing: 14px;
+                            width: 200px;
+                            alignment: start;
+                            SectionHeader {
+                                title: "En iyi sonuç";
+                                link: false;
+                            }
+
+                            CardTile {
+                                width: 200px;
+                                card: App.search-top;
+                                src: Src.search-top;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            SectionHeader {
+                                title: "Şarkılar";
+                                see-all => {
+                                    App.select-filter(1);
+                                }
+                            }
+
+                            Rectangle {
+                                height: 10px;
+                            }
+
+                            for r[i] in App.search-songs: TrackRowItem {
+                                visible: i < 4;
+                                height: i < 4 ? 65px : 0px;
+                                track: r;
+                                src: Src.search-songs;
+                                index: i;
+                            }
+                        }
+                    }
+                    if App.search-artists.length > 0: VerticalLayout {
+                        spacing: 14px;
+                        SectionHeader {
+                            title: "Sanatçılar";
+                            see-all => {
+                                App.select-filter(4);
+                            }
+                        }
+
+                        CardRow {
+                            items: App.search-artists;
+                            src: Src.search-artists;
+                            min-tile: 110px;
+                        }
+                    }
+                    if App.search-albums.length > 0: VerticalLayout {
+                        spacing: 14px;
+                        SectionHeader {
+                            title: "Albümler";
+                            see-all => {
+                                App.select-filter(3);
+                            }
+                        }
+
+                        CardRow {
+                            items: App.search-albums;
+                            src: Src.search-albums;
+                        }
+                    }
+                    if App.search-playlists.length > 0: VerticalLayout {
+                        spacing: 14px;
+                        SectionHeader {
+                            title: "Çalma listeleri";
+                            see-all => {
+                                App.select-filter(5);
+                            }
+                        }
+
+                        CardRow {
+                            items: App.search-playlists;
+                            src: Src.search-playlists;
+                        }
+                    }
+                    if App.search-videos.length > 0: VerticalLayout {
+                        SectionHeader {
+                            title: "Videolar";
+                            see-all => {
+                                App.select-filter(2);
+                            }
+                        }
+
+                        Rectangle {
+                            height: 10px;
+                        }
+
+                        for r[i] in App.search-videos: TrackRowItem {
+                            visible: i < 3;
+                            height: i < 3 ? 65px : 0px;
+                            track: r;
+                            src: Src.search-videos;
+                            index: i;
+                        }
+                    }
+                }
+            }
+
+            // songs / videos: virtualised list
+            if App.has-results && (App.search-filter == 1 || App.search-filter == 2): ListView {
+                for r[i] in (App.search-filter == 2 ? App.search-videos : App.search-songs): TrackRowItem {
+                    track: r;
+                    src: App.search-filter == 2 ? Src.search-videos : Src.search-songs;
+                    index: i;
+                }
+            }
+
+            // albums / artists / playlists: grid
+            if App.has-results && App.search-filter >= 3: sv2 := ScrollView {
+                content-width: self.visible-width;
+                VerticalLayout {
+                    width: sv2.visible-width;
+                    padding-bottom: 12px;
+                    CardGrid {
+                        items: App.search-filter == 3 ? App.search-albums : (App.search-filter == 4 ? App.search-artists : App.search-playlists);
+                        src: App.search-filter == 3 ? Src.search-albums : (App.search-filter == 4 ? Src.search-artists : Src.search-playlists);
+                    }
+                }
+            }
+        }
+    }
+
+    // live suggestions drop-down
+    if root.show-suggest: Rectangle {
+        y: 54px;
+        height: min(App.suggestions.length, 8) * 40px + 12px;
+        border-radius: 14px;
+        background: #ffffff;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: #28221e33;
+        border-width: 1px;
+        border-color: Theme.line;
+        for s[i] in App.suggestions: Rectangle {
+            visible: i < 8;
+            x: 6px;
+            y: 6px + i * 40px;
+            width: parent.width - 12px;
+            height: 40px;
+            border-radius: 10px;
+            background: sta.has-hover ? Theme.light : transparent;
+            Icon {
+                x: 10px;
+                commands: Icons.search;
+                width: 16px;
+                height: 16px;
+                tint: Theme.muted;
+            }
+
+            Text {
+                x: 36px;
+                text: s;
+                font-size: 14px;
+                color: Theme.ink;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+
+            sta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.suggest-open = false;
+                    App.query = s;
+                    App.search-submit(s);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,140 @@
+// Top bar inside the white card: breadcrumb | search + tabs | settings, bell, avatar.
+import { Theme, App, Icon, Icons, IconButton } from "theme.slint";
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    height: 40px;
+    width: label.preferred-width + 24px;
+    border-radius: 10px;
+    label := Text {
+        text: root.text;
+        font-size: 14px;
+        font-weight: root.active ? 500 : 400;
+        color: root.active ? Theme.dark : (ta.has-hover ? Theme.ink : Theme.tab);
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component TopBar inherits HorizontalLayout {
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    spacing: 16px;
+    height: 44px;
+    // breadcrumb
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        min-width: 0;
+        spacing: 10px;
+        alignment: start;
+        if App.crumb-parent != "": Text {
+            text: App.crumb-parent;
+            font-size: 14px;
+            color: pta.has-hover ? Theme.ink : Theme.crumb;
+            vertical-alignment: center;
+            pta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    App.back();
+                }
+            }
+        }
+        if App.crumb-parent != "": Icon {
+            y: (parent.height - 16px) / 2;
+            commands: Icons.chevron;
+            width: 16px;
+            height: 16px;
+            tint: Theme.crumb;
+        }
+        Text {
+            text: App.crumb-current;
+            font-size: 14px;
+            font-weight: 500;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // search + tabs
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: center;
+        IconButton {
+            icon: Icons.search;
+            tint: #5e5a55;
+            clicked => {
+                App.open-search();
+            }
+        }
+
+        for t[i] in ["Yeni çıkanlar", "Akış", "Karışık çal"]: Tab {
+            y: 2px;
+            text: t;
+            active: App.nav == 0 && App.tab == i && App.view != 1;
+            clicked => {
+                App.select-tab(i);
+            }
+        }
+    }
+
+    // actions
+    HorizontalLayout {
+        horizontal-stretch: 1;
+        min-width: 0;
+        spacing: 4px;
+        alignment: end;
+        IconButton {
+            icon: Icons.settings;
+            clicked => {
+                App.top-action(0);
+            }
+        }
+
+        IconButton {
+            icon: Icons.bell;
+            clicked => {
+                App.top-action(1);
+            }
+            Rectangle {
+                x: parent.width - 12px - 7px;
+                y: 11px;
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.bell-dot;
+            }
+        }
+
+        Rectangle {
+            width: 44px;
+            Rectangle {
+                x: 6px;
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
+                clip: true;
+                background: @linear-gradient(135deg, #d8c3b0 0%, #9c8577 100%);
+                if root.has-avatar: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.avatar;
+                    image-fit: ImageFit.cover;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        App.top-action(2);
+                    }
+                }
+            }
+        }
+    }
+}

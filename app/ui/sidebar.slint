@@ -1,0 +1,92 @@
+// Full-height dark glass sidebar (design: <nav aria-label="Kenar çubuğu">).
+import { Theme, App } from "theme.slint";
+
+component SideItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    height: 48px;
+    width: label.preferred-width + 44px;
+    border-radius: 24px;
+    background: active ? Theme.pill : (ta.has-hover ? #ffffff14 : transparent);
+    label := Text {
+        x: 22px;
+        text: root.text;
+        font-size: 16px;
+        font-weight: root.active ? 400 : 300;
+        color: root.active ? Theme.accent : (ta.has-hover ? #ffffff : #ffffffd1);
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component SideHeading inherits Text {
+    font-size: 19px;
+    font-weight: 400;
+    color: #ffffff;
+}
+
+export component Sidebar inherits Rectangle {
+    background: Theme.glass;
+    border-top-left-radius: 28px;
+    border-bottom-left-radius: 28px;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+
+    VerticalLayout {
+        padding-top: 26px;
+        padding-left: 24px;
+        padding-right: 70px;
+        padding-bottom: 30px;
+        spacing: 10px;
+        alignment: start;
+        // Room where the design draws window controls (we keep native decorations).
+        Rectangle {
+            height: 53px;
+        }
+
+        HorizontalLayout {
+            padding-left: 22px;
+            padding-bottom: 10px;
+            SideHeading {
+                text: "Kitaplık";
+            }
+        }
+
+        for t[i] in ["Göz at", "Şarkılar", "Albümler", "Sanatçılar", "Radyo"]: HorizontalLayout {
+            alignment: start;
+            SideItem {
+                text: t;
+                active: App.nav == i;
+                clicked => {
+                    App.navigate(i);
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 22px;
+            padding-top: 40px;
+            padding-bottom: 10px;
+            SideHeading {
+                text: "Müziğim";
+            }
+        }
+
+        for t[i] in ["Son çalınanlar", "Favori şarkılar", "Çalma listeleri", "Yerel dosyalar"]: HorizontalLayout {
+            alignment: start;
+            SideItem {
+                text: t;
+                active: App.nav == i + 5;
+                clicked => {
+                    App.navigate(i + 5);
+                }
+            }
+        }
+    }
+}

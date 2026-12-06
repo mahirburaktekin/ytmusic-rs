@@ -1,0 +1,211 @@
+//! Thumbnail loader.
+//!
+//! Two worker threads download images with `ureq`, decode them with `image`
+//! (jpeg/png/webp only), crop+resize them to the displayed size and hand a
+//! `SharedPixelBuffer` back to the UI thread via `invoke_from_event_loop`.
+//! The UI thread keeps a small LRU of ready `slint::Image`s and a list of
+//! waiters per key, so a thumbnail is fetched only once even if several rows
+//! show it. Nothing here ever decodes or blocks on the UI thread.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use crossbeam_channel::{unbounded, Receiver, Sender};
+use slint::{Image, Model, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use ytm_core::Thumbnail;
+
+use crate::{Card, TrackRow};
+
+const CACHE_CAP: usize = 200;
+const WORKERS: usize = 2;
+const MAX_BYTES: u64 = 8 << 20;
+
+type Key = (String, u32);
+type Waiter = Box<dyn FnOnce(Image)>;
+
+struct Job {
+    /// cache key (original url)
+    key: String,
+    /// url actually fetched (possibly resized server side)
+    fetch: String,
+    px: u32,
+}
+
+#[derive(Default)]
+struct State {
+    tx: Option<Sender<Job>>,
+    cache: HashMap<Key, (Image, u64)>,
+    tick: u64,
+    waiters: HashMap<Key, Vec<Waiter>>,
+    scale: f32,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State { scale: 1.0, ..Default::default() });
+}
+
+/// Start the worker threads. Call once on the UI thread.
+pub fn init(scale_factor: f32) {
+    let (tx, rx) = unbounded::<Job>();
+    for i in 0..WORKERS {
+        let rx = rx.clone();
+        let _ = std::thread::Builder::new()
+            .name(format!("thumbs-{i}"))
+            .stack_size(256 * 1024)
+            .spawn(move || worker(rx));
+    }
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.tx = Some(tx);
+        s.scale = scale_factor.max(1.0);
+    });
+}
+
+/// Ask for `url` at `logical` px (square). Returns the image right away when
+/// cached, otherwise calls `on_ready` later on the UI thread (never on failure).
+pub fn request(url: &str, logical: u32, on_ready: impl FnOnce(Image) + 'static) -> Option<Image> {
+    if url.is_empty() {
+        return None;
+    }
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let px = ((logical as f32) * s.scale).round().clamp(16.0, 1024.0) as u32;
+        let key = (url.to_string(), px);
+        s.tick += 1;
+        let tick = s.tick;
+        if let Some((img, t)) = s.cache.get_mut(&key) {
+            *t = tick;
+            return Some(img.clone());
+        }
+        let first = !s.waiters.contains_key(&key);
+        s.waiters.entry(key).or_default().push(Box::new(on_ready));
+        if first {
+            if let Some(tx) = &s.tx {
+                let _ = tx.send(Job { key: url.to_string(), fetch: sized_url(url, px), px });
+            }
+        }
+        None
+    })
+}
+
+/// Choose the right thumbnail variant for a display size.
+pub fn pick(thumbs: &[Thumbnail], logical: u32) -> Option<&str> {
+    let scale = STATE.with(|s| s.borrow().scale);
+    ytm_core::best_thumbnail(thumbs, (logical as f32 * scale) as u32).map(|t| t.url.as_str())
+}
+
+/// googleusercontent / ggpht urls can be resized server side: ask for what we show.
+fn sized_url(url: &str, px: u32) -> String {
+    if url.contains("googleusercontent.com") || url.contains("ggpht.com") {
+        if let Some(eq) = url.rfind('=') {
+            let tail = &url[eq + 1..];
+            if tail.starts_with('w') || tail.starts_with('s') {
+                return format!("{}=w{px}-h{px}-l90-rj", &url[..eq]);
+            }
+        }
+    }
+    url.to_string()
+}
+
+fn deliver(key: Key, buf: Option<SharedPixelBuffer<Rgba8Pixel>>) {
+    let ready: Vec<(Waiter, Image)> = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let waiters = s.waiters.remove(&key).unwrap_or_default();
+        let Some(buf) = buf else { return Vec::new() };
+        let img = Image::from_rgba8(buf);
+        s.tick += 1;
+        let tick = s.tick;
+        if s.cache.len() >= CACHE_CAP {
+            if let Some(old) = s.cache.iter().min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone()) {
+                s.cache.remove(&old);
+            }
+        }
+        s.cache.insert(key, (img.clone(), tick));
+        waiters.into_iter().map(|w| (w, img.clone())).collect()
+    });
+    for (w, img) in ready {
+        w(img);
+    }
+}
+
+fn worker(rx: Receiver<Job>) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) ytmusic-rs")
+        .build()
+        .into();
+    for job in rx {
+        let buf = fetch_decode(&agent, &job.fetch, job.px)
+            .map_err(|e| log::debug!("thumbnail {}: {e}", job.fetch))
+            .ok();
+        let key = (job.key, job.px);
+        if slint::invoke_from_event_loop(move || deliver(key, buf)).is_err() {
+            break;
+        }
+    }
+}
+
+fn fetch_decode(agent: &ureq::Agent, url: &str, px: u32) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
+    let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
+    let bytes = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_BYTES)
+        .read_to_vec()
+        .map_err(|e| e.to_string())?;
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    let img = img.resize_to_fill(px, px, image::imageops::FilterType::Triangle).into_rgba8();
+    let (w, h) = img.dimensions();
+    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), w, h))
+}
+
+// ------------------------------------------------------------ model helpers
+
+pub trait HasArt: Clone + 'static {
+    fn key(&self) -> &SharedString;
+    fn set_art(&mut self, img: Image);
+}
+
+impl HasArt for TrackRow {
+    fn key(&self) -> &SharedString {
+        &self.id
+    }
+    fn set_art(&mut self, img: Image) {
+        self.art = img;
+        self.has_art = true;
+    }
+}
+
+impl HasArt for Card {
+    fn key(&self) -> &SharedString {
+        &self.id
+    }
+    fn set_art(&mut self, img: Image) {
+        self.art = img;
+        self.has_art = true;
+    }
+}
+
+/// Load the thumbnail for row `idx` of `model` and patch the row when ready.
+pub fn load_row<T: HasArt>(model: &Rc<VecModel<T>>, idx: usize, thumbs: &[Thumbnail], logical: u32) {
+    let Some(url) = pick(thumbs, logical) else { return };
+    let Some(row) = model.row_data(idx) else { return };
+    let id = row.key().clone();
+    let weak = Rc::downgrade(model);
+    let now = request(url, logical, move |img| {
+        let Some(m) = weak.upgrade() else { return };
+        if let Some(mut r) = m.row_data(idx) {
+            if *r.key() == id {
+                r.set_art(img);
+                m.set_row_data(idx, r);
+            }
+        }
+    });
+    if let Some(img) = now {
+        let mut r = row;
+        r.set_art(img);
+        model.set_row_data(idx, r);
+    }
+}
