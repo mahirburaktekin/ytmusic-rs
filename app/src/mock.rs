@@ -734,6 +734,11 @@ impl Catalog {
             Request::Charts { .. } => Response::Shelves(self.shelves("charts")),
             Request::NewReleases => Response::Shelves(self.shelves("new")),
             Request::Explore => Response::Shelves(self.shelves("explore")),
+            Request::SignIn { .. } => Response::SignedIn {
+                account: Some(UserAccount { name: "Deniz".into(), channel_handle: Some("@deniz".into()), thumbnails: vec![] }),
+                cookie: "SAPISID=mock".into(),
+            },
+            Request::SignOut => Response::Done { created_id: None },
             Request::Account => Response::Account(Some(UserAccount {
                 name: "Deniz".into(),
                 channel_handle: Some("@deniz".into()),

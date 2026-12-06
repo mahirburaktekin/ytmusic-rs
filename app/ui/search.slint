@@ -21,11 +21,11 @@ export component SearchView inherits Rectangle {
             border-radius: 16px;
             background: Theme.light;
             border-width: input.has-focus ? 1px : 0px;
-            border-color: #d6d1cb;
+            border-color: Theme.divider;
             Icon {
                 x: 16px;
                 commands: Icons.search;
-                tint: #5e5a55;
+                tint: Theme.icon;
             }
 
             input := TextInput {
@@ -53,7 +53,7 @@ export component SearchView inherits Rectangle {
                 x: 48px;
                 text: "Şarkı, albüm, sanatçı ara";
                 font-size: 15px;
-                color: #a29d97;
+                color: Theme.muted;
                 vertical-alignment: center;
                 height: parent.height;
             }
@@ -275,7 +275,7 @@ export component SearchView inherits Rectangle {
         y: 54px;
         height: min(App.suggestions.length, 8) * 40px + 12px;
         border-radius: 14px;
-        background: #ffffff;
+        background: Theme.card;
         drop-shadow-blur: 30px;
         drop-shadow-offset-y: 10px;
         drop-shadow-color: #28221e33;

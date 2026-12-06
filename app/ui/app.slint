@@ -13,6 +13,7 @@ import { SearchView } from "search.slint";
 import { CollectionView, ArtistView, TrackListView, GridView, ShelvesView, InfoView } from "pages.slint";
 import { NowPlaying } from "now_playing.slint";
 import { PlayerBar } from "player_bar.slint";
+import { TitleBar, ResizeEdges, SettingsPopup } from "chrome.slint";
 
 export { Theme, App, Src }
 
@@ -21,7 +22,7 @@ component MenuPopup inherits PopupWindow {
     height: App.menu-items.length * 40px + 12px;
     Rectangle {
         border-radius: 14px;
-        background: #ffffff;
+        background: Theme.card;
         border-width: 1px;
         border-color: Theme.line;
         drop-shadow-blur: 30px;
@@ -63,16 +64,21 @@ export component AppWindow inherits Window {
     preferred-height: 960px;
     min-width: 1100px;
     min-height: 720px;
+    no-frame: true;
     default-font-family: "Poppins";
-    background: #b5a9a4;
+    background: App.tint;
+    animate background { duration: 900ms; easing: ease-in-out; }
 
-    property <length> pad-y: min(40px, root.height * 0.042);
-    property <length> cw: min(1280px, root.width) - 56px;
-    property <length> cx: (root.width - cw) / 2;
+    property <length> m: App.maximized ? 0px : 10px;
+    property <length> top: 40px;
+    property <length> side-w: 280px;
+    property <length> card-x: m + side-w - 46px;
+    property <length> card-w: root.width - card-x - m;
+    property <length> body-h: root.height - top - m;
     property <length> bar-h: 72px;
-    property <length> row-h: root.height - 2 * pad-y - 24px - bar-h;
     property <int> view: App.view;
     property <int> menu-tick: App.menu-tick;
+    property <int> settings-tick: App.settings-tick;
 
     changed view => {
         if view != 1 {
@@ -81,6 +87,9 @@ export component AppWindow inherits Window {
     }
     changed menu-tick => {
         menu.show();
+    }
+    changed settings-tick => {
+        settings.show();
     }
     init => {
         keys.focus();
@@ -92,9 +101,18 @@ export component AppWindow inherits Window {
         height: root.height;
         source: root.backdrop;
         image-fit: fill;
+        opacity: Theme.night ? 0.35 : 1.0;
+    }
+
+    TitleBar {
+        x: 0;
+        y: 0;
+        width: root.width;
     }
 
     keys := FocusScope {
+        y: root.top;
+        height: root.height - root.top;
         key-pressed(event) => {
             if event.modifiers.control && (event.text == "f" || event.text == "F") {
                 App.open-search();
@@ -124,26 +142,29 @@ export component AppWindow inherits Window {
         }
 
         Sidebar {
-            x: root.cx;
-            y: root.pad-y;
-            width: 310px;
-            height: root.row-h;
+            x: root.m;
+            y: 0;
+            width: root.side-w;
+            height: root.body-h;
         }
 
-        // the big white card overlaps the sidebar by 46px
+        // the big card overlaps the sidebar by 46px and fills the window
         Rectangle {
-            x: root.cx + 310px - 46px;
-            y: root.pad-y;
-            width: root.cw - 310px + 46px;
-            height: root.row-h;
+            x: root.card-x;
+            y: 0;
+            width: root.card-w;
+            height: root.body-h;
             border-radius: 28px;
-            background: Theme.card;
-            drop-shadow-offset-y: 30px;
-            drop-shadow-blur: 80px;
+            // a hint of the cover colour, so the whole window follows the song
+            background: Theme.card.mix(App.tint, Theme.night ? 0.8 : 0.86);
+            animate background { duration: 900ms; easing: ease-in-out; }
+            drop-shadow-offset-y: 20px;
+            drop-shadow-blur: 60px;
             drop-shadow-color: #28221e2e;
 
             VerticalLayout {
                 padding: 30px;
+                padding-bottom: root.bar-h + 32px;
                 spacing: 24px;
                 TopBar {
                     avatar: root.avatar;
@@ -203,22 +224,22 @@ export component AppWindow inherits Window {
                     }
 
                     NowPlaying {
-                        width: 260px;
+                        width: 300px;
                     }
                 }
             }
         }
 
         PlayerBar {
-            width: min(860px, root.cw);
+            width: min(900px, root.card-w - 48px);
             height: root.bar-h;
-            x: (root.width - self.width) / 2;
-            y: root.pad-y + root.row-h + 24px;
+            x: root.card-x + (root.card-w - self.width) / 2;
+            y: root.body-h - root.bar-h - 16px;
         }
 
         if App.toast != "": Rectangle {
-            x: (root.width - self.width) / 2;
-            y: root.pad-y + root.row-h - 58px;
+            x: root.card-x + (root.card-w - self.width) / 2;
+            y: root.body-h - root.bar-h - 72px;
             width: toast-text.preferred-width + 40px;
             height: 40px;
             border-radius: 20px;
@@ -232,7 +253,17 @@ export component AppWindow inherits Window {
 
         menu := MenuPopup {
             x: max(8px, min(root.width - 228px, App.menu-x));
-            y: min(root.height - self.height - 8px, App.menu-y);
+            y: min(root.height - root.top - self.height - 8px, App.menu-y - root.top);
         }
+
+        settings := SettingsPopup {
+            x: root.width - self.width - 40px;
+            y: 70px;
+        }
+    }
+
+    if !App.maximized: ResizeEdges {
+        width: root.width;
+        height: root.height;
     }
 }

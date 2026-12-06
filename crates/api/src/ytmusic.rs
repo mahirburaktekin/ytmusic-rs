@@ -28,6 +28,30 @@ impl YtMusic {
         })
     }
 
+    /// Sign in with a raw cookie header (`None` signs out).
+    pub fn set_cookie(&self, cookie: Option<&str>) -> Result<(), ApiError> {
+        self.http.set_cookie(cookie)
+    }
+
+    /// Sign in from a cookie header or a local browser's cookies, then verify
+    /// the session by loading the account. Returns the account and the cookie
+    /// to persist.
+    pub fn sign_in(&self, browser: Option<&str>, cookie: Option<&str>) -> Result<(Option<UserAccount>, String), ApiError> {
+        let cookie = match (cookie.map(str::trim).filter(|c| !c.is_empty()), browser) {
+            (Some(c), _) => c.to_string(),
+            (None, Some(b)) => crate::auth::cookie_from_browser(b, self.http.cfg.yt_dlp_path.as_deref())?,
+            (None, None) => return Err(ApiError::InvalidArgument("no cookie or browser given".into())),
+        };
+        self.http.set_cookie(Some(&cookie))?;
+        match self.account() {
+            Ok(acc) => Ok((acc, cookie)),
+            Err(e) => {
+                let _ = self.http.set_cookie(None);
+                Err(e)
+            }
+        }
+    }
+
     /// True when a signed-in cookie was configured.
     pub fn is_authenticated(&self) -> bool {
         self.http.is_authenticated()
@@ -400,6 +424,14 @@ impl YtMusic {
         use Response as R;
         let done = |_: ()| R::Done { created_id: None };
         Ok(match req {
+            Q::SignIn { browser, cookie } => {
+                let (account, cookie) = self.sign_in(browser.as_deref(), cookie.as_deref())?;
+                R::SignedIn { account, cookie }
+            }
+            Q::SignOut => {
+                self.set_cookie(None)?;
+                R::Done { created_id: None }
+            }
             Q::Home { continuation } => R::Home(self.home(continuation.as_deref())?),
             Q::HomeChip { params } => R::Home(self.home_chip(&params)?),
             Q::Search { query, filter } => R::Search(self.search(&query, filter)?),

@@ -29,6 +29,21 @@ YTM_BACKEND=mock cargo run --release    # internetsiz, sahte verilerle
 SLINT_BACKEND=winit-software cargo run  # OpenGL yoksa yazılım çizici
 ```
 
+### Google hesabıyla giriş
+
+Sağ üstteki ayarlar simgesine ya da profil resmine tıkla.
+
+- **Tarayıcıdan:** Firefox, Chrome, Edge ya da Brave'i seç. Uygulama, o tarayıcıda açık olan music.youtube.com oturumunun çerezlerini `yt-dlp` ile okur.
+- **Elle:** Tarayıcının geliştirici araçlarından music.youtube.com isteğinin `Cookie` başlığını kopyalayıp yapıştır.
+
+Şifren hiçbir yere gitmez ve saklanmaz. Sadece oturum çerezi `%APPDATA%\ytmusic-rs\cookie.txt` dosyasında tutulur (Linux/macOS'ta `~/.config/ytmusic-rs/`). "Çıkış yap" bu dosyayı siler.
+
+Not: Windows'ta Chrome ve Edge çerezlerini şifreliyor, bu yüzden okuma başarısız olabilir. Böyle olursa Firefox'u kullan ya da çerezi elle yapıştır.
+
+Koyu tema da aynı ayarlar penceresinden açılır. Pencerenin arka planı, çalan şarkının kapağındaki baskın rengin soluk bir tonuna yumuşak bir geçişle döner.
+
+![Koyu tema](app/screenshots/home-dark.png)
+
 ### İsteğe bağlı ayarlar
 
 - `YTM_COOKIE` ya da `~/.config/ytmusic-rs/cookie.txt`: Oturum açılmış bir music.youtube.com sekmesinin `Cookie` başlığı. Kitaplık, beğenme ve çalma listesi düzenleme bununla açılır.

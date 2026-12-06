@@ -12,7 +12,7 @@ component Tab inherits Rectangle {
         text: root.text;
         font-size: 14px;
         font-weight: root.active ? 500 : 400;
-        color: root.active ? Theme.dark : (ta.has-hover ? Theme.ink : Theme.tab);
+        color: root.active ? Theme.ink : (ta.has-hover ? Theme.ink : Theme.tab);
     }
 
     ta := TouchArea {
@@ -69,7 +69,7 @@ export component TopBar inherits HorizontalLayout {
         alignment: center;
         IconButton {
             icon: Icons.search;
-            tint: #5e5a55;
+            tint: Theme.icon;
             clicked => {
                 App.open-search();
             }

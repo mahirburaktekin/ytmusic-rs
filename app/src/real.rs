@@ -6,26 +6,12 @@ use crossbeam_channel::unbounded;
 
 use crate::Backend;
 
-/// Optional raw `Cookie` header of a signed-in music.youtube.com session.
-/// Read from `YTM_COOKIE`, else from `<config dir>/ytmusic-rs/cookie.txt`.
-fn load_cookie() -> Option<String> {
-    if let Ok(c) = std::env::var("YTM_COOKIE") {
-        return Some(c.trim().to_owned()).filter(|c| !c.is_empty());
-    }
-    let dir = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    let text = std::fs::read_to_string(dir.join("ytmusic-rs").join("cookie.txt")).ok()?;
-    Some(text.trim().to_owned()).filter(|c| !c.is_empty())
-}
-
 /// Start the API worker threads and the audio thread.
 pub fn spawn_real() -> Result<Backend, String> {
     let cfg = ytm_api::Config {
         language: std::env::var("YTM_LANG").unwrap_or_else(|_| "tr".into()),
         region: std::env::var("YTM_REGION").unwrap_or_else(|_| "TR".into()),
-        cookie: load_cookie(),
+        cookie: crate::config::load_cookie(),
         yt_dlp_path: std::env::var_os("YTM_YT_DLP").map(PathBuf::from),
     };
     let api = Arc::new(ytm_api::YtMusic::new(cfg).map_err(|e| e.to_string())?);

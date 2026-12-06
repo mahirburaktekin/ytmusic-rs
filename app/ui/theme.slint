@@ -3,26 +3,27 @@
 // Values follow docs/design/beyaz-kart.dc.html ("Beyaz Kart").
 
 export global Theme {
+    in-out property <bool> night: false;
     out property <color> orange: #be5c2b;
     out property <color> accent: #f8f77a;
     out property <color> dark: #242424;
-    out property <color> ink: #1e1d1c;
-    out property <color> muted: #6b6660;
-    out property <color> crumb: #7a756e;
-    out property <color> tab: #7d7d7d;
-    out property <color> panel: #f1f1f1;
-    out property <color> light: #f3f3f3;
-    out property <color> card: #ffffff;
+    out property <color> ink: root.night ? #ecebe8 : #1e1d1c;
+    out property <color> muted: root.night ? #a8a29b : #6b6660;
+    out property <color> crumb: root.night ? #9a948d : #7a756e;
+    out property <color> tab: root.night ? #8f8a85 : #7d7d7d;
+    out property <color> panel: root.night ? #252423 : #f1f1f1;
+    out property <color> light: root.night ? #2c2b2a : #f3f3f3;
+    out property <color> card: root.night ? #1c1b1a : #ffffff;
     // rgba(78,74,72,.82)
-    out property <color> glass: #4e4a48d1;
+    out property <color> glass: root.night ? #1a1918db : #4e4a48d1;
     // rgba(255,255,255,.08)
-    out property <color> glass-border: #ffffff14;
-    out property <color> pill: #3a3735;
-    out property <color> line: #ebe8e4;
-    out property <color> divider: #dcd8d3;
-    out property <color> icon: #3b3936;
+    out property <color> glass-border: root.night ? #ffffff10 : #ffffff14;
+    out property <color> pill: root.night ? #34312f : #3a3735;
+    out property <color> line: root.night ? #2f2d2b : #ebe8e4;
+    out property <color> divider: root.night ? #3a3836 : #dcd8d3;
+    out property <color> icon: root.night ? #d8d4cf : #3b3936;
     // rgba(127,120,110,.14)
-    out property <color> hover: #7f786e24;
+    out property <color> hover: root.night ? #ffffff14 : #7f786e24;
     out property <color> bell-dot: #c98a7e;
 
     // Placeholder cover art (the design's abstract gradients). Index 8 is the
@@ -231,6 +232,24 @@ export global App {
     callback play-queue(int);
     // a row with this (source, index) became visible and has no art yet
     callback want-art(int, int);
+
+    // ---- window, theme, account
+    in property <color> tint: #b5a9a4;
+    in property <bool> maximized;
+    in property <bool> signed-in;
+    in property <string> account-name;
+    in property <string> signin-status;
+    in property <bool> signin-busy;
+    in property <int> settings-tick;
+    callback toggle-night();
+    callback sign-in-browser(string);
+    callback sign-in-cookie(string);
+    callback sign-out();
+    callback win-drag();
+    callback win-minimize();
+    callback win-maximize();
+    callback win-close();
+    callback win-resize(int);
 }
 
 // ------------------------------------------------------------- building blocks
@@ -373,7 +392,7 @@ export component PillButton inherits Rectangle {
     height: 40px;
     min-width: lay.preferred-width;
     border-radius: 20px;
-    background: primary ? (ta.has-hover ? #f2f06a : Theme.accent) : (ta.has-hover ? #e9e6e2 : Theme.light);
+    background: primary ? (ta.has-hover ? #f2f06a : Theme.accent) : (ta.has-hover ? Theme.divider : Theme.light);
     lay := HorizontalLayout {
         padding-left: 18px;
         padding-right: 20px;
@@ -385,13 +404,13 @@ export component PillButton inherits Rectangle {
             width: 16px;
             height: 16px;
             filled: root.primary;
-            tint: Theme.dark;
+            tint: root.primary ? Theme.dark : Theme.ink;
         }
         Text {
             text: root.text;
             font-size: 14px;
             font-weight: 500;
-            color: Theme.dark;
+            color: root.primary ? Theme.dark : Theme.ink;
             vertical-alignment: center;
         }
     }
@@ -412,7 +431,7 @@ export component Chip inherits Rectangle {
     height: 34px;
     width: label.preferred-width + 32px;
     border-radius: 17px;
-    background: active ? Theme.pill : (ta.has-hover ? #e9e6e2 : Theme.light);
+    background: active ? Theme.pill : (ta.has-hover ? Theme.divider : Theme.light);
     label := Text {
         text: root.text;
         font-size: 13px;
@@ -446,7 +465,7 @@ export component TrackRowItem inherits Rectangle {
             App.want-art(root.src, root.index);
         }
     }
-    background: ta.has-hover ? #faf9f8 : transparent;
+    background: ta.has-hover ? Theme.hover : transparent;
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {

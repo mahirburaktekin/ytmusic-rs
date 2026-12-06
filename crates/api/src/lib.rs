@@ -14,6 +14,7 @@ pub mod parse;
 pub mod stream;
 mod worker;
 mod ytmusic;
+pub mod auth;
 
 pub use client::{Config, CLIENT_VERSION};
 pub use error::ApiError;

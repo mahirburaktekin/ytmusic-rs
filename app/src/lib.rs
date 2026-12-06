@@ -5,12 +5,14 @@
 //! engine can be plugged in without touching the UI.
 
 mod backdrop;
+mod config;
 mod bridge;
 mod controller;
 mod convert;
 pub mod mock;
 pub mod real;
 mod thumbs;
+mod window;
 
 use slint::ComponentHandle;
 use ytm_core::{Envelope, PlayerCommand, PlayerEvent, Request, Response};
@@ -31,6 +33,7 @@ pub fn run_ui(backend: Backend) -> Result<(), slint::PlatformError> {
     let Backend { req_tx, resp_rx, player_tx, player_rx } = backend;
     let ui = AppWindow::new()?;
     ui.set_backdrop(backdrop::render());
+    window::install(&ui);
     thumbs::init(ui.window().scale_factor());
     controller::install(&ui, req_tx, player_tx.clone());
     bridge::spawn(resp_rx, player_rx);

@@ -18,7 +18,7 @@ use ytm_core::{
 };
 
 use crate::convert::{card, clock, cover_index, duration_text, item_thumbs, kind_label, strings, track_row};
-use crate::{thumbs, App, AppWindow, Banner, Card, PageHeader, Shelf as UiShelf, TrackRow};
+use crate::{thumbs, App, AppWindow, Theme, Banner, Card, PageHeader, Shelf as UiShelf, TrackRow};
 
 // View ids (see App.view in ui/theme.slint)
 const V_HOME: i32 = 0;
@@ -118,6 +118,8 @@ enum Pending {
     BannerDetails,
     HomeRecent,
     Account,
+    SignIn,
+    SignOut,
     Search(u64),
     Suggest(u64),
     /// Data for the current view (checked against the view generation).
@@ -225,6 +227,7 @@ pub struct Controller {
     last_line: i32,
 
     menu: Vec<MenuAction>,
+    cover_rgb: Option<[f32; 3]>,
     suggest_timer: Timer,
     toast_timer: Timer,
 }
@@ -277,6 +280,7 @@ impl Controller {
             last_bars: -1,
             last_line: -2,
             menu: Vec::new(),
+            cover_rgb: None,
             suggest_timer: Timer::default(),
             toast_timer: Timer::default(),
         }
@@ -315,6 +319,10 @@ impl Controller {
     }
 
     fn start(&mut self) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<Theme>().set_night(crate::config::load_night());
+        }
+        self.apply_tint();
         self.with_app(|a| {
             a.set_volume(0.8);
             a.set_wave(ModelRc::new(VecModel::from(placeholder_wave(""))));
@@ -788,7 +796,14 @@ impl Controller {
                 Pending::Watch(Watch::Meta(v)) => {
                     self.meta_inflight.remove(&v);
                 }
-                Pending::HomeRecent | Pending::Account | Pending::BannerDetails | Pending::Silent => {}
+                Pending::SignIn => {
+                    let msg = friendly_signin_error(message);
+                    self.with_app(|a| {
+                        a.set_signin_busy(false);
+                        a.set_signin_status(msg.into());
+                    });
+                }
+                Pending::HomeRecent | Pending::Account | Pending::BannerDetails | Pending::Silent | Pending::SignOut => {}
                 Pending::Suggest(_) => {}
                 _ => {
                     self.with_app(|a| a.set_loading(false));
@@ -823,7 +838,31 @@ impl Controller {
                 let m = self.track_model(S_HOME_RECENT, &recent);
                 self.with_app(|a| a.set_home_recent(m));
             }
+            (Pending::SignIn, Response::SignedIn { account, cookie }) => {
+                crate::config::save_cookie(Some(&cookie));
+                self.with_app(|a| {
+                    a.set_signin_busy(false);
+                    a.set_signin_status("Giriş yapıldı".into());
+                });
+                if let Some(acc) = account {
+                    self.apply_account(&acc);
+                }
+                self.refresh_after_auth();
+            }
+            (Pending::SignOut, _) => {
+                crate::config::save_cookie(None);
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_has_avatar(false);
+                }
+                self.with_app(|a| {
+                    a.set_signed_in(false);
+                    a.set_account_name(SharedString::new());
+                    a.set_signin_status("Çıkış yapıldı".into());
+                });
+                self.refresh_after_auth();
+            }
             (Pending::Account, Response::Account(Some(acc))) => {
+                self.apply_account(&acc);
                 self.single_image(&acc.thumbnails, 38, |ui, img| {
                     ui.set_avatar(img);
                     ui.set_has_avatar(true);
@@ -1232,8 +1271,13 @@ impl Controller {
             self.single_image(&t.thumbnails, PX_NOW, move |ui, img| {
                 let a = ui.global::<App>();
                 if a.get_current_id() == want.as_str() {
+                    let rgb = dominant_rgb(&img);
                     a.set_np_art(img);
                     a.set_np_has_art(true);
+                    dispatch(move |c| {
+                        c.cover_rgb = rgb;
+                        c.apply_tint();
+                    });
                 }
             });
         }
@@ -1796,11 +1840,62 @@ impl Controller {
         }
     }
 
+    fn apply_account(&mut self, acc: &ytm_core::UserAccount) {
+        let name = acc.name.clone();
+        self.with_app(|a| {
+            a.set_signed_in(true);
+            a.set_account_name(name.into());
+        });
+        self.single_image(&acc.thumbnails, 38, |ui, img| {
+            ui.set_avatar(img);
+            ui.set_has_avatar(true);
+        });
+    }
+
+    /// Reload everything that depends on the signed-in account.
+    fn refresh_after_auth(&mut self) {
+        self.send(Request::Home { continuation: None }, Pending::Home);
+        self.send(Request::History, Pending::HomeRecent);
+        self.show_route();
+    }
+
+    fn sign_in(&mut self, browser: Option<String>, cookie: Option<String>) {
+        if browser.is_none() && cookie.as_deref().map_or(true, |c| c.trim().is_empty()) {
+            self.with_app(|a| a.set_signin_status("Önce Cookie başlığını yapıştır".into()));
+            return;
+        }
+        self.with_app(|a| {
+            a.set_signin_busy(true);
+            a.set_signin_status(SharedString::new());
+        });
+        self.send(Request::SignIn { browser, cookie }, Pending::SignIn);
+    }
+
+    fn sign_out(&mut self) {
+        self.send(Request::SignOut, Pending::SignOut);
+    }
+
+    fn toggle_night(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let t = ui.global::<Theme>();
+        let night = !t.get_night();
+        t.set_night(night);
+        crate::config::save_night(night);
+        self.apply_tint();
+    }
+
+    /// Window background: a muted version of the current cover's colour.
+    fn apply_tint(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let night = ui.global::<Theme>().get_night();
+        let c = tint_color(self.cover_rgb, night);
+        ui.global::<App>().set_tint(c);
+    }
+
     fn top_action(&mut self, i: i32) {
         match i {
-            0 => self.toast("Ayarlar yakında"),
             1 => self.toast("Yeni bildirim yok"),
-            _ => self.toast("Hesap: mock kullanıcı"),
+            _ => self.with_app(|a| a.set_settings_tick(a.get_settings_tick() + 1)),
         }
     }
 }
@@ -1819,6 +1914,7 @@ fn resp_name(r: &Response) -> &'static str {
         Response::MoodCategories(_) => "MoodCategories",
         Response::Shelves(_) => "Shelves",
         Response::Account(_) => "Account",
+        Response::SignedIn { .. } => "SignedIn",
         Response::Playlists(_) => "Playlists",
         Response::Tracks(_) => "Tracks",
         Response::Albums(_) => "Albums",
@@ -1827,6 +1923,75 @@ fn resp_name(r: &Response) -> &'static str {
         Response::Stream { .. } => "Stream",
         Response::Error { .. } => "Error",
     }
+}
+
+fn friendly_signin_error(message: &str) -> String {
+    let m = message.to_lowercase();
+    if m.contains("yt-dlp") && m.contains("not found") || m.contains("ytdlpmissing") {
+        "yt-dlp bulunamadı".into()
+    } else if m.contains("dpapi") || m.contains("app-bound") || m.contains("could not copy") || m.contains("decrypt") {
+        "Bu tarayıcının çerezleri okunamadı (tarayıcıyı kapatıp tekrar dene ya da Firefox kullan)".into()
+    } else if m.contains("sapisid") || m.contains("bulunamadı") {
+        "Bu tarayıcıda music.youtube.com oturumu bulunamadı".into()
+    } else {
+        format!("Giriş başarısız: {message}")
+    }
+}
+
+/// Average colour of an image, weighted towards saturated pixels.
+fn dominant_rgb(img: &Image) -> Option<[f32; 3]> {
+    let buf = img.to_rgba8()?;
+    let (mut acc, mut wsum) = ([0f32; 3], 0f32);
+    for p in buf.as_slice().iter().step_by(7) {
+        let (r, g, b) = (p.r as f32, p.g as f32, p.b as f32);
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        let w = 0.15 + (mx - mn) / 255.0;
+        acc[0] += r * w;
+        acc[1] += g * w;
+        acc[2] += b * w;
+        wsum += w;
+    }
+    (wsum > 0.0).then(|| acc.map(|v| v / wsum / 255.0))
+}
+
+/// Muted, low-saturation background derived from a cover colour.
+fn tint_color(rgb: Option<[f32; 3]>, night: bool) -> slint::Color {
+    let (h, s) = match rgb {
+        Some([r, g, b]) => {
+            let mx = r.max(g).max(b);
+            let mn = r.min(g).min(b);
+            let d = mx - mn;
+            let l = (mx + mn) / 2.0;
+            let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-3) };
+            let h = if d == 0.0 {
+                0.0
+            } else if mx == r {
+                60.0 * (((g - b) / d).rem_euclid(6.0))
+            } else if mx == g {
+                60.0 * ((b - r) / d + 2.0)
+            } else {
+                60.0 * ((r - g) / d + 4.0)
+            };
+            (h, (s * 0.45).min(0.30))
+        }
+        // the design's warm taupe
+        None => (15.0, 0.08),
+    };
+    let l = if night { 0.13 } else { 0.68 };
+    let c = (1.0 - (2.0 * l - 1.0_f32).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match h as u32 / 60 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let u = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    slint::Color::from_rgb_u8(u(r), u(g), u(b))
 }
 
 fn nanos() -> u64 {
@@ -1901,6 +2066,10 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_select_np_tab(|i| dispatch(move |c| c.select_np_tab(i)));
     a.on_play_queue(|i| dispatch(move |c| c.play_queue(i)));
     a.on_want_art(|s, i| dispatch(move |c| c.want_art(s, i)));
+    a.on_toggle_night(|| dispatch(|c| c.toggle_night()));
+    a.on_sign_in_browser(|b| dispatch(move |c| c.sign_in(Some(b.to_string()), None)));
+    a.on_sign_in_cookie(|k| dispatch(move |c| c.sign_in(None, Some(k.to_string()))));
+    a.on_sign_out(|| dispatch(|c| c.sign_out()));
 
     dispatch(|c| c.start());
 }

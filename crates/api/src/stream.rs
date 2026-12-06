@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 
 use serde_json::Value;
@@ -146,7 +145,7 @@ impl StreamResolver {
         let exe = find_yt_dlp(self.configured.as_deref()).ok_or(ApiError::YtDlpMissing)?;
         let url = format!("https://music.youtube.com/watch?v={video_id}");
         log::debug!("yt-dlp resolving {video_id}");
-        let out = Command::new(&exe)
+        let out = crate::auth::hidden_command(&exe)
             .args([
                 "-J",
                 "--no-warnings",

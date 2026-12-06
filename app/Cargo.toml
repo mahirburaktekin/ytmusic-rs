@@ -33,6 +33,7 @@ slint = { version = "1.19", default-features = false, features = [
     "compat-1-2",
     "backend-winit",
     "renderer-software",
+    "unstable-winit-030",
 ] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

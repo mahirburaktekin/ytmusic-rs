@@ -7,7 +7,7 @@ component QueueItem inherits Rectangle {
     in property <int> index;
     height: 56px;
     border-radius: 12px;
-    background: ta.has-hover ? #e8e6e3 : transparent;
+    background: ta.has-hover ? Theme.hover : transparent;
     init => {
         if !root.track.has-art {
             App.want-art(Src.queue, root.index);
@@ -81,7 +81,7 @@ component SmallTab inherits Rectangle {
     height: 30px;
     width: label.preferred-width + 20px;
     border-radius: 15px;
-    background: active ? Theme.dark : (ta.has-hover ? #e4e1dd : transparent);
+    background: active ? Theme.dark : (ta.has-hover ? Theme.hover : transparent);
     label := Text {
         text: root.text;
         font-size: 13px;
@@ -254,7 +254,7 @@ export component NowPlaying inherits Rectangle {
                     wrap: word-wrap;
                     font-size: 14px;
                     font-weight: i == App.lyric-line ? 600 : 400;
-                    color: App.lyric-line < 0 || i == App.lyric-line ? Theme.ink : #8d877f;
+                    color: App.lyric-line < 0 || i == App.lyric-line ? Theme.ink : Theme.muted;
                 }
             }
             if App.np-tab == 1 && App.lyrics.length == 0: Text {
@@ -270,7 +270,7 @@ export component NowPlaying inherits Rectangle {
                 for c[i] in App.related: Rectangle {
                     height: 56px;
                     border-radius: 12px;
-                    background: rta.has-hover ? #e8e6e3 : transparent;
+                    background: rta.has-hover ? Theme.hover : transparent;
                     rta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {

@@ -1,7 +1,7 @@
 //! HTTP transport: InnerTube context, headers and cookie (SAPISIDHASH) auth.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -55,8 +55,8 @@ pub(crate) enum ClientKind {
 pub(crate) struct Http {
     agent: ureq::Agent,
     pub(crate) cfg: Config,
-    cookie: Option<String>,
-    sapisid: Option<String>,
+    /// (cookie header, SAPISID) when signed in; swappable at runtime.
+    auth: RwLock<Option<(String, String)>>,
     visitor_data: Mutex<Option<String>>,
 }
 
@@ -68,28 +68,26 @@ impl Http {
             .user_agent(USER_AGENT)
             .build()
             .into();
-        let cookie = cfg
-            .cookie
-            .as_ref()
-            .map(|c| c.trim().to_string())
-            .filter(|c| !c.is_empty());
-        let sapisid = match &cookie {
-            Some(c) => Some(sapisid_from_cookie(c).ok_or_else(|| {
-                ApiError::InvalidArgument("cookie has no SAPISID / __Secure-3PAPISID".into())
-            })?),
-            None => None,
-        };
+        let auth = RwLock::new(parse_auth(cfg.cookie.as_deref())?);
         Ok(Http {
             agent,
             cfg,
-            cookie,
-            sapisid,
+            auth,
             visitor_data: Mutex::new(None),
         })
     }
 
     pub(crate) fn is_authenticated(&self) -> bool {
-        self.sapisid.is_some()
+        self.auth.read().map(|a| a.is_some()).unwrap_or(false)
+    }
+
+    /// Replace (or clear, with `None`) the signed-in cookie.
+    pub(crate) fn set_cookie(&self, cookie: Option<&str>) -> Result<(), ApiError> {
+        let auth = parse_auth(cookie)?;
+        if let Ok(mut g) = self.auth.write() {
+            *g = auth;
+        }
+        Ok(())
     }
 
     pub(crate) fn require_auth(&self) -> Result<(), ApiError> {
@@ -148,7 +146,8 @@ impl Http {
             req = req
                 .header("X-YouTube-Client-Name", "67")
                 .header("X-YouTube-Client-Version", CLIENT_VERSION);
-            if let (Some(cookie), Some(sapisid)) = (&self.cookie, &self.sapisid) {
+            let auth = self.auth.read().ok().and_then(|g| g.clone());
+            if let Some((cookie, sapisid)) = &auth {
                 req = req
                     .header("Cookie", cookie)
                     .header("Authorization", sapisid_hash(sapisid, unix_now()))
@@ -198,6 +197,16 @@ pub(crate) fn unix_now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn parse_auth(cookie: Option<&str>) -> Result<Option<(String, String)>, ApiError> {
+    let Some(c) = cookie.map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(None);
+    };
+    let sapisid = sapisid_from_cookie(c).ok_or_else(|| {
+        ApiError::InvalidArgument("cookie has no SAPISID / __Secure-3PAPISID".into())
+    })?;
+    Ok(Some((c.to_string(), sapisid)))
 }
 
 /// Extract the SAPISID value from a raw cookie header.

@@ -31,6 +31,11 @@ pub enum Request {
     Charts { country: Option<String> },
     NewReleases,
     Explore,
+    // --- sign-in ---
+    /// Sign in with a raw `Cookie` header, or by reading the cookies of a
+    /// local browser (`"firefox"`, `"chrome"`, `"edge"`, `"brave"`...) via yt-dlp.
+    SignIn { browser: Option<String>, cookie: Option<String> },
+    SignOut,
     // --- requires sign-in ---
     Account,
     LibraryPlaylists,
@@ -64,6 +69,8 @@ pub enum Response {
     MoodCategories(Vec<(String, Vec<MoodChip>)>),
     Shelves(Vec<Shelf>),
     Account(Option<UserAccount>),
+    /// Sign-in worked. `cookie` is what the app stores to stay signed in.
+    SignedIn { account: Option<UserAccount>, cookie: String },
     Playlists(Vec<PlaylistSummary>),
     Tracks(Vec<Track>),
     Albums(Vec<AlbumSummary>),
