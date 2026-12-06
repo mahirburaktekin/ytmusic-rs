@@ -162,7 +162,12 @@ impl StreamResolver {
         }
     }
 
-    pub(crate) fn resolve(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
+    /// Cache, then `direct` (fast InnerTube `/player`), then yt-dlp as the fallback.
+    pub(crate) fn resolve(
+        &self,
+        video_id: &str,
+        direct: Option<&dyn Fn(&str) -> Result<StreamInfo, ApiError>>,
+    ) -> Result<StreamInfo, ApiError> {
         if video_id.is_empty()
             || !video_id
                 .bytes()
@@ -174,6 +179,15 @@ impl StreamResolver {
         }
         if let Some(s) = self.cached(video_id) {
             return Ok(s);
+        }
+        if let Some(direct) = direct {
+            match direct(video_id) {
+                Ok(info) => {
+                    self.store(video_id, &info);
+                    return Ok(info);
+                }
+                Err(e) => log::warn!("direct resolve failed for {video_id}, falling back to yt-dlp: {e}"),
+            }
         }
         let exe = find_yt_dlp(self.configured.as_deref()).ok_or(ApiError::YtDlpMissing)?;
         // www is about twice as fast as music.youtube.com for yt-dlp (no
@@ -234,11 +248,11 @@ mod tests {
     fn rejects_weird_ids() {
         let r = StreamResolver::new(Some("/nonexistent/yt-dlp".into()));
         assert!(matches!(
-            r.resolve("a b"),
+            r.resolve("a b", None),
             Err(ApiError::InvalidArgument(_))
         ));
         assert!(matches!(
-            r.resolve("dQw4w9WgXcQ"),
+            r.resolve("dQw4w9WgXcQ", None),
             Err(ApiError::YtDlpMissing)
         ));
     }

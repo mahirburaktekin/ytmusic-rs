@@ -180,6 +180,34 @@ impl Http {
         Ok(v)
     }
 
+    pub(crate) fn visitor(&self) -> Option<String> {
+        self.visitor_data.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// POST a complete JSON body to an absolute url with extra headers
+    /// (used for `/player` with non-web clients; no cookies are sent).
+    pub(crate) fn post_json(&self, url: &str, body: &Value, headers: &[(&str, &str)]) -> Result<Value, ApiError> {
+        let payload = serde_json::to_vec(body)?;
+        let mut req = self.agent.post(url).header("Content-Type", "application/json");
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let mut resp = req.send(&payload[..])?;
+        let status = resp.status().as_u16();
+        let text = resp
+            .body_mut()
+            .with_config()
+            .limit(8 * 1024 * 1024)
+            .read_to_string()
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        if !(200..300).contains(&status) {
+            return Err(ApiError::Status(status));
+        }
+        let v: Value = serde_json::from_str(&text)?;
+        self.remember_visitor(&v);
+        Ok(v)
+    }
+
     fn remember_visitor(&self, v: &Value) {
         if let Some(vd) = crate::nav_str!(v, "responseContext", "visitorData") {
             if let Ok(mut g) = self.visitor_data.lock() {

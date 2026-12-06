@@ -413,7 +413,8 @@ impl YtMusic {
 
     /// Resolve a playable audio url via yt-dlp (cached until shortly before it expires).
     pub fn stream(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
-        self.streams.resolve(video_id)
+        let direct = |id: &str| crate::player::resolve_direct(&self.http, id);
+        self.streams.resolve(video_id, Some(&direct))
     }
 
     // ------------------------------------------------------------ dispatch

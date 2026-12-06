@@ -1,0 +1,15 @@
+{
+  "responseContext": {"visitorData": "CgtxYzFhYmNkZWZnaA%3D%3D"},
+  "playabilityStatus": {"status": "OK", "playableInEmbed": true},
+  "streamingData": {
+    "expiresInSeconds": "21540",
+    "adaptiveFormats": [
+      {"itag": 137, "url": "https://rr3---sn-x.googlevideo.com/videoplayback?expire=1765100000&itag=137&mime=video%2Fmp4", "mimeType": "video/mp4; codecs=\"avc1.640028\"", "bitrate": 4400000, "contentLength": "40000000"},
+      {"itag": 140, "url": "https://rr3---sn-x.googlevideo.com/videoplayback?expire=1765100000&itag=140&mime=audio%2Fmp4", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130000, "contentLength": "1906123", "audioQuality": "AUDIO_QUALITY_MEDIUM"},
+      {"itag": 141, "url": "https://rr3---sn-x.googlevideo.com/videoplayback?expire=1765100000&itag=141&mime=audio%2Fmp4", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 260000, "contentLength": "3812345", "audioQuality": "AUDIO_QUALITY_HIGH"},
+      {"itag": 251, "url": "https://rr3---sn-x.googlevideo.com/videoplayback?expire=1765100000&itag=251&mime=audio%2Fwebm", "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 150000, "contentLength": "2100000"}
+    ]
+  },
+  "playerConfig": {"audioConfig": {"loudnessDb": -3.5, "perceptualLoudnessDb": -17.5}},
+  "videoDetails": {"videoId": "abc", "title": "Test", "lengthSeconds": "117"}
+}
