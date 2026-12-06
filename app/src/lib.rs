@@ -6,6 +6,7 @@
 
 mod backdrop;
 mod config;
+pub use config::init_log;
 mod bridge;
 mod controller;
 mod convert;

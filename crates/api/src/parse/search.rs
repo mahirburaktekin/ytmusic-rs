@@ -51,6 +51,9 @@ fn parse_sections(contents: &[Value], out: &mut SearchResults) {
             }
         } else if let Some(inner) = section.get("itemSectionRenderer") {
             parse_sections(arr(inner.get("contents")), out);
+        } else if let Some(item) = parse_item(section) {
+            // newer "All" pages put each result in its own itemSectionRenderer
+            push(out, item);
         }
     }
 }

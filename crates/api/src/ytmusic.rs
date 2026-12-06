@@ -28,6 +28,12 @@ impl YtMusic {
         })
     }
 
+    /// Persist resolved stream urls in `path` between runs.
+    pub fn with_stream_cache(mut self, path: std::path::PathBuf) -> Self {
+        self.streams = self.streams.with_disk_cache(path);
+        self
+    }
+
     /// Sign in with a raw cookie header (`None` signs out).
     pub fn set_cookie(&self, cookie: Option<&str>) -> Result<(), ApiError> {
         self.http.set_cookie(cookie)

@@ -14,12 +14,18 @@ pub fn spawn_real() -> Result<Backend, String> {
         cookie: crate::config::load_cookie(),
         yt_dlp_path: std::env::var_os("YTM_YT_DLP").map(PathBuf::from),
     };
-    let api = Arc::new(ytm_api::YtMusic::new(cfg).map_err(|e| e.to_string())?);
+    let mut api = ytm_api::YtMusic::new(cfg).map_err(|e| e.to_string())?;
+    if let Some(dir) = crate::config::dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        api = api.with_stream_cache(dir.join("streams.json"));
+    }
+    let api = Arc::new(api);
 
     let (req_tx, req_rx) = unbounded();
     let (resp_tx, resp_rx) = unbounded();
-    // 3 workers: enough to load a page, its thumbnails' metadata and a stream in parallel.
-    ytm_api::spawn_workers(api, 3, req_rx, resp_tx);
+    // 4 workers: a page, its metadata, the current stream and the next one
+    // (each yt-dlp run takes seconds) never wait on each other.
+    ytm_api::spawn_workers(api, 4, req_rx, resp_tx);
 
     let (player_tx, cmd_rx) = unbounded();
     let (evt_tx, player_rx) = unbounded();

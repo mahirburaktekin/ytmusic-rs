@@ -56,3 +56,46 @@ pub fn load_night() -> bool {
 pub fn save_night(night: bool) {
     write("theme", Some(if night { "dark" } else { "light" }));
 }
+
+/// Minimal logger: warnings and errors (debug with `YTM_DEBUG=1`) go to
+/// `ytmusic-rs.log` in the config directory, and to stderr.
+struct FileLog {
+    file: Option<std::sync::Mutex<std::fs::File>>,
+    level: log::LevelFilter,
+}
+
+impl log::Log for FileLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= self.level
+    }
+    fn log(&self, r: &log::Record) {
+        if !self.enabled(r.metadata()) || !r.target().starts_with("ytm") {
+            return;
+        }
+        let line = format!("[{}] {}: {}\n", r.level(), r.target(), r.args());
+        eprint!("{line}");
+        if let Some(f) = &self.file {
+            if let Ok(mut f) = f.lock() {
+                use std::io::Write;
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
+    }
+    fn flush(&self) {}
+}
+
+pub fn init_log() {
+    let level = if std::env::var_os("YTM_DEBUG").is_some() {
+        log::LevelFilter::Debug
+    } else {
+        log::LevelFilter::Info
+    };
+    let file = dir().and_then(|d| {
+        let _ = std::fs::create_dir_all(&d);
+        std::fs::File::create(d.join("ytmusic-rs.log")).ok()
+    });
+    let logger = Box::new(FileLog { file: file.map(std::sync::Mutex::new), level });
+    if log::set_boxed_logger(logger).is_ok() {
+        log::set_max_level(level);
+    }
+}

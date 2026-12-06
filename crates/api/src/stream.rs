@@ -105,6 +105,8 @@ pub fn expire_param(url: &str) -> Option<u64> {
 pub(crate) struct StreamResolver {
     configured: Option<PathBuf>,
     cache: Mutex<HashMap<String, StreamInfo>>,
+    /// Where resolved urls are kept between runs (urls live ~6 h).
+    disk: Option<PathBuf>,
 }
 
 impl StreamResolver {
@@ -112,7 +114,27 @@ impl StreamResolver {
         StreamResolver {
             configured,
             cache: Mutex::new(HashMap::new()),
+            disk: None,
         }
+    }
+
+    /// Keep the cache in `path` too, so songs played in a previous run
+    /// start without waiting for yt-dlp again.
+    pub(crate) fn with_disk_cache(mut self, path: PathBuf) -> Self {
+        let now = unix_now();
+        let saved: HashMap<String, StreamInfo> = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        if let Ok(mut c) = self.cache.lock() {
+            c.extend(
+                saved
+                    .into_iter()
+                    .filter(|(_, s)| s.expires_at.is_some_and(|e| e > now + EXPIRY_MARGIN)),
+            );
+        }
+        self.disk = Some(path);
+        self
     }
 
     fn cached(&self, video_id: &str) -> Option<StreamInfo> {
@@ -133,6 +155,11 @@ impl StreamResolver {
         if info.expires_at.is_some() {
             cache.insert(video_id.to_string(), info.clone());
         }
+        if let Some(path) = &self.disk {
+            if let Ok(bytes) = serde_json::to_vec(&*cache) {
+                let _ = std::fs::write(path, bytes);
+            }
+        }
     }
 
     pub(crate) fn resolve(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
@@ -149,7 +176,10 @@ impl StreamResolver {
             return Ok(s);
         }
         let exe = find_yt_dlp(self.configured.as_deref()).ok_or(ApiError::YtDlpMissing)?;
-        let url = format!("https://music.youtube.com/watch?v={video_id}");
+        // www is about twice as fast as music.youtube.com for yt-dlp (no
+        // extra music page and clients) and offers the same audio formats.
+        let url = format!("https://www.youtube.com/watch?v={video_id}");
+        let t0 = std::time::Instant::now();
         log::debug!("yt-dlp resolving {video_id}");
         let out = crate::auth::hidden_command(&exe)
             .args([
@@ -179,6 +209,7 @@ impl StreamResolver {
         let v: Value =
             serde_json::from_slice(&out.stdout).map_err(|e| ApiError::YtDlp(e.to_string()))?;
         let info = parse_yt_dlp_json(&v)?;
+        log::info!("yt-dlp resolved {video_id} in {:.1}s", t0.elapsed().as_secs_f32());
         self.store(video_id, &info);
         Ok(info)
     }

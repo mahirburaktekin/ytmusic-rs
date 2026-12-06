@@ -742,6 +742,14 @@ impl Controller {
     }
 
     fn apply_search(&mut self, r: SearchResults) {
+        // The first song is the likely pick: resolve its audio url now, so
+        // it starts right away instead of waiting seconds for yt-dlp.
+        if let Some(first) = r.songs.first() {
+            if self.valid_stream(&first.video_id).is_none() {
+                let id = first.video_id.clone();
+                self.request_stream(&id);
+            }
+        }
         let songs = self.track_model(S_SEARCH_SONGS, &r.songs);
         let videos = self.track_model(S_SEARCH_VIDEOS, &r.videos);
         let albums: Vec<ShelfItem> = r.albums.iter().cloned().map(ShelfItem::Album).collect();

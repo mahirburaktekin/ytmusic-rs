@@ -9,8 +9,23 @@ pub fn install(ui: &AppWindow) {
     let a = ui.global::<App>();
 
     let w = ui.as_weak();
+    // drag_window() hands the mouse to the OS move loop, which eats the
+    // second click, so Slint never sees a double click on the title bar:
+    // detect it here from two quick presses instead.
+    let last_down = std::cell::Cell::new(None::<std::time::Instant>);
     a.on_win_drag(move || {
         if let Some(ui) = w.upgrade() {
+            let now = std::time::Instant::now();
+            if last_down
+                .replace(Some(now))
+                .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(450))
+            {
+                last_down.set(None);
+                let max = !ui.window().is_maximized();
+                ui.window().set_maximized(max);
+                ui.global::<App>().set_maximized(max);
+                return;
+            }
             ui.window().with_winit_window(|win: &winit::window::Window| {
                 let _ = win.drag_window();
             });
