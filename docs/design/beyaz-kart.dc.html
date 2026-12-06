@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Beyaz Kart: ana ekran</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#6b6660}a:hover{color:#1e1d1c}
+.ib{background:none;border:0;color:inherit;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;cursor:pointer;padding:0}
+.ib:hover{background:rgba(127,120,110,.14)}
+.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.side{display:flex;align-items:center;min-height:48px;padding:0 22px;border:0;border-radius:999px;background:none;color:rgba(255,255,255,.82);font:300 16px Poppins,sans-serif;cursor:pointer;text-align:left;width:fit-content}
+.side:hover{background:rgba(255,255,255,.08);color:#fff}
+.tab{height:40px;padding:0 12px;border:0;background:none;font:400 14px Poppins,sans-serif;color:#7d7d7d;cursor:pointer;border-radius:10px}
+.tab:hover{color:#1e1d1c}
+.cv{position:relative;overflow:hidden}
+.cv::after{content:"";position:absolute;inset:0;background:radial-gradient(60% 50% at 25% 20%,rgba(255,255,255,.16),transparent 60%)}
+.row{display:grid;grid-template-columns:44px minmax(0,1.4fr) minmax(0,1fr) 56px 44px;align-items:center;gap:14px;padding:10px 0;border-bottom:1px solid #ebe8e4}
+</style>
+</helmet>
+<div style="position: relative; min-height: 960px; overflow: hidden; background: #b5a9a4; font-family: Poppins, system-ui, sans-serif; color: #1e1d1c">
+<div aria-hidden="true" style="position: absolute; inset: -10%; filter: blur(70px); background: radial-gradient(38% 42% at 42% 30%, #f3ece2, transparent 70%), radial-gradient(30% 30% at 12% 90%, #8f8380, transparent 70%), radial-gradient(35% 35% at 92% 70%, #a6948f, transparent 70%)"></div>
+<div style="position: relative; box-sizing: border-box; max-width: 1280px; margin: 0 auto; padding: 40px 28px; display: flex; flex-direction: column; gap: 24px">
+
+<div style="display: flex; flex-wrap: wrap; align-items: stretch">
+<nav aria-label="Kenar çubuğu" style="flex: 1 1 300px; max-width: 310px; box-sizing: border-box; padding: 26px 70px 30px 24px; border-radius: 28px 0 0 28px; background: rgba(78,74,72,.82); backdrop-filter: blur(30px) saturate(110%); -webkit-backdrop-filter: blur(30px) saturate(110%); border: 1px solid rgba(255,255,255,.08); display: flex; flex-direction: column; gap: 10px">
+<div aria-hidden="true" style="display: flex; gap: 8px; padding: 0 6px 44px"><span style="width: 9px; height: 9px; border-radius: 50%; background: #ec6a5e"></span><span style="width: 9px; height: 9px; border-radius: 50%; background: #f4bf4f"></span><span style="width: 9px; height: 9px; border-radius: 50%; background: #61c554"></span></div>
+<h2 style="margin: 0 0 10px 22px; font-size: 19px; font-weight: 400; color: #fff">Kitaplık</h2>
+<sc-for list="{{nav1}}" as="n" hint-placeholder-count="5">
+<button class="side" onClick="{{n.pick}}" style="{{n.style}}">{{n.t}}</button>
+</sc-for>
+<h2 style="margin: 40px 0 10px 22px; font-size: 19px; font-weight: 400; color: #fff">Müziğim</h2>
+<sc-for list="{{nav2}}" as="n" hint-placeholder-count="3">
+<button class="side" onClick="{{n.pick}}" style="{{n.style}}">{{n.t}}</button>
+</sc-for>
+</nav>
+
+<main style="flex: 999 1 640px; min-width: 0; margin-left: -46px; position: relative; box-sizing: border-box; padding: 30px 30px; border-radius: 28px; background: #ffffff; box-shadow: 0 30px 80px rgba(40,34,30,.18); display: flex; flex-direction: column; gap: 24px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px">
+<nav aria-label="Konum" style="flex: 1 1 200px; display: flex; align-items: center; gap: 10px; font-size: 14px; color: #7a756e"><a href="#" style="text-decoration: none">Sanatçılar</a><svg class="i" viewBox="0 0 24 24" style="width: 16px; height: 16px"><path d="m9 6 6 6-6 6"/></svg><span style="color: #1e1d1c; font-weight: 500">2026'nın en iyileri</span></nav>
+<div style="display: flex; align-items: center; gap: 6px">
+<button class="ib" aria-label="Ara" style="color: #5e5a55"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+<button class="tab" style="color: #242424; font-weight: 500">Yeni çıkanlar</button>
+<button class="tab">Akış</button>
+<button class="tab">Karışık çal</button>
+</div>
+<div style="flex: 1 1 200px; display: flex; justify-content: flex-end; align-items: center; gap: 4px; color: #3b3936">
+<button class="ib" aria-label="Ayarlar"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+<button class="ib" aria-label="Bildirimler, 1 yeni" style="position: relative"><svg class="i" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg><span aria-hidden="true" style="position: absolute; top: 11px; right: 12px; width: 7px; height: 7px; border-radius: 50%; background: #c98a7e"></span></button>
+<div aria-hidden="true" style="width: 38px; height: 38px; border-radius: 50%; margin-left: 6px; background: linear-gradient(135deg, #d8c3b0, #9c8577)"></div>
+</div>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px">
+<div style="flex: 999 1 460px; min-width: 0; display: flex; flex-direction: column; gap: 24px">
+<section class="cv" style="min-height: 214px; border-radius: 26px; background: linear-gradient(110deg, #9e4520, #be5c2b 55%, #c4672f); box-shadow: 0 24px 44px rgba(190,92,43,.35); box-sizing: border-box; padding: 30px 34px; color: #fff; display: flex; flex-direction: column; justify-content: center; gap: 10px">
+<div aria-hidden="true" style="position: absolute; right: -30px; top: -40px; width: 300px; height: 300px; border-radius: 50%; background: radial-gradient(circle at 40% 40%, rgba(240,170,120,.45), rgba(240,170,120,0) 65%)"></div>
+<div aria-hidden="true" style="position: absolute; right: 70px; bottom: -70px; width: 200px; height: 200px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25)"></div>
+<span style="position: relative; z-index: 1; font-size: 11px; font-weight: 700; letter-spacing: .12em">SEÇİLMİŞ LİSTE</span>
+<h1 style="position: relative; z-index: 1; margin: 0; font-size: 30px; font-weight: 700; letter-spacing: 0">GECE YÜRÜYÜŞÜ</h1>
+<p style="position: relative; z-index: 1; margin: 0; max-width: 360px; font-size: 14px; line-height: 1.5; color: rgba(255,255,255,.9)">Şehir ışıkları altında yavaş tempolu, sıcak bir seçki. Her parça ayrı bir sokak.</p>
+<div style="position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px">
+<span aria-hidden="true" style="width: 26px; height: 26px; border-radius: 8px; background: rgba(255,255,255,.18); display: grid; place-items: center"><svg class="i" viewBox="0 0 24 24" style="width: 14px; height: 14px; fill: #fff; stroke: none"><path d="M12 20s-7-4.5-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.5-9 9-9 9z"/></svg></span>
+<strong style="font-weight: 600">12.480 beğeni</strong><span style="color: rgba(255,255,255,.85)">· 18 şarkı, 39 dk</span>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 style="margin: 0; font-size: 18px; font-weight: 500">Popüler sanatçılar</h2><a href="#" style="font-size: 13px">Tümünü gör</a></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr)); gap: 16px">
+<sc-for list="{{artists}}" as="a" hint-placeholder-count="5">
+<a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 10px; text-decoration: none; color: #1e1d1c; font-size: 13px; font-weight: 500">
+<span class="cv" style="width: 100%; max-width: 104px; aspect-ratio: 1; border-radius: 50%; background: {{a.bg}}; display: grid; place-items: end center"><svg aria-hidden="true" viewBox="0 0 100 100" style="width: 70%; position: relative; z-index: 1"><circle cx="50" cy="40" r="17" fill="rgba(255,255,255,.35)"/><path d="M18 100c2-22 16-34 32-34s30 12 32 34z" fill="rgba(255,255,255,.35)"/></svg></span>
+{{a.t}}</a>
+</sc-for>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px"><h2 style="margin: 0; font-size: 18px; font-weight: 500">Son çalınanlar</h2><a href="#" style="font-size: 13px">Tümünü gör</a></div>
+<sc-for list="{{recent}}" as="r" hint-placeholder-count="3">
+<div class="row">
+<span class="cv" style="width: 44px; height: 44px; border-radius: 10px; background: {{r.bg}}"></span>
+<span style="font-size: 14px; font-weight: 600">{{r.t}}</span>
+<span style="font-size: 13px; color: #6b6660">{{r.a}}</span>
+<span style="font-size: 13px; color: #6b6660; font-variant-numeric: tabular-nums">{{r.d}}</span>
+<button class="ib" aria-label="Listeye ekle"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+</div>
+</sc-for>
+</section>
+</div>
+
+<aside style="flex: 1 1 260px; max-width: 300px; box-sizing: border-box; padding: 18px; border-radius: 26px; background: #f1f1f1; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>Şu an çalıyor</div>
+<div class="cv" style="aspect-ratio: 1 / 1.05; border-radius: 22px; background: {{now.bg}}"><div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 38%; background: linear-gradient(180deg, rgba(60,66,60,0), rgba(60,66,60,.55))"></div><div aria-hidden="true" style="position: absolute; left: 50%; top: 42%; width: 26px; height: 64px; margin-left: -13px; border-radius: 13px 13px 4px 4px; background: #a8594a; opacity: .85"></div></div>
+<div style="display: flex; align-items: center; gap: 8px"><div style="flex: 1"><h3 style="margin: 0; font-size: 17px; font-weight: 600">{{now.t}}</h3><p style="margin: 3px 0 0; font-size: 13px; color: #6b6660">{{now.a}}</p></div><button class="ib" aria-label="Sırayı aç" style="color: #3b3936"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h8M16 15l5 3-5 3z"/></svg></button></div>
+<div style="height: 1px; background: #dcd8d3"></div>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px">
+<sc-for list="{{queue}}" as="q" hint-placeholder-count="3">
+<li style="display: flex; align-items: center; gap: 12px"><span class="cv" style="width: 44px; height: 44px; border-radius: 10px; background: {{q.bg}}; flex: none"></span><span style="flex: 1; display: flex; flex-direction: column; line-height: 1.35"><span style="font-size: 14px; font-weight: 500">{{q.t}}</span><span style="font-size: 12px; color: #6b6660">{{q.a}}</span></span><span style="font-size: 12px; color: #6b6660">{{q.d}}</span></li>
+</sc-for>
+</ol>
+</aside>
+</div>
+</main>
+</div>
+
+<footer style="align-self: center; width: min(860px, 100%); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding: 12px 20px; border-radius: 22px; background: rgba(78,74,72,.82); backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px); border: 1px solid rgba(255,255,255,.08); color: #fff; box-shadow: 0 20px 50px rgba(30,26,22,.25)">
+<div style="display: flex; align-items: center; gap: 12px; min-width: 150px">
+<span class="cv" style="width: 46px; height: 46px; border-radius: 10px; background: {{now.bg}}; flex: none"></span>
+<span style="display: flex; flex-direction: column; line-height: 1.3"><span style="font-size: 11px; color: rgba(255,255,255,.75)">{{now.a}}</span><span style="font-size: 15px; font-weight: 500">{{now.t}}</span></span>
+</div>
+<div style="display: flex; align-items: center; gap: 4px">
+<button class="ib" aria-label="Önceki"><svg class="i" viewBox="0 0 24 24" style="width: 16px; height: 16px"><path d="M6 5v14M19 5 9 12l10 7z" fill="currentColor"/></svg></button>
+<button aria-label="{{playLabel}}" onClick="{{toggle}}" style="width: 44px; height: 44px; border-radius: 50%; border: 0; background: {{accent}}; color: #242424; display: grid; place-items: center; cursor: pointer">
+<sc-if value="{{playing}}" hint-placeholder-val="{{ true }}"><svg class="i" viewBox="0 0 24 24" style="width: 16px; height: 16px; fill: currentColor; stroke: none"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></sc-if>
+<sc-if value="{{paused}}" hint-placeholder-val="{{ false }}"><svg class="i" viewBox="0 0 24 24" style="width: 16px; height: 16px; fill: currentColor; stroke: none"><path d="M7 4.5v15l13-7.5z"/></svg></sc-if>
+</button>
+<button class="ib" aria-label="Sonraki"><svg class="i" viewBox="0 0 24 24" style="width: 16px; height: 16px"><path d="M18 5v14M5 5l10 7-10 7z" fill="currentColor"/></svg></button>
+</div>
+<div role="img" aria-label="Dalga formu, yüzde 40 çalındı" style="flex: 1 1 240px; height: 40px; display: flex; align-items: center; gap: 3px">
+<sc-for list="{{wave}}" as="w" hint-placeholder-count="56">
+<span style="flex: 1; min-width: 2px; border-radius: 2px; height: {{w.h}}; background: {{w.c}}"></span>
+</sc-for>
+</div>
+<span style="font-size: 13px; color: rgba(255,255,255,.8); font-variant-numeric: tabular-nums">03:12</span>
+<div style="display: flex; gap: 2px; color: rgba(255,255,255,.85)">
+<button class="ib" aria-label="Karıştır"><svg class="i" viewBox="0 0 24 24"><path d="M3 7h3c5 0 7 10 12 10h3M3 17h3c2 0 3.5-1.5 4.5-3.5M14 8.5C15 7.5 16 7 18 7h3M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
+<button class="ib" aria-label="Sıra"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h8M16 15l5 3-5 3z"/></svg></button>
+<button class="ib" aria-label="Ses"><svg class="i" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg></button>
+</div>
+</footer>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#f8f77a","options":["#f8f77a","#e3d394","#be5c2b","#f3f3f3"]},"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { playing: true, nav: 'Göz at' }; }
+  renderVals() {
+    const acc = this.props.accent ?? '#f8f77a';
+    const C = [
+      'linear-gradient(135deg,#8a7f9a,#5e5a73 55%,#3a3a4a)',
+      'linear-gradient(160deg,#7d93a3,#4f6476 60%,#2e3a46)',
+      'radial-gradient(circle at 30% 30%,#c9a98a,#9c7a63 55%,#5e4a40)',
+      'linear-gradient(135deg,#8fa394,#5f7668 55%,#34443c)',
+      'linear-gradient(200deg,#a28a8c,#76626a 55%,#423a44)',
+      'linear-gradient(200deg,#c2b59b,#8f8670 50%,#565246)',
+      'radial-gradient(circle at 70% 20%,#b3adc4,#7f7a96 55%,#4a4760)',
+      'linear-gradient(135deg,#6f8288,#46585e 50%,#2a3538)'
+    ];
+    const mk = (names) => names.map((t) => ({ t, pick: () => this.setState({ nav: t }),
+      style: this.state.nav === t ? 'background:#3a3735;color:' + acc + ';font-weight:400' : '' }));
+    const artists = ['Mira Oda','Dalga 93','Aylin Ova','Tuna & Kuzgun','Sessiz Liman'].map((t, i) => ({ t, bg: C[(i * 3 + 1) % 8] }));
+    const recent = [['Şimdi Tam Zamanı','Kumsal FM','3:21'],['Kırk Adım','Dalga 93','2:29'],['Yavaş Dön','Nehir Ses','4:02']]
+      .map((r, i) => ({ t: r[0], a: r[1], d: r[2], bg: C[(i + 4) % 8] }));
+    const queue = [['Terapi','Lumen Kat'],['Uzak Kıyı','Mira Oda'],['Buraya Bak','Lumen Kat']]
+      .map((q, i) => ({ t: q[0], a: q[1], d: '2:0' + (i + 2), bg: C[[7, 3, 1][i]] }));
+    const wave = Array.from({ length: 56 }, (_, i) => {
+      const h = 22 + Math.round(Math.abs(Math.sin(i * 1.7) * 48 + Math.sin(i * 0.45) * 26));
+      return { h: Math.min(h, 100) + '%', c: i < 22 ? acc : 'rgba(255,255,255,.28)' };
+    });
+    return {
+      accent: acc, artists, recent, queue, wave,
+      nav1: mk(['Göz at','Şarkılar','Albümler','Sanatçılar','Radyo']),
+      nav2: mk(['Son çalınanlar','Favori şarkılar','Yerel dosyalar']),
+      now: { t: 'Sis Perdesi', a: 'Lumen Kat', bg: 'linear-gradient(180deg,#b8bcb4,#9aa096 55%,#6f766c)' },
+      playing: this.state.playing, paused: !this.state.playing,
+      playLabel: this.state.playing ? 'Duraklat' : 'Çal',
+      toggle: () => this.setState({ playing: !this.state.playing })
+    };
+  }
+}
+</script>
+</body>
+</html>

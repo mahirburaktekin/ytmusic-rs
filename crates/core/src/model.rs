@@ -257,7 +257,7 @@ pub struct WatchPlaylist {
 }
 
 /// A resolved, directly playable audio stream.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StreamInfo {
     pub url: String,
     /// e.g. `audio/mp4; codecs="mp4a.40.2"`
