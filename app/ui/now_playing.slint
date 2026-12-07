@@ -1,7 +1,7 @@
 // Collapsible right "Şu an çalıyor" panel: cover, title, artist, pill actions,
 // segmented tabs (Sıradakiler | Sözler | İlgili | Yorumlar), queue, lyrics & comments.
 import { ScrollView, ListView } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, IconButton, Cover, TrackRow, CommentItem, HairlineScrollIndicator } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, IconButton, Cover, TrackRow, CommentItem, HairlineScrollIndicator, LyricsTranslateBar } from "theme.slint";
 
 component QueueItem inherits Rectangle {
     in property <TrackRow> track;
@@ -215,6 +215,8 @@ component SegTab inherits Rectangle {
 component LyricsView inherits VerticalLayout {
     spacing: 8px;
 
+    LyricsTranslateBar { }
+
     lyr := ScrollView {
         vertical-stretch: 1;
         content-width: self.visible-width;
@@ -276,6 +278,7 @@ component LyricsView inherits VerticalLayout {
                 }
 
                 VerticalLayout {
+                    spacing: 2px;
                     width: 100%;
                     padding-left: 12px;
                     padding-right: 8px;
@@ -288,6 +291,16 @@ component LyricsView inherits VerticalLayout {
                         font-size: 15.5px;
                         font-weight: 600;
                         color: App.lyric-line < 0 ? Theme.ink-primary : (is-active ? Theme.ink : (is-past ? Theme.ink-muted : Theme.ink-secondary));
+                        animate color { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    }
+                    if App.lyrics-translate && i < App.lyrics-tr.length && App.lyrics-tr[i] != "": Text {
+                        width: 100%;
+                        text: App.lyrics-tr[i];
+                        wrap: word-wrap;
+                        font-size: 13px;
+                        font-weight: 400;
+                        font-italic: true;
+                        color: is-active ? Theme.ink-secondary : Theme.ink-muted;
                         animate color { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                     }
                 }

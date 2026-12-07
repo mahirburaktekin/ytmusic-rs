@@ -60,6 +60,7 @@ impl Controller {
         };
         if want_lyrics && self.lyrics_for.as_deref() != Some(id.as_str()) {
             self.lyrics_for = Some(id.clone());
+            self.lyrics_lines.clear();
             match meta.lyrics {
                 Some(b) => {
                     self.with_app(|a| a.set_lyrics_note("Sözler yükleniyor…".into()));
@@ -91,6 +92,7 @@ impl Controller {
         match l {
             Some(l) if !l.synced.is_empty() => {
                 self.synced = l.synced.iter().map(|s| s.start_ms).collect();
+                self.lyrics_lines = l.synced.iter().map(|s| s.text.clone()).collect();
                 let lines = strings(l.synced.iter().map(|s| s.text.as_str()));
                 let src = l.source.unwrap_or_default();
                 self.with_app(|a| {
@@ -100,9 +102,11 @@ impl Controller {
                     a.set_lyrics_note(SharedString::new());
                 });
                 self.update_position_ui();
+                self.request_translation();
             }
             Some(l) if !l.text.trim().is_empty() => {
                 self.synced.clear();
+                self.lyrics_lines = l.text.lines().map(str::to_owned).collect();
                 let lines = strings(l.text.lines());
                 let src = l.source.unwrap_or_default();
                 self.with_app(|a| {
@@ -112,9 +116,11 @@ impl Controller {
                     a.set_lyric_line(-1);
                     a.set_lyrics_note(SharedString::new());
                 });
+                self.request_translation();
             }
             _ => {
                 self.synced.clear();
+                self.clear_translation();
                 self.with_app(|a| {
                     a.set_lyrics(ModelRc::default());
                     a.set_lyrics_synced(false);
@@ -156,6 +162,7 @@ impl Controller {
     pub(super) fn on_lyrics_error(&mut self, video_id: &str) {
         if self.current_id() == Some(video_id) {
             self.synced.clear();
+            self.clear_translation();
             self.with_app(|a| {
                 a.set_lyrics(ModelRc::default());
                 a.set_lyrics_synced(false);
@@ -196,5 +203,75 @@ impl Controller {
                 }
             });
         }
+    }
+
+    // ------------------------------------------------------------ translation
+
+    fn clear_translation(&mut self) {
+        self.lyrics_lines.clear();
+        self.with_app(|a| {
+            a.set_lyrics_tr(ModelRc::default());
+            a.set_lyrics_tr_status(SharedString::new());
+        });
+    }
+
+    /// (Re)request the translation of the lyrics on screen, when enabled.
+    /// The original lyrics stay as they are until (and if) a translation arrives.
+    pub(super) fn request_translation(&mut self) {
+        self.with_app(|a| a.set_lyrics_tr(ModelRc::default()));
+        let id = match (&self.lyrics_for, self.current_id()) {
+            (Some(l), Some(c)) if l == c => l.clone(),
+            _ => return,
+        };
+        if !self.prefs.lyrics_translate || self.lyrics_lines.is_empty() {
+            self.with_app(|a| a.set_lyrics_tr_status(SharedString::new()));
+            return;
+        }
+        let target = crate::translate::normalize_target(&self.prefs.translate_lang).to_owned();
+        self.with_app(|a| a.set_lyrics_tr_status("Çevriliyor…".into()));
+        crate::translate::submit(crate::translate::Job { video_id: id, target, lines: self.lyrics_lines.clone() });
+    }
+
+    pub(crate) fn on_lyrics_translated(&mut self, video_id: String, target: String, out: crate::translate::Outcome) {
+        use crate::translate::{language_name, normalize_target, Outcome};
+        let current = self.lyrics_for.as_deref() == Some(video_id.as_str()) && self.current_id() == Some(video_id.as_str());
+        if !current || !self.prefs.lyrics_translate || normalize_target(&self.prefs.translate_lang) != target {
+            return; // stale: another song, or the setting changed meanwhile
+        }
+        match out {
+            Outcome::Lines(lines) if lines.len() == self.lyrics_lines.len() => {
+                let model = strings(lines.iter().map(String::as_str));
+                self.with_app(|a| {
+                    a.set_lyrics_tr(model);
+                    a.set_lyrics_tr_status(SharedString::new());
+                });
+            }
+            Outcome::Same => {
+                let msg = format!("Sözler zaten {}", language_name(&target));
+                self.with_app(|a| a.set_lyrics_tr_status(msg.into()));
+            }
+            Outcome::Lines(_) | Outcome::Failed(_) => {
+                self.with_app(|a| a.set_lyrics_tr_status("Çeviri alınamadı".into()));
+            }
+        }
+    }
+
+    pub(super) fn toggle_lyrics_translate(&mut self) {
+        self.prefs.lyrics_translate = !self.prefs.lyrics_translate;
+        let on = self.prefs.lyrics_translate;
+        self.save_prefs();
+        self.with_app(|a| a.set_lyrics_translate(on));
+        self.request_translation();
+    }
+
+    pub(super) fn set_translate_lang(&mut self, code: String) {
+        let code = crate::translate::normalize_target(&code);
+        if self.prefs.translate_lang == code {
+            return;
+        }
+        self.prefs.translate_lang = code.to_owned();
+        self.save_prefs();
+        self.with_app(|a| a.set_translate_lang(code.into()));
+        self.request_translation();
     }
 }

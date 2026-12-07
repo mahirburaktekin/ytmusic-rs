@@ -315,6 +315,8 @@ pub struct Controller {
     pub(super) meta_inflight: HashSet<String>,
     pub(super) lyrics_for: Option<String>,
     pub(super) synced: Vec<u32>,
+    /// Text of the lyric lines on screen (source for translation).
+    pub(super) lyrics_lines: Vec<String>,
     pub(super) related_for: Option<String>,
     pub(super) comments_for: Option<String>,
     pub(super) liked: HashMap<String, LikeStatus>,
@@ -413,6 +415,7 @@ impl Controller {
             meta_inflight: HashSet::new(),
             lyrics_for: None,
             synced: Vec::new(),
+            lyrics_lines: Vec::new(),
             related_for: None,
             comments_for: None,
             liked: HashMap::new(),
@@ -509,6 +512,8 @@ impl Controller {
         let eq_preset = self.prefs.eq_preset.clone();
         let eq_bands = playback::eq_bands_array(&self.prefs.eq_bands);
         let pause_search_history = self.prefs.pause_search_history;
+        let lyrics_translate = self.prefs.lyrics_translate;
+        let translate_lang = crate::translate::normalize_target(&self.prefs.translate_lang);
         let shuffle = self.queue.is_shuffled();
         let repeat = match self.queue.repeat {
             RepeatMode::Off => 0,
@@ -533,6 +538,8 @@ impl Controller {
             a.set_eq_preset(eq_preset.into());
             a.set_eq_bands(eq_model);
             a.set_pause_search_history(pause_search_history);
+            a.set_lyrics_translate(lyrics_translate);
+            a.set_translate_lang(translate_lang.into());
             a.set_shuffle(shuffle);
             a.set_repeat(repeat);
             a.set_charts_country(charts_country.into());
@@ -1041,6 +1048,8 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_open_stat_artist(|name| dispatch(move |c| c.open_stat_artist(name.into())));
     a.on_clear_stats(|| dispatch(|c| c.clear_stats()));
     a.on_ensure_lyrics(|| dispatch(|c| c.np_tab_needs()));
+    a.on_toggle_lyrics_translate(|| dispatch(|c| c.toggle_lyrics_translate()));
+    a.on_set_translate_lang(|l| dispatch(move |c| c.set_translate_lang(l.into())));
     a.on_toggle_night(|| dispatch(|c| c.toggle_night()));
     a.on_toggle_autoplay(|| dispatch(|c| c.toggle_autoplay()));
     a.on_toggle_loudness_norm(|| dispatch(|c| c.toggle_loudness_norm()));

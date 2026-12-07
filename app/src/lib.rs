@@ -17,6 +17,7 @@ pub mod mock;
 pub mod real;
 mod stats;
 mod thumbs;
+mod translate;
 mod tray;
 mod updater;
 mod window;

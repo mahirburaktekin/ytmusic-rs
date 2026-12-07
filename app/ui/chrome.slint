@@ -745,6 +745,66 @@ export component SettingsPopup inherits PopupWindow {
                                     background: Theme.border-hairline;
                                 }
 
+                                ToggleRow {
+                                    label: "Şarkı sözü çevirisi";
+                                    checked: App.lyrics-translate;
+                                    toggled => { App.toggle-lyrics-translate(); }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Çeviri dili";
+                                        font-size: 13px;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "Türkçe", code: "tr" },
+                                            { label: "English", code: "en" },
+                                            { label: "Deutsch", code: "de" },
+                                            { label: "Français", code: "fr" },
+                                            { label: "Español", code: "es" },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.translate-lang == opt.code;
+                                            clicked => { App.set-translate-lang(opt.code); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "Русский", code: "ru" },
+                                            { label: "العربية", code: "ar" },
+                                            { label: "日本語", code: "ja" },
+                                            { label: "한국어", code: "ko" },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.translate-lang == opt.code;
+                                            clicked => { App.set-translate-lang(opt.code); }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "Sözler satır satır çevrilip altında gösterilir; çeviri her şarkı için bir kez alınır ve saklanır.";
+                                        font-size: 11.5px;
+                                        color: Theme.ink-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
                                 VerticalLayout {
                                     spacing: 8px;
                                     Text {
