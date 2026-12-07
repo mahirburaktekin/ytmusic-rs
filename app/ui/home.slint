@@ -1,7 +1,7 @@
 // "Göz at" home: atmospheric featured banner, mood chips, popular artists,
 // recent tracks, and editorial home feed shelves.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, Shelf, PillButton } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, Shelf, PillButton, HairlineScrollIndicator } from "theme.slint";
 
 export component FeaturedBanner inherits Rectangle {
     in property <Banner> banner;
@@ -436,7 +436,7 @@ export component HomeView inherits Rectangle {
         width: root.width;
         height: root.height;
         content-width: self.visible-width;
-        vertical-scrollbar-policy: always-off;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
         VerticalLayout {
             width: sv.visible-width;
             spacing: 24px;
@@ -503,12 +503,18 @@ export component HomeView inherits Rectangle {
                     index: i;
                 }
             }
-            for s[i] in App.home-shelves: ShelfView {
-                visible: i >= 2;
-                max-height: i >= 2 ? 10000px : 0px;
-                shelf: s;
-                src: Src.home-shelves;
-                shelf-index: i;
+            if App.home-shelves.length > 2: VerticalLayout {
+                spacing: 0px;
+                for s[i] in App.home-shelves: VerticalLayout {
+                    if i >= 2: VerticalLayout {
+                        padding-top: i > 2 ? 24px : 0px;
+                        ShelfView {
+                            shelf: s;
+                            src: Src.home-shelves;
+                            shelf-index: i;
+                        }
+                    }
+                }
             }
             if App.home-has-more: HorizontalLayout {
                 alignment: center;
@@ -521,6 +527,15 @@ export component HomeView inherits Rectangle {
                 }
             }
         }
+    }
+
+    HairlineScrollIndicator {
+        x: parent.width - 4px;
+        y: 4px;
+        height: parent.height - 8px;
+        content-height: sv.content-height;
+        visible-height: sv.visible-height;
+        content-y: sv.content-y;
     }
 
     property <bool> near-end: sv.content-height > sv.visible-height && (sv.visible-height - sv.content-y > sv.content-height - 300px);

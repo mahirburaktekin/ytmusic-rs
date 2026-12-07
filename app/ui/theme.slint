@@ -641,6 +641,73 @@ export component Chip inherits Rectangle {
     }
 }
 
+/// Live 3-bar "Now Playing" equalizer animation.
+export component PlayingBars inherits Rectangle {
+    in property <bool> active: App.playing;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    Rectangle {
+        x: 1px;
+        y: parent.height - self.height;
+        width: 2.5px;
+        height: root.active ? (3px + 9.5px * (0.5 + 0.5 * sin(animation-tick() / 420ms * 360deg))) : 3px;
+        border-radius: 1.25px;
+        background: Theme.accent;
+    }
+
+    Rectangle {
+        x: 5.75px;
+        y: parent.height - self.height;
+        width: 2.5px;
+        height: root.active ? (3px + 10.5px * (0.5 + 0.5 * sin(animation-tick() / 340ms * 360deg + 110deg))) : 5px;
+        border-radius: 1.25px;
+        background: Theme.accent;
+    }
+
+    Rectangle {
+        x: 10.5px;
+        y: parent.height - self.height;
+        width: 2.5px;
+        height: root.active ? (3px + 9px * (0.5 + 0.5 * sin(animation-tick() / 480ms * 360deg + 230deg))) : 3px;
+        border-radius: 1.25px;
+        background: Theme.accent;
+    }
+}
+
+/// Subtle pulsing skeleton placeholder block for loading states.
+export component SkeletonPulse inherits Rectangle {
+    background: Theme.bg-elevated;
+    opacity: self.visible ? (0.42 + 0.24 * (0.5 + 0.5 * sin(animation-tick() / 650ms * 360deg))) : 0.0;
+}
+
+/// macOS-style 3px hairline scroll indicator overlay for ScrollView / ListView.
+export component HairlineScrollIndicator inherits Rectangle {
+    in property <length> content-height;
+    in property <length> visible-height;
+    in property <length> content-y;
+    in property <bool> active: false;
+
+    width: 3px;
+    background: transparent;
+    visible: root.content-height > root.visible-height + 2px;
+
+    property <length> thumb-h: min(self.height, max(28px, self.height * (root.visible-height / max(1px, root.content-height))));
+    property <float> ratio: clamp(-root.content-y / max(1px, root.content-height - root.visible-height), 0.0, 1.0);
+
+    Rectangle {
+        x: 0;
+        y: root.ratio * max(0px, parent.height - root.thumb-h);
+        width: parent.width;
+        height: root.thumb-h;
+        border-radius: 1.5px;
+        background: Theme.ink-secondary;
+        opacity: root.active ? 0.45 : 0.14;
+        animate opacity { duration: 180ms; easing: ease-out; }
+    }
+}
+
 /// Crisp 52px track row: cover | title | artist | duration | +.
 /// Zero drop-shadow-blur for 144Hz ListView scrolling.
 export component TrackRowItem inherits Rectangle {
@@ -680,31 +747,31 @@ export component TrackRowItem inherits Rectangle {
         }
     }
 
-    // columns: 8px pad | 38px cover | title (1.4fr) | artist (1fr) | 52px duration | 36px plus | 4px pad
-    property <length> flex: max(0px, root.width - 8px - 38px - 52px - 36px - 4px - 4 * 12px);
+    // columns: 8px pad | 42px cover | title (1.4fr) | artist (1fr) | 52px duration | 36px plus | 4px pad
+    property <length> flex: max(0px, root.width - 8px - 42px - 52px - 36px - 4px - 4 * 12px);
     Cover {
         x: 8px;
-        y: 7px;
-        width: 38px;
-        height: 38px;
+        y: 5px;
+        width: 42px;
+        height: 42px;
         radius: 8px;
         cover: root.track.cover;
         art: root.track.art;
         has-art: root.track.has-art;
         if root.current: Rectangle {
-            background: #00000070;
-            Icon {
-                commands: App.playing ? Icons.bars : Icons.play;
-                tint: Theme.accent;
-                filled: !App.playing;
-                width: 16px;
-                height: 16px;
+            width: parent.width;
+            height: parent.height;
+            background: #00000088;
+            PlayingBars {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                active: App.playing;
             }
         }
     }
 
     Text {
-        x: 8px + 38px + 12px;
+        x: 8px + 42px + 12px;
         width: root.flex * 1.4 / 2.4;
         height: root.height - 1px;
         text: root.track.title;
@@ -717,7 +784,7 @@ export component TrackRowItem inherits Rectangle {
     }
 
     Text {
-        x: 8px + 38px + 12px + root.flex * 1.4 / 2.4 + 12px;
+        x: 8px + 42px + 12px + root.flex * 1.4 / 2.4 + 12px;
         width: root.flex / 2.4;
         height: root.height - 1px;
         text: root.show-album && root.track.album != "" ? root.track.artist + " · " + root.track.album : root.track.artist;
@@ -792,24 +859,27 @@ export component CardTile inherits Rectangle {
             y: parent.height - self.height;
         }
         Rectangle {
-            background: ta.has-hover ? #00000038 : transparent;
-            animate background { duration: 110ms; easing: ease-out; }
-            if !root.round: Rectangle {
-                x: parent.width - 48px;
-                y: ta.has-hover ? parent.height - 48px : parent.height - 42px;
-                opacity: ta.has-hover ? 1.0 : 0.0;
-                animate y, opacity { duration: 110ms; easing: ease-out; }
-                width: 38px;
-                height: 38px;
-                border-radius: 19px;
-                background: Theme.accent;
-                Icon {
-                    commands: root.card.kind == 0 ? Icons.play : Icons.chevron;
-                    filled: root.card.kind == 0;
-                    tint: Theme.accent-ink;
-                    width: 15px;
-                    height: 15px;
-                }
+            width: parent.width;
+            height: parent.height;
+            background: @linear-gradient(180deg, transparent 45%, #00000078 100%);
+            opacity: ta.has-hover ? 1.0 : 0.0;
+            animate opacity { duration: 140ms; easing: ease-out; }
+        }
+        if !root.round: Rectangle {
+            x: parent.width - 46px;
+            y: ta.has-hover ? parent.height - 46px : parent.height - 40px;
+            opacity: ta.has-hover ? 1.0 : 0.0;
+            animate y, opacity { duration: 140ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+            width: 38px;
+            height: 38px;
+            border-radius: 19px;
+            background: Theme.accent;
+            Icon {
+                commands: root.card.kind == 0 ? Icons.play : Icons.chevron;
+                filled: root.card.kind == 0;
+                tint: Theme.accent-ink;
+                width: 15px;
+                height: 15px;
             }
         }
     }

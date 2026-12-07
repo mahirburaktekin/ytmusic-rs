@@ -283,7 +283,12 @@ export component AppWindow inherits Window {
                                 width: content.width;
                                 height: content.height;
                             }
-                            if App.loading: Rectangle {
+                            if App.loading && !(
+                                ((App.view == 2 || App.view == 4 || App.view == 5) && App.page-tracks.length == 0)
+                                || (App.view == 3 && App.page-tracks.length == 0 && App.page-sections.length == 0)
+                                || (App.view == 6 && App.shelves.length == 0)
+                                || (App.view == 7 && App.grid.length == 0)
+                            ): Rectangle {
                                 x: (parent.width - self.width) / 2;
                                 y: 8px;
                                 width: 128px;

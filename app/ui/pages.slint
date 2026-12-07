@@ -1,6 +1,113 @@
 // Album, playlist, artist, library list, grid, shelves and info pages.
 import { ScrollView, ListView, LineEdit } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader, StatRow } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader, StatRow, SkeletonPulse, HairlineScrollIndicator } from "theme.slint";
+
+/// Shimmering skeleton placeholder shown while pages load empty state.
+export component LoadingSkeleton inherits VerticalLayout {
+    spacing: 18px;
+
+    // Hero skeleton: 168px square + 3 text bars + 2 pill bars
+    HorizontalLayout {
+        padding: 18px;
+        spacing: 22px;
+
+        SkeletonPulse {
+            width: 168px;
+            height: 168px;
+            border-radius: 16px;
+            horizontal-stretch: 0;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 10px;
+            alignment: center;
+
+            SkeletonPulse {
+                width: 88px;
+                height: 12px;
+                border-radius: 6px;
+            }
+
+            SkeletonPulse {
+                width: 260px;
+                height: 26px;
+                border-radius: 8px;
+            }
+
+            SkeletonPulse {
+                width: 180px;
+                height: 14px;
+                border-radius: 7px;
+            }
+
+            HorizontalLayout {
+                padding-top: 8px;
+                spacing: 10px;
+                alignment: start;
+
+                SkeletonPulse {
+                    width: 96px;
+                    height: 38px;
+                    border-radius: 19px;
+                }
+
+                SkeletonPulse {
+                    width: 112px;
+                    height: 38px;
+                    border-radius: 19px;
+                }
+            }
+        }
+    }
+
+    // 6 track-row skeletons: 42px square + 2 text bars + right duration bar
+    VerticalLayout {
+        spacing: 4px;
+        for idx in [0, 1, 2, 3, 4, 5]: Rectangle {
+            height: 52px;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 16px;
+                spacing: 12px;
+
+                SkeletonPulse {
+                    y: 5px;
+                    width: 42px;
+                    height: 42px;
+                    border-radius: 8px;
+                    horizontal-stretch: 0;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    alignment: center;
+
+                    SkeletonPulse {
+                        width: idx == 1 || idx == 4 ? 220px : 168px;
+                        height: 13px;
+                        border-radius: 6px;
+                    }
+
+                    SkeletonPulse {
+                        width: idx == 2 || idx == 5 ? 144px : 112px;
+                        height: 11px;
+                        border-radius: 5.5px;
+                    }
+                }
+
+                SkeletonPulse {
+                    y: 20px;
+                    width: 40px;
+                    height: 12px;
+                    border-radius: 6px;
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+    }
+}
 
 component Header inherits Rectangle {
     in property <PageHeader> page;
@@ -12,13 +119,13 @@ component Header inherits Rectangle {
     }
     min-height: root.renaming ? 236px : 204px;
     border-radius: 18px;
-    border-width: 1px;
-    border-color: Theme.border-hairline;
+    border-width: 0px;
     clip: true;
 
-    property <color> hero-tint: App.tint.with-alpha(Theme.night ? 0.30 : 0.22);
-    animate hero-tint { duration: 550ms; easing: ease-in-out; }
-    background: @linear-gradient(135deg, self.hero-tint 0%, Theme.bg-panel 72%);
+    property <color> hero-tint: App.tint.with-alpha(Theme.night ? 0.34 : 0.24);
+    property <color> hero-tint-mid: App.tint.with-alpha(Theme.night ? 0.14 : 0.10);
+    animate hero-tint, hero-tint-mid { duration: 550ms; easing: ease-in-out; }
+    background: @linear-gradient(180deg, self.hero-tint 0%, self.hero-tint-mid 48%, transparent 100%);
 
     HorizontalLayout {
         padding: 18px;
@@ -193,19 +300,46 @@ component Header inherits Rectangle {
 }
 
 /// Album and playlist pages: header + virtualised track list.
-export component CollectionView inherits VerticalLayout {
-    spacing: 18px;
-    Header {
-        page: App.page;
+export component CollectionView inherits Rectangle {
+    property <bool> is-loading-empty: App.loading && App.page-tracks.length == 0;
+
+    if root.is-loading-empty: LoadingSkeleton {
+        x: 0;
+        y: 0;
+        width: root.width;
     }
 
-    list := ListView {
-        vertical-stretch: 1;
-        for r[i] in App.page-tracks: TrackRowItem {
-            track: r;
-            src: Src.page-tracks;
-            index: i;
-            show-album: App.view == 4;
+    VerticalLayout {
+        visible: !root.is-loading-empty;
+        width: root.width;
+        height: root.height;
+        spacing: 18px;
+        Header {
+            page: App.page;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            list := ListView {
+                width: parent.width;
+                height: parent.height;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                for r[i] in App.page-tracks: TrackRowItem {
+                    track: r;
+                    src: Src.page-tracks;
+                    index: i;
+                    show-album: App.view == 4;
+                }
+            }
+
+            HairlineScrollIndicator {
+                x: parent.width - 4px;
+                y: 4px;
+                height: parent.height - 8px;
+                content-height: list.content-height;
+                visible-height: list.visible-height;
+                content-y: list.content-y;
+            }
         }
     }
 
@@ -219,7 +353,16 @@ export component CollectionView inherits VerticalLayout {
 }
 
 export component ArtistView inherits Rectangle {
+    property <bool> is-loading-empty: App.loading && App.page-tracks.length == 0 && App.page-sections.length == 0;
+
+    if root.is-loading-empty: LoadingSkeleton {
+        x: 0;
+        y: 0;
+        width: root.width;
+    }
+
     sv := ScrollView {
+        visible: !root.is-loading-empty;
         width: root.width;
         height: root.height;
         content-width: self.visible-width;
@@ -302,19 +445,46 @@ component ListTitle inherits VerticalLayout {
 }
 
 /// Library songs, liked songs, history: title + virtualised list.
-export component TrackListView inherits VerticalLayout {
-    spacing: 14px;
-    ListTitle {
-        playable: App.page-tracks.length > 0;
+export component TrackListView inherits Rectangle {
+    property <bool> is-loading-empty: App.loading && App.page-tracks.length == 0;
+
+    if root.is-loading-empty: LoadingSkeleton {
+        x: 0;
+        y: 0;
+        width: root.width;
     }
 
-    list := ListView {
-        vertical-stretch: 1;
-        for r[i] in App.page-tracks: TrackRowItem {
-            track: r;
-            src: Src.page-tracks;
-            index: i;
-            show-album: true;
+    VerticalLayout {
+        visible: !root.is-loading-empty;
+        width: root.width;
+        height: root.height;
+        spacing: 14px;
+        ListTitle {
+            playable: App.page-tracks.length > 0;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            list := ListView {
+                width: parent.width;
+                height: parent.height;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                for r[i] in App.page-tracks: TrackRowItem {
+                    track: r;
+                    src: Src.page-tracks;
+                    index: i;
+                    show-album: true;
+                }
+            }
+
+            HairlineScrollIndicator {
+                x: parent.width - 4px;
+                y: 4px;
+                height: parent.height - 8px;
+                content-height: list.content-height;
+                visible-height: list.visible-height;
+                content-y: list.content-y;
+            }
         }
     }
 
@@ -327,125 +497,151 @@ export component TrackListView inherits VerticalLayout {
 }
 
 /// Albums / artists / playlists / moods as a wrapping grid.
-export component GridView inherits VerticalLayout {
+export component GridView inherits Rectangle {
     property <bool> creating-playlist: false;
-    spacing: 14px;
-    HorizontalLayout {
-        spacing: 10px;
-        ListTitle {
-            horizontal-stretch: 1;
-        }
+    property <bool> is-loading-empty: App.loading && App.grid.length == 0;
 
-        if App.show-create-playlist && !root.creating-playlist: HorizontalLayout {
-            alignment: end;
-            PillButton {
-                y: (parent.height - self.height) / 2;
-                text: "Yeni çalma listesi";
-                icon: Icons.plus;
-                primary: true;
-                clicked => {
-                    root.creating-playlist = true;
-                }
-            }
-        }
+    if root.is-loading-empty: LoadingSkeleton {
+        x: 0;
+        y: 0;
+        width: root.width;
     }
 
-    if App.show-create-playlist && root.creating-playlist: HorizontalLayout {
-        spacing: 10px;
-        new-title := LineEdit {
-            placeholder-text: "Çalma listesi adı…";
-            horizontal-stretch: 1;
-            accepted => {
-                if self.text != "" {
-                    App.create-playlist(self.text);
-                    self.text = "";
-                    root.creating-playlist = false;
+    VerticalLayout {
+        visible: !root.is-loading-empty;
+        width: root.width;
+        height: root.height;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 10px;
+            ListTitle {
+                horizontal-stretch: 1;
+            }
+
+            if App.show-create-playlist && !root.creating-playlist: HorizontalLayout {
+                alignment: end;
+                PillButton {
+                    y: (parent.height - self.height) / 2;
+                    text: "Yeni çalma listesi";
+                    icon: Icons.plus;
+                    primary: true;
+                    clicked => {
+                        root.creating-playlist = true;
+                    }
                 }
             }
         }
 
-        PillButton {
-            text: "Oluştur";
-            primary: true;
-            clicked => {
-                if new-title.text != "" {
-                    App.create-playlist(new-title.text);
+        if App.show-create-playlist && root.creating-playlist: HorizontalLayout {
+            spacing: 10px;
+            new-title := LineEdit {
+                placeholder-text: "Çalma listesi adı…";
+                horizontal-stretch: 1;
+                accepted => {
+                    if self.text != "" {
+                        App.create-playlist(self.text);
+                        self.text = "";
+                        root.creating-playlist = false;
+                    }
+                }
+            }
+
+            PillButton {
+                text: "Oluştur";
+                primary: true;
+                clicked => {
+                    if new-title.text != "" {
+                        App.create-playlist(new-title.text);
+                        new-title.text = "";
+                        root.creating-playlist = false;
+                    }
+                }
+            }
+
+            PillButton {
+                text: "İptal";
+                clicked => {
                     new-title.text = "";
                     root.creating-playlist = false;
                 }
             }
         }
 
-        PillButton {
-            text: "İptal";
-            clicked => {
-                new-title.text = "";
-                root.creating-playlist = false;
-            }
-        }
-    }
-
-    if App.grid-chips.length > 0: Flickable {
-        height: 34px;
-        interactive: true;
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            for c[i] in App.grid-chips: Chip {
-                text: c;
-                active: App.grid-chip == i;
-                clicked => {
-                    App.select-grid-chip(i);
+        if App.grid-chips.length > 0: Flickable {
+            height: 34px;
+            interactive: true;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for c[i] in App.grid-chips: Chip {
+                    text: c;
+                    active: App.grid-chip == i;
+                    clicked => {
+                        App.select-grid-chip(i);
+                    }
                 }
             }
         }
-    }
-    sv := ScrollView {
-        vertical-stretch: 1;
-        content-width: self.visible-width;
-        VerticalLayout {
-            width: sv.visible-width;
-            padding-bottom: 12px;
-            CardGrid {
-                items: App.grid;
-                src: Src.grid;
+        sv := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                width: sv.visible-width;
+                padding-bottom: 12px;
+                CardGrid {
+                    items: App.grid;
+                    src: Src.grid;
+                }
             }
         }
     }
 }
 
 /// Explore / charts / related: titled shelves.
-export component ShelvesView inherits VerticalLayout {
-    spacing: 14px;
-    ListTitle { }
+export component ShelvesView inherits Rectangle {
+    property <bool> is-loading-empty: App.loading && App.shelves.length == 0;
 
-    if App.show-charts-country: Flickable {
-        height: 34px;
-        interactive: true;
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            for c in ["Global", "TR", "US", "GB", "DE"]: Chip {
-                text: c;
-                active: App.charts-country == c;
-                clicked => {
-                    App.select-charts-country(c);
+    if root.is-loading-empty: LoadingSkeleton {
+        x: 0;
+        y: 0;
+        width: root.width;
+    }
+
+    VerticalLayout {
+        visible: !root.is-loading-empty;
+        width: root.width;
+        height: root.height;
+        spacing: 14px;
+        ListTitle { }
+
+        if App.show-charts-country: Flickable {
+            height: 34px;
+            interactive: true;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for c in ["Global", "TR", "US", "GB", "DE"]: Chip {
+                    text: c;
+                    active: App.charts-country == c;
+                    clicked => {
+                        App.select-charts-country(c);
+                    }
                 }
             }
         }
-    }
 
-    sv := ScrollView {
-        vertical-stretch: 1;
-        content-width: self.visible-width;
-        VerticalLayout {
-            width: sv.visible-width;
-            spacing: 24px;
-            padding-bottom: 12px;
-            for s[i] in App.shelves: ShelfView {
-                shelf: s;
-                src: Src.shelves;
-                shelf-index: i;
+        sv := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                width: sv.visible-width;
+                spacing: 24px;
+                padding-bottom: 12px;
+                for s[i] in App.shelves: ShelfView {
+                    shelf: s;
+                    src: Src.shelves;
+                    shelf-index: i;
+                }
             }
         }
     }
@@ -632,6 +828,7 @@ export component StatsView inherits Rectangle {
         width: root.width;
         height: root.height;
         content-width: self.visible-width;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
 
         VerticalLayout {
             width: sv.visible-width;
@@ -803,6 +1000,15 @@ export component StatsView inherits Rectangle {
                 }
             }
         }
+    }
+
+    HairlineScrollIndicator {
+        x: parent.width - 4px;
+        y: 4px;
+        height: parent.height - 8px;
+        content-height: sv.content-height;
+        visible-height: sv.visible-height;
+        content-y: sv.content-y;
     }
 }
 
