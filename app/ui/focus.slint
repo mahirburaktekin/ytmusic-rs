@@ -109,9 +109,19 @@ component FocusLyricsView inherits VerticalLayout {
                 background: is-active ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) : (App.lyrics-synced && lta.has-hover ? Theme.hover : transparent);
                 border-width: is-active ? 1px : 0px;
                 border-color: Theme.accent.with-alpha(0.34);
-                opacity: App.lyric-line < 0 ? 0.92 : (is-active ? 1.0 : (is-past ? 0.38 : (App.lyrics-synced && lta.has-hover ? 0.85 : 0.62)));
-                animate background { duration: 280ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
-                animate opacity { duration: 280ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                opacity: App.lyric-line < 0 ? 0.92 : (is-active ? 1.0 : (is-past ? 0.34 : (App.lyrics-synced && lta.has-hover ? 0.85 : 0.54)));
+                animate background { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                animate opacity { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+                Rectangle {
+                    x: 4px;
+                    y: 10px;
+                    width: 3px;
+                    height: max(0px, parent.height - 20px);
+                    border-radius: 1.5px;
+                    background: is-active ? Theme.accent : transparent;
+                    animate background { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                }
 
                 lta := TouchArea {
                     mouse-cursor: App.lyrics-synced ? pointer : default;
@@ -124,15 +134,18 @@ component FocusLyricsView inherits VerticalLayout {
 
                 VerticalLayout {
                     width: 100%;
-                    padding: 12px;
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
                     Text {
                         width: 100%;
                         text: l;
                         wrap: word-wrap;
-                        font-size: is-active ? 26px : (is-past ? 19px : 20px);
-                        font-weight: is-active ? 700 : 500;
+                        font-size: 23px;
+                        font-weight: 600;
                         color: App.lyric-line < 0 ? Theme.ink-primary : (is-active ? Theme.ink : (is-past ? Theme.ink-muted : Theme.ink-secondary));
-                        animate font-size, color { duration: 280ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        animate color { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                     }
                 }
             }

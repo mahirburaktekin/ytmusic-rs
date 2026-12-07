@@ -758,16 +758,6 @@ export component TrackRowItem inherits Rectangle {
         cover: root.track.cover;
         art: root.track.art;
         has-art: root.track.has-art;
-        if root.current: Rectangle {
-            width: parent.width;
-            height: parent.height;
-            background: #00000088;
-            PlayingBars {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                active: App.playing;
-            }
-        }
     }
 
     Text {
