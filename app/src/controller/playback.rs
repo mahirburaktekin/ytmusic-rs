@@ -350,8 +350,20 @@ impl Controller {
             load_id,
         });
         self.preloaded.remove(video_id);
-        // Next-track resolution / preload is deferred until Playing or Buffered >= 0.25
-        // so it never competes with current-track startup.
+        // Resolve the next tracks' urls now (background lane, one at a time;
+        // cheap next to the audio download) so a quick "next" click does not
+        // wait for yt-dlp. Their audio preload stays deferred until Playing or
+        // Buffered >= 0.25 so it never competes with current-track startup.
+        self.resolve_upcoming();
+    }
+
+    /// Ask (background lane) for the urls of the next 2 tracks not resolved yet.
+    pub(super) fn resolve_upcoming(&mut self) {
+        for track in self.upcoming_tracks(2) {
+            if !track.video_id.starts_with("file://") && self.valid_stream(&track.video_id).is_none() {
+                self.request_stream(&track.video_id);
+            }
+        }
     }
 
     fn maybe_trigger_after_load(&mut self) {
@@ -539,6 +551,9 @@ impl Controller {
     pub(super) fn after_load_if_loaded(&mut self) {
         if self.preloaded_current_next && self.want_play.is_none() && self.current.is_some() {
             self.after_load();
+        } else if self.want_play.is_none() && self.current.is_some() {
+            // Still starting: at least resolve the new upcoming tracks' urls.
+            self.resolve_upcoming();
         }
     }
 
@@ -1053,7 +1068,9 @@ impl Controller {
     }
 
     pub(super) fn prefetch_track(&mut self, src: i32, idx: i32) {
-        if self.want_play.is_some() || self.stream_inflight.len() >= 3 {
+        // One background resolve at a time: a hover never queues ahead of the
+        // upcoming tracks' urls.
+        if self.want_play.is_some() || !self.stream_inflight.is_empty() {
             return;
         }
         if let Some(t) = self.track_at(src, idx) {

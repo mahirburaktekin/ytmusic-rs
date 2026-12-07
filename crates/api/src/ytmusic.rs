@@ -38,6 +38,9 @@ impl YtMusic {
 
     /// Persist resolved stream urls in `path` between runs.
     pub fn with_stream_cache(mut self, path: PathBuf) -> Self {
+        if let Some(dir) = path.parent() {
+            crate::player::load_direct_state(dir);
+        }
         self.streams = self.streams.with_disk_cache(path);
         self
     }
@@ -598,17 +601,17 @@ impl YtMusic {
     /// Resolve a playable audio url via direct InnerTube `/player` or `yt-dlp`
     /// (cached until shortly before it expires).
     pub fn stream(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
-        let direct = |id: &str| crate::player::resolve_direct(&self.http, id);
-        self.streams
-            .resolve(video_id, Some(&direct), crate::stream::Lane::Background)
+        let lane = crate::stream::Lane::Background;
+        let direct = |id: &str| crate::player::resolve_direct(&self.http, id, lane);
+        self.streams.resolve(video_id, Some(&direct), lane)
     }
 
     /// Like [`YtMusic::stream`] for the track the user just asked to play: uses
     /// the warm `yt_dlp` worker reserved for interactive requests.
     pub fn stream_now(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
-        let direct = |id: &str| crate::player::resolve_direct(&self.http, id);
-        self.streams
-            .resolve(video_id, Some(&direct), crate::stream::Lane::Urgent)
+        let lane = crate::stream::Lane::Urgent;
+        let direct = |id: &str| crate::player::resolve_direct(&self.http, id, lane);
+        self.streams.resolve(video_id, Some(&direct), lane)
     }
 
     /// Evict any cached stream url for `video_id` and resolve a fresh, verified one.

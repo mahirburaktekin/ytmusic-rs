@@ -3,8 +3,9 @@
 //! request (~0.3 s) instead of a yt-dlp run (several seconds).
 
 use std::cmp::Reverse;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -12,19 +13,12 @@ use ytm_core::{StreamInfo, StreamQuality};
 
 use crate::client::{unix_now, Http};
 use crate::error::ApiError;
-use crate::stream::expire_param;
+use crate::stream::{expire_param, Lane};
 
 pub(crate) const PLAYER_URL: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 
 /// Index into [`CLIENTS`] of the last client that succeeded.
 static PREFERRED_CLIENT: AtomicUsize = AtomicUsize::new(0);
-/// Set once a direct client has passed a tail-byte probe on this network, so
-/// subsequent tracks stay zero-probe for `ANDROID` / `IOS`.
-static DIRECT_VERIFIED_OK: AtomicBool = AtomicBool::new(false);
-/// Unix timestamp until which direct mobile/VR clients are skipped after all
-/// of them failed verification (e.g. HTTP 403 / bot check on this network).
-static DIRECT_COOLDOWN_UNTIL: AtomicU64 = AtomicU64::new(0);
-const DIRECT_COOLDOWN_SECS: u64 = 600;
 /// Preferred stream quality: `0 = Low`, `1 = Normal`, `2 = High`.
 static STREAM_QUALITY: AtomicU8 = AtomicU8::new(2);
 
@@ -237,11 +231,12 @@ fn resolve_with_clients(
     video_id: &str,
     start: usize,
     always_probe: bool,
+    budget: Duration,
 ) -> Result<StreamInfo, ApiError> {
     let mut last = ApiError::Parse("no player client tried".into());
     let started = std::time::Instant::now();
     for (idx, c) in client_order(start) {
-        if started.elapsed() >= DIRECT_BUDGET {
+        if started.elapsed() >= budget {
             log::warn!("direct clients out of time for {video_id}; falling back");
             break;
         }
@@ -276,57 +271,185 @@ fn resolve_with_clients(
     Err(last)
 }
 
-/// Fast path: resolve `video_id` starting from the last successful client.
-/// On the very first track (`!DIRECT_VERIFIED_OK`), runs a single tail-byte
-/// probe so networks where mobile clients return HTTP 403 after chunk #1 fall
-/// back to `yt-dlp` immediately instead of playing a doomed 2-second stream.
-/// Once verified, subsequent tracks skip probing for `IOS` and `ANDROID`.
-pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
-    if unix_now() < DIRECT_COOLDOWN_UNTIL.load(Ordering::Relaxed) {
-        return Err(ApiError::Parse(
-            "direct clients in cooldown on this network".into(),
-        ));
-    }
-    let start = PREFERRED_CLIENT.load(Ordering::Relaxed);
-    let already_verified = DIRECT_VERIFIED_OK.load(Ordering::Relaxed);
-    match resolve_with_clients(http, video_id, start, !already_verified) {
-        Ok(info) => {
-            if !already_verified {
-                DIRECT_VERIFIED_OK.store(true, Ordering::Relaxed);
-            }
-            Ok(info)
+/// Whether the direct (mobile/VR InnerTube) path works on this network.
+///
+/// On some networks every direct url is rejected (HTTP 403 on the media,
+/// "sign in to confirm you're not a bot"): finding that out costs several
+/// seconds, so the verdict is remembered on disk and the track the user is
+/// waiting on never pays for a check again. Re-checks happen only on
+/// background prefetches, so a network change is picked up without a click
+/// ever waiting on it.
+pub(crate) struct DirectGate {
+    /// A direct client has passed a probe on this network.
+    verified_ok: AtomicBool,
+    /// Unix time until which the direct path counts as rejected.
+    blocked_until: AtomicU64,
+    /// Unix time from which a background prefetch may re-check a rejected path.
+    bg_retry_at: AtomicU64,
+    /// A verification is running (others skip direct meanwhile).
+    verifying: AtomicBool,
+    /// Where the verdict is kept between runs.
+    path: Mutex<Option<PathBuf>>,
+}
+
+/// How long a rejection is remembered (also across restarts).
+pub(crate) const DIRECT_BLOCK_SECS: u64 = 6 * 3600;
+/// How often a background prefetch re-checks a rejected direct path.
+pub(crate) const DIRECT_BG_RETRY_SECS: u64 = 15 * 60;
+/// Time an unverified direct check may take on the track the user waits on.
+const URGENT_VERIFY_BUDGET: Duration = Duration::from_secs(3);
+
+/// What [`DirectGate::decide`] allows for one resolve.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DirectPlan {
+    /// Skip the direct path; go straight to yt-dlp.
+    Skip,
+    /// Known good: fast path (probe only `ANDROID_VR`).
+    Fast,
+    /// Unverified: probe every candidate within `budget`; the caller holds
+    /// the `verifying` flag and must report via `verified` / `rejected`.
+    Verify(Duration),
+}
+
+impl DirectGate {
+    pub(crate) const fn new() -> Self {
+        DirectGate {
+            verified_ok: AtomicBool::new(false),
+            blocked_until: AtomicU64::new(0),
+            bg_retry_at: AtomicU64::new(0),
+            verifying: AtomicBool::new(false),
+            path: Mutex::new(None),
         }
-        Err(e) => {
-            if !already_verified {
-                DIRECT_COOLDOWN_UNTIL
-                    .store(unix_now() + DIRECT_COOLDOWN_SECS, Ordering::Relaxed);
-                log::info!(
-                    "initial direct probe rejected on this network; skipping direct clients for {}s",
-                    DIRECT_COOLDOWN_SECS
-                );
+    }
+
+    /// Load a remembered rejection from `path` and keep saving there.
+    pub(crate) fn load(&self, path: PathBuf, now: u64) {
+        let saved = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.get("blocked_until").and_then(Value::as_u64))
+            .unwrap_or(0);
+        if saved > now {
+            self.blocked_until.store(saved, Ordering::Relaxed);
+            // A background prefetch may re-check right away: the network may
+            // have changed since the last run.
+            self.bg_retry_at.store(now, Ordering::Relaxed);
+            log::info!(
+                "direct stream clients were rejected on this network earlier; using yt-dlp for {} more min",
+                (saved - now) / 60
+            );
+        }
+        if let Ok(mut p) = self.path.lock() {
+            *p = Some(path);
+        }
+    }
+
+    fn save(&self) {
+        let Some(path) = self.path.lock().ok().and_then(|p| p.clone()) else {
+            return;
+        };
+        let saved = json!({ "blocked_until": self.blocked_until.load(Ordering::Relaxed) });
+        if let Ok(bytes) = serde_json::to_vec(&saved) {
+            let _ = std::fs::write(path, bytes);
+        }
+    }
+
+    pub(crate) fn decide(&self, lane: Lane, now: u64) -> DirectPlan {
+        if self.verified_ok.load(Ordering::Relaxed) {
+            return DirectPlan::Fast;
+        }
+        let blocked = now < self.blocked_until.load(Ordering::Relaxed);
+        let budget = match lane {
+            // The user is waiting: never re-check a rejected path here.
+            Lane::Urgent if blocked => return DirectPlan::Skip,
+            Lane::Urgent => URGENT_VERIFY_BUDGET,
+            Lane::Background if blocked && now < self.bg_retry_at.load(Ordering::Relaxed) => {
+                return DirectPlan::Skip
             }
-            Err(e)
+            Lane::Background => DIRECT_BUDGET,
+        };
+        if self
+            .verifying
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_err()
+        {
+            return DirectPlan::Skip;
+        }
+        DirectPlan::Verify(budget)
+    }
+
+    /// A direct url passed its probe: the path works here.
+    pub(crate) fn verified(&self) {
+        self.verified_ok.store(true, Ordering::Relaxed);
+        self.verifying.store(false, Ordering::Release);
+        if self.blocked_until.swap(0, Ordering::Relaxed) != 0 {
+            log::info!("direct stream clients work on this network again");
+            self.save();
+        }
+    }
+
+    /// Every direct client was rejected: remember it.
+    pub(crate) fn rejected(&self, now: u64) {
+        self.verified_ok.store(false, Ordering::Relaxed);
+        self.blocked_until.store(now + DIRECT_BLOCK_SECS, Ordering::Relaxed);
+        self.bg_retry_at.store(now + DIRECT_BG_RETRY_SECS, Ordering::Relaxed);
+        self.verifying.store(false, Ordering::Release);
+        log::info!(
+            "direct stream clients rejected on this network; using yt-dlp (re-checked in the background every {} min)",
+            DIRECT_BG_RETRY_SECS / 60
+        );
+        self.save();
+    }
+}
+
+static GATE: DirectGate = DirectGate::new();
+
+/// Remember the direct-path verdict in `dir` between runs.
+pub(crate) fn load_direct_state(dir: &Path) {
+    GATE.load(dir.join("direct-stream-state.json"), unix_now());
+}
+
+/// Fast path: resolve `video_id` starting from the last successful client,
+/// as far as [`DirectGate`] allows for `lane`.
+pub(crate) fn resolve_direct(http: &Http, video_id: &str, lane: Lane) -> Result<StreamInfo, ApiError> {
+    let start = PREFERRED_CLIENT.load(Ordering::Relaxed);
+    match GATE.decide(lane, unix_now()) {
+        DirectPlan::Skip => Err(ApiError::Parse(
+            "direct clients rejected on this network".into(),
+        )),
+        DirectPlan::Fast => resolve_with_clients(http, video_id, start, false, DIRECT_BUDGET),
+        DirectPlan::Verify(budget) => {
+            match resolve_with_clients(http, video_id, start, true, budget) {
+                Ok(info) => {
+                    GATE.verified();
+                    Ok(info)
+                }
+                Err(e) => {
+                    GATE.rejected(unix_now());
+                    Err(e)
+                }
+            }
         }
     }
 }
 
-/// Verified/refresh path: rotate starting client by +1 from `PREFERRED_CLIENT`
-/// and verify every candidate with a single-request tail/head probe.
+/// Verified/refresh path (after a 403 mid-stream): rotate starting client by
+/// +1 from `PREFERRED_CLIENT` and verify every candidate with a probe.
 pub(crate) fn resolve_direct_verified(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
+    let now = unix_now();
+    if now < GATE.blocked_until.load(Ordering::Relaxed) {
+        return Err(ApiError::Parse(
+            "direct clients rejected on this network".into(),
+        ));
+    }
     let start = PREFERRED_CLIENT.load(Ordering::Relaxed).wrapping_add(1);
-    match resolve_with_clients(http, video_id, start, true) {
+    match resolve_with_clients(http, video_id, start, true, DIRECT_BUDGET) {
         Ok(info) => {
-            DIRECT_COOLDOWN_UNTIL.store(0, Ordering::Relaxed);
-            DIRECT_VERIFIED_OK.store(true, Ordering::Relaxed);
+            GATE.verified();
             Ok(info)
         }
         Err(e) => {
-            DIRECT_COOLDOWN_UNTIL.store(unix_now() + DIRECT_COOLDOWN_SECS, Ordering::Relaxed);
-            DIRECT_VERIFIED_OK.store(false, Ordering::Relaxed);
-            log::info!(
-                "all direct clients rejected on this network; skipping direct probe for {}s",
-                DIRECT_COOLDOWN_SECS
-            );
+            GATE.rejected(unix_now());
             Err(e)
         }
     }
@@ -535,6 +658,53 @@ mod tests {
             ]}
         });
         assert!(parse_player_response(&v).is_err());
+    }
+
+    #[test]
+    fn direct_gate_remembers_rejection_and_spares_the_urgent_lane() {
+        let path = std::env::temp_dir().join(format!("ytm-direct-gate-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let now = 1_000_000;
+
+        // Unknown network: the first click verifies, with a short budget, and
+        // a concurrent request does not stack a second check.
+        let g = DirectGate::new();
+        g.load(path.clone(), now);
+        assert_eq!(g.decide(Lane::Urgent, now), DirectPlan::Verify(URGENT_VERIFY_BUDGET));
+        assert_eq!(g.decide(Lane::Background, now), DirectPlan::Skip);
+        g.rejected(now);
+
+        // Rejected: urgent never re-checks; background waits for the retry time.
+        assert_eq!(g.decide(Lane::Urgent, now + 1), DirectPlan::Skip);
+        assert_eq!(g.decide(Lane::Background, now + 1), DirectPlan::Skip);
+        let later = now + DIRECT_BG_RETRY_SECS;
+        assert_eq!(g.decide(Lane::Urgent, later), DirectPlan::Skip);
+        assert_eq!(g.decide(Lane::Background, later), DirectPlan::Verify(DIRECT_BUDGET));
+        g.rejected(later);
+
+        // Next run: remembered from disk, so the first click skips the probes
+        // while a background prefetch may re-check at once.
+        let g2 = DirectGate::new();
+        g2.load(path.clone(), later + 10);
+        assert_eq!(g2.decide(Lane::Urgent, later + 10), DirectPlan::Skip);
+        assert_eq!(g2.decide(Lane::Background, later + 10), DirectPlan::Verify(DIRECT_BUDGET));
+        g2.verified();
+        assert_eq!(g2.decide(Lane::Urgent, later + 11), DirectPlan::Fast);
+
+        // Working again: the saved rejection is cleared.
+        let g3 = DirectGate::new();
+        g3.load(path.clone(), later + 12);
+        assert!(matches!(g3.decide(Lane::Urgent, later + 12), DirectPlan::Verify(_)));
+
+        // The rejection expires after DIRECT_BLOCK_SECS.
+        let g4 = DirectGate::new();
+        g4.rejected(now);
+        let g5 = DirectGate::new();
+        std::fs::write(&path, br#"{"blocked_until":5}"#).unwrap();
+        g5.load(path.clone(), now);
+        assert!(matches!(g5.decide(Lane::Urgent, now), DirectPlan::Verify(_)));
+        assert_eq!(g4.decide(Lane::Urgent, now + DIRECT_BLOCK_SECS - 1), DirectPlan::Skip);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

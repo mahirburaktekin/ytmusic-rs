@@ -203,7 +203,8 @@ impl Controller {
             if id.starts_with("file://") {
                 continue;
             }
-            if self.want_play.is_some() || self.stream_inflight.len() >= 3 {
+            // One background resolve at a time (it only ever runs one).
+            if self.want_play.is_some() || !self.stream_inflight.is_empty() {
                 break;
             }
             if self.valid_stream(&id).is_none() {
