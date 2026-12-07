@@ -229,6 +229,7 @@ impl EqProcessor {
         let fs = self.sample_rate as f64;
         let mut any = false;
         let mut max_positive_db = 0.0_f32;
+        #[allow(clippy::needless_range_loop)] // `i` indexes four parallel arrays
         for i in 0..EQ_BANDS {
             let db_f32 = f32::from_bits(self.state.bands_db[i].load(Ordering::Relaxed));
             let db = db_f32 as f64;
@@ -275,9 +276,9 @@ impl EqProcessor {
         }
         let mut x = (sample as f64) * self.preamp;
         let ch_state = &mut self.channels[channel];
-        for b in 0..EQ_BANDS {
-            if self.band_active[b] {
-                x = ch_state[b].process(&self.coeffs[b], x);
+        for ((st, active), coeffs) in ch_state.iter_mut().zip(&self.band_active).zip(&self.coeffs) {
+            if *active {
+                x = st.process(coeffs, x);
             }
         }
         if x.is_finite() {

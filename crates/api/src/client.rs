@@ -254,12 +254,11 @@ impl CookieJar {
                             }
                         }
                     }
-                    "expires" => {
+                    "expires"
                         // Standard cookie deletion date (Thu, 01 Jan 1970 ...).
-                        if av.contains("1970") || av.contains("1969") {
+                        if (av.contains("1970") || av.contains("1969")) => {
                             delete = true;
                         }
-                    }
                     _ => {}
                 }
             }

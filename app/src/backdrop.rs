@@ -46,8 +46,8 @@ pub fn render() -> Image {
                 let d = (((u - g.cx) / g.rx).powi(2) + ((v - g.cy) / g.ry).powi(2)).sqrt();
                 let a = (1.0 - d / 0.7).clamp(0.0, 1.0);
                 // premultiplied "over"
-                for k in 0..3 {
-                    c[k] = c[k] * (1.0 - a) + g.color[k] * a;
+                for (ck, gk) in c.iter_mut().zip(g.color) {
+                    *ck = *ck * (1.0 - a) + gk * a;
                 }
                 c[3] = c[3] * (1.0 - a) + a;
             }

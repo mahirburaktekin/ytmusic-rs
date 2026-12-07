@@ -29,6 +29,16 @@ impl Controller {
         self.show_route();
     }
 
+    pub(super) fn set_session_expired(&mut self, on: bool) {
+        self.with_app(|a| a.set_session_expired(on));
+    }
+
+    /// The banner's "Yeniden giriş yap": straight into the Google (CDP) sign-in.
+    pub(super) fn relogin(&mut self) {
+        self.set_session_expired(false);
+        self.sign_in_google();
+    }
+
     pub(super) fn sign_in_google(&mut self) {
         self.with_app(|a| {
             a.set_signin_busy(true);
@@ -45,7 +55,7 @@ impl Controller {
     }
 
     pub(super) fn sign_in(&mut self, browser: Option<String>, cookie: Option<String>) {
-        if browser.is_none() && cookie.as_deref().map_or(true, |c| c.trim().is_empty()) {
+        if browser.is_none() && cookie.as_deref().is_none_or(|c| c.trim().is_empty()) {
             self.with_app(|a| a.set_signin_status("Önce Cookie başlığını yapıştır".into()));
             return;
         }
@@ -62,6 +72,7 @@ impl Controller {
 
     pub(super) fn on_signed_in(&mut self, account: Option<UserAccount>, cookie: String) {
         crate::config::save_cookie(Some(&cookie));
+        self.set_session_expired(false);
         self.signed_in = true;
         self.had_startup_cookie = false;
         self.user_playlists.clear();
@@ -87,6 +98,7 @@ impl Controller {
 
     pub(super) fn on_signed_out(&mut self) {
         crate::config::save_cookie(None);
+        self.set_session_expired(false);
         self.signed_in = false;
         self.had_startup_cookie = false;
         self.user_playlists.clear();
@@ -131,7 +143,8 @@ impl Controller {
             a.set_signed_in(false);
             a.set_account_name(SharedString::new());
         });
-        self.toast("Oturumun süresi doldu, lütfen tekrar giriş yap");
+        // A banner with a re-login button, not a 2.6 s toast that is easy to miss.
+        self.set_session_expired(true);
         if matches!(self.route, Route::Library(_) | Route::Stats) {
             self.show_route();
         }

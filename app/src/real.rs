@@ -38,7 +38,18 @@ pub fn spawn_real() -> Result<Backend, String> {
         let api = api.clone();
         let _ = std::thread::Builder::new()
             .name("ytm-prewarm".into())
-            .spawn(move || api.prewarm_streams());
+            .spawn(move || {
+                api.prewarm_streams();
+                // Then stop idle warm yt_dlp workers now and then. A weak
+                // handle, so this thread never keeps the API alive.
+                let weak = Arc::downgrade(&api);
+                drop(api);
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    let Some(api) = weak.upgrade() else { break };
+                    api.reap_idle_streams();
+                }
+            });
     }
 
     let (req_tx, req_rx) = unbounded();

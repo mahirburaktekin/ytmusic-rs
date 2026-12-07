@@ -15,6 +15,10 @@ pub enum ApiError {
     /// The call needs a signed-in cookie but none was configured.
     #[error("this action requires signing in")]
     NotAuthenticated,
+    /// A cookie is configured but YouTube answered as if signed out: the
+    /// session expired or was revoked, so the user must sign in again.
+    #[error("session expired; sign in again")]
+    SessionExpired,
     /// The server accepted the request but reported a failure (e.g. a playlist edit).
     #[error("request rejected: {0}")]
     Rejected(String),
