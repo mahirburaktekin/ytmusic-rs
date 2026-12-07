@@ -298,19 +298,60 @@ export component NowPlaying inherits Rectangle {
         // Track title + artist
         VerticalLayout {
             spacing: 2px;
-            Text {
-                text: App.has-track ? App.np-title : "Bir şarkı seçin";
-                font-size: 16px;
-                font-weight: 700;
-                color: Theme.ink-primary;
-                overflow: elide;
+
+            Rectangle {
+                height: 23px;
+                np-title-txt := Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: App.has-track ? App.np-title : "Bir şarkı seçin";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: App.has-track && np-title-ta.has-hover ? Theme.accent : Theme.ink-primary;
+                    animate color { duration: 100ms; easing: ease-out; }
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                if App.has-track && np-title-ta.has-hover: Rectangle {
+                    x: 0;
+                    y: parent.height - 1px;
+                    width: min(np-title-txt.preferred-width, parent.width);
+                    height: 1px;
+                    background: Theme.accent.with-alpha(0.75);
+                }
+
+                np-title-ta := TouchArea {
+                    mouse-cursor: App.has-track ? pointer : default;
+                    clicked => {
+                        if App.has-track {
+                            App.open-current-album();
+                        }
+                    }
+                }
             }
 
-            Text {
-                text: App.has-track ? App.np-artist : "Sıra boş";
-                font-size: 13px;
-                color: Theme.ink-secondary;
-                overflow: elide;
+            Rectangle {
+                height: 19px;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: App.has-track ? App.np-artist : "Sıra boş";
+                    font-size: 13px;
+                    color: App.has-track && np-artist-ta.has-hover ? Theme.ink : Theme.ink-secondary;
+                    animate color { duration: 100ms; easing: ease-out; }
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                np-artist-ta := TouchArea {
+                    mouse-cursor: App.has-track ? pointer : default;
+                    clicked => {
+                        if App.has-track {
+                            App.open-current-artist();
+                        }
+                    }
+                }
             }
         }
 

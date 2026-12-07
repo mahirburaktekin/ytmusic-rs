@@ -28,7 +28,7 @@ use ytm_core::{
 };
 
 use crate::convert::{card, item_thumbs, strings, track_row};
-use crate::{thumbs, App, AppWindow, Card, Shelf as UiShelf, Theme, TrackRow};
+use crate::{thumbs, App, AppWindow, Card, Shelf as UiShelf, SidebarPlaylist, Theme, TrackRow};
 
 // View ids (see App.view in ui/theme.slint)
 pub(super) const V_HOME: i32 = 0;
@@ -173,6 +173,7 @@ pub(super) enum Pending {
     CreatePlaylist { added_track: bool },
     DeletePlaylist,
     PickerPlaylists,
+    SidebarPlaylists,
     AddToPlaylist { title: String },
     RemoveFromPlaylist,
     Silent,
@@ -299,6 +300,7 @@ pub struct Controller {
     // last values pushed to the UI (avoid redundant property writes)
     pub(super) last_secs: u64,
     pub(super) last_bars: i32,
+    pub(super) last_progress: f32,
     pub(super) last_line: i32,
 
     pub(super) menu: Vec<MenuAction>,
@@ -374,6 +376,7 @@ impl Controller {
             liked: HashMap::new(),
             last_secs: u64::MAX,
             last_bars: -1,
+            last_progress: -1.0,
             last_line: -2,
             menu: Vec::new(),
             cover_rgb: None,
@@ -419,7 +422,7 @@ impl Controller {
     }
 
     pub(super) fn save_session(&self) {
-        if self.queue.is_empty() {
+        if !self.prefs.remember_session || self.queue.is_empty() {
             crate::config::save_session(None);
         } else {
             let session = crate::config::SavedSession {
@@ -439,6 +442,10 @@ impl Controller {
         let muted = self.muted;
         let autoplay = self.prefs.autoplay;
         let loudness_norm = self.prefs.loudness_norm;
+        let remember_session = self.prefs.remember_session;
+        let restricted_mode = self.prefs.restricted_mode;
+        let audio_quality = self.prefs.audio_quality.clone();
+        let pause_search_history = self.prefs.pause_search_history;
         let shuffle = self.queue.is_shuffled();
         let repeat = match self.queue.repeat {
             RepeatMode::Off => 0,
@@ -452,24 +459,57 @@ impl Controller {
             a.set_muted(muted);
             a.set_autoplay(autoplay);
             a.set_loudness_norm(loudness_norm);
+            a.set_remember_session(remember_session);
+            a.set_restricted_mode(restricted_mode);
+            a.set_audio_quality(audio_quality.into());
+            a.set_pause_search_history(pause_search_history);
             a.set_shuffle(shuffle);
             a.set_repeat(repeat);
             a.set_charts_country(charts_country.into());
             a.set_search_history(hist);
             a.set_buffered(0.0);
+            a.set_progress(0.0);
             a.set_wave(ModelRc::new(VecModel::from(theme::placeholder_wave(""))));
             a.set_lyrics_note("Sözler için bir şarkı çalın.".into());
             a.set_related_note("İlgili içerik için bir şarkı çalın.".into());
         });
         self.player(PlayerCommand::SetVolume(if muted { 0.0 } else { volume }));
         self.player(PlayerCommand::SetLoudnessNorm(loudness_norm));
-        if let Some(session) = crate::config::load_session() {
-            self.restore_session(session);
+        if self.prefs.remember_session {
+            if let Some(session) = crate::config::load_session() {
+                self.restore_session(session);
+            }
         }
         self.send(Request::Home { continuation: None }, Pending::Home);
         self.send(Request::History, Pending::HomeRecent);
         self.send(Request::Account, Pending::Account);
+        if self.signed_in {
+            self.fetch_sidebar_playlists();
+        }
         self.show_route();
+    }
+
+    pub(super) fn set_sidebar_playlists(&mut self, playlists: &[PlaylistSummary]) {
+        let items: Vec<SidebarPlaylist> = playlists
+            .iter()
+            .take(8)
+            .map(|p| SidebarPlaylist {
+                id: p.id.as_str().into(),
+                title: p.title.as_str().into(),
+            })
+            .collect();
+        let m = ModelRc::new(VecModel::from(items));
+        self.with_app(|a| a.set_sidebar_playlists(m));
+    }
+
+    pub(super) fn clear_sidebar_playlists(&mut self) {
+        self.with_app(|a| a.set_sidebar_playlists(ModelRc::default()));
+    }
+
+    pub(super) fn fetch_sidebar_playlists(&mut self) {
+        if self.signed_in {
+            self.send(Request::LibraryPlaylists, Pending::SidebarPlaylists);
+        }
     }
 
     // ------------------------------------------------------------ models
@@ -601,6 +641,7 @@ impl Controller {
                 }
                 Pending::HomeRecent
                 | Pending::BannerDetails
+                | Pending::SidebarPlaylists
                 | Pending::Silent
                 | Pending::SignOut
                 | Pending::Suggest(_) => {}
@@ -628,6 +669,9 @@ impl Controller {
                 let was_signed_in = self.signed_in;
                 self.had_startup_cookie = false;
                 self.apply_account(&acc);
+                if !self.user_playlists_loaded {
+                    self.fetch_sidebar_playlists();
+                }
                 if !was_signed_in && matches!(self.route, Route::Library(_)) {
                     self.show_route();
                 }
@@ -669,6 +713,7 @@ impl Controller {
             (Pending::CreatePlaylist { added_track }, Response::Done { .. }) => {
                 self.user_playlists.clear();
                 self.user_playlists_loaded = false;
+                self.fetch_sidebar_playlists();
                 self.toast(if added_track {
                     "Yeni çalma listesi oluşturuldu ve şarkı eklendi"
                 } else {
@@ -681,11 +726,18 @@ impl Controller {
             (Pending::DeletePlaylist, Response::Done { .. }) => {
                 self.user_playlists.clear();
                 self.user_playlists_loaded = false;
+                self.fetch_sidebar_playlists();
                 self.toast("Çalma listesi silindi");
                 self.back();
             }
+            (Pending::SidebarPlaylists, Response::Playlists(v)) => {
+                self.set_sidebar_playlists(&v);
+                self.user_playlists = v;
+                self.user_playlists_loaded = true;
+            }
             (Pending::PickerPlaylists, Response::Playlists(v)) => {
                 let titles = strings(v.iter().map(|p| p.title.as_str()));
+                self.set_sidebar_playlists(&v);
                 self.user_playlists = v;
                 self.user_playlists_loaded = true;
                 self.with_app(|a| {
@@ -779,6 +831,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
 
     let a = ui.global::<App>();
     a.on_navigate(|i| dispatch(move |c| c.navigate(i)));
+    a.on_open_sidebar_playlist(|id| dispatch(move |c| c.open_sidebar_playlist(id.into())));
     a.on_select_tab(|i| dispatch(move |c| c.select_tab(i)));
     a.on_back(|| dispatch(|c| c.back()));
     a.on_open_search(|| dispatch(|c| c.open_search()));
@@ -802,6 +855,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_select_charts_country(|code| dispatch(move |c| c.select_charts_country(code.into())));
     a.on_search_edited(|t| dispatch(move |c| c.search_edited(t.into())));
     a.on_search_submit(|t| dispatch(move |c| c.search_submit(t.into())));
+    a.on_clear_search_history(|| dispatch(|c| c.clear_search_history()));
     a.on_select_filter(|i| dispatch(move |c| c.select_filter(i)));
     a.on_play_pause(|| dispatch(|c| c.play_pause()));
     a.on_next(|| dispatch(|c| c.next()));
@@ -815,6 +869,8 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_cycle_repeat(|| dispatch(|c| c.cycle_repeat()));
     a.on_toggle_like(|| dispatch(|c| c.toggle_like()));
     a.on_toggle_dislike(|| dispatch(|c| c.toggle_dislike()));
+    a.on_open_current_artist(|| dispatch(|c| c.open_current_artist()));
+    a.on_open_current_album(|| dispatch(|c| c.open_current_album()));
     a.on_select_np_tab(|i| dispatch(move |c| c.select_np_tab(i)));
     a.on_play_queue(|i| dispatch(move |c| c.play_queue(i)));
     a.on_clear_queue(|| dispatch(|c| c.clear_queue()));
@@ -822,6 +878,11 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_toggle_night(|| dispatch(|c| c.toggle_night()));
     a.on_toggle_autoplay(|| dispatch(|c| c.toggle_autoplay()));
     a.on_toggle_loudness_norm(|| dispatch(|c| c.toggle_loudness_norm()));
+    a.on_toggle_remember_session(|| dispatch(|c| c.toggle_remember_session()));
+    a.on_toggle_restricted_mode(|| dispatch(|c| c.toggle_restricted_mode()));
+    a.on_set_audio_quality(|q| dispatch(move |c| c.set_audio_quality(q.into())));
+    a.on_toggle_pause_search_history(|| dispatch(|c| c.toggle_pause_search_history()));
+    a.on_clear_stream_cache(|| dispatch(|c| c.clear_stream_cache()));
     a.on_sign_in_google(|| dispatch(|c| c.sign_in_google()));
     a.on_cancel_sign_in(|| dispatch(|c| c.cancel_sign_in()));
     a.on_sign_in_browser(|b| dispatch(move |c| c.sign_in(Some(b.to_string()), None)));

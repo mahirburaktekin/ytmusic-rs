@@ -1,6 +1,6 @@
 // Window chrome: custom title bar, resize edges and the settings popup.
 import { Theme, App, Icon, Icons } from "theme.slint";
-import { LineEdit, ListView } from "std-widgets.slint";
+import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
 
 component WinButton inherits Rectangle {
     in property <string> icon;
@@ -53,21 +53,13 @@ export component TitleBar inherits Rectangle {
         padding-left: 14px;
         spacing: 10px;
         Rectangle {
-            width: 22px;
-            Rectangle {
-                y: (parent.height - 22px) / 2;
-                width: 22px;
-                height: 22px;
-                border-radius: 7px;
-                background: Theme.accent;
-                animate background { duration: 450ms; easing: ease-in-out; }
-                Icon {
-                    commands: Icons.play;
-                    filled: true;
-                    tint: Theme.accent-ink;
-                    width: 11px;
-                    height: 11px;
-                }
+            width: 20px;
+            Image {
+                y: (parent.height - 18px) / 2;
+                width: 18px;
+                height: 18px;
+                source: @image-url("../assets/icon.png");
+                image-fit: ImageFit.contain;
             }
         }
 
@@ -207,21 +199,23 @@ export component ResizeEdges {
 
 component Chip inherits Rectangle {
     in property <string> text;
+    in property <bool> active;
     in property <bool> enabled: true;
+    in property <length> chip-height: 32px;
     callback clicked();
-    height: 34px;
-    width: t.preferred-width + 26px;
-    border-radius: 17px;
+    height: root.chip-height;
+    width: t.preferred-width + 24px;
+    border-radius: root.chip-height / 2;
     opacity: root.enabled ? 1.0 : 0.45;
-    background: root.enabled && ta.has-hover ? Theme.hover : Theme.bg-panel;
+    background: root.active ? Theme.accent : (root.enabled && ta.has-hover ? Theme.hover : Theme.bg-panel);
     border-width: 1px;
-    border-color: root.enabled && ta.has-hover ? Theme.border-hover : Theme.border-hairline;
+    border-color: root.active ? Theme.accent : (root.enabled && ta.has-hover ? Theme.border-hover : Theme.border-hairline);
     animate background, border-color { duration: 100ms; easing: ease-out; }
     t := Text {
         text: root.text;
-        font-size: 12.5px;
-        font-weight: 500;
-        color: Theme.ink-primary;
+        font-size: 12px;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? Theme.accent-ink : Theme.ink-primary;
     }
 
     ta := TouchArea {
@@ -234,32 +228,40 @@ component Chip inherits Rectangle {
     }
 }
 
+component SettingsSection inherits Text {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1.1px;
+    color: Theme.ink-muted;
+}
+
 component ToggleRow inherits HorizontalLayout {
     in property <string> label;
     in property <bool> checked;
     callback toggled();
+    height: 28px;
     spacing: 12px;
     Text {
         text: root.label;
-        font-size: 13.5px;
+        font-size: 13px;
         color: Theme.ink-primary;
         vertical-alignment: center;
         horizontal-stretch: 1;
     }
 
     Rectangle {
-        width: 44px;
-        height: 24px;
-        y: 0;
-        border-radius: 12px;
+        y: (parent.height - 22px) / 2;
+        width: 42px;
+        height: 22px;
+        border-radius: 11px;
         background: root.checked ? Theme.accent : Theme.border-hover;
         animate background { duration: 150ms; easing: ease-out; }
         Rectangle {
-            x: root.checked ? parent.width - 21px : 3px;
+            x: root.checked ? parent.width - 19px : 3px;
             y: 3px;
-            width: 18px;
-            height: 18px;
-            border-radius: 9px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
             background: root.checked ? Theme.accent-ink : #FFFFFF;
             animate x { duration: 150ms; easing: ease-out; }
         }
@@ -273,11 +275,55 @@ component ToggleRow inherits HorizontalLayout {
     }
 }
 
+component SettingsTabItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 34px;
+    border-radius: 9px;
+    background: root.active ? Theme.bg-elevated : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.active ? 1px : 0px;
+    border-color: Theme.border-hairline;
+    animate background { duration: 100ms; easing: ease-out; }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - 16px) / 2;
+        width: 2.5px;
+        height: 16px;
+        border-radius: 1.25px;
+        background: root.active ? Theme.accent : transparent;
+        animate background { duration: 450ms; easing: ease-in-out; }
+    }
+
+    Text {
+        x: 12px;
+        width: max(0px, parent.width - 20px);
+        height: parent.height;
+        text: root.label;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? Theme.ink-primary : (ta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+        animate color { duration: 100ms; easing: ease-out; }
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component SettingsPopup inherits PopupWindow {
+    property <int> active-tab: 0;
     property <bool> show-advanced: false;
-    width: 390px;
-    height: App.signed-in ? 350px : (root.show-advanced ? 550px : 420px);
+    width: 560px;
+    height: 440px;
     close-policy: PopupClosePolicy.close-on-click-outside;
+
     Rectangle {
         border-radius: 16px;
         background: Theme.bg-elevated;
@@ -286,224 +332,531 @@ export component SettingsPopup inherits PopupWindow {
         drop-shadow-blur: 32px;
         drop-shadow-offset-y: 12px;
         drop-shadow-color: #00000055;
+        clip: true;
+
         VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
-            Text {
-                text: "Ayarlar";
-                font-size: 16px;
-                font-weight: 600;
-                color: Theme.ink-primary;
-            }
+            spacing: 0px;
 
-            ToggleRow {
-                label: "Koyu tema";
-                checked: Theme.night;
-                toggled => {
-                    App.toggle-night();
-                }
-            }
-
-            ToggleRow {
-                label: "Otomatik çalma";
-                checked: App.autoplay;
-                toggled => {
-                    App.toggle-autoplay();
-                }
-            }
-
-            ToggleRow {
-                label: "Ses dengeleme";
-                checked: App.loudness-norm;
-                toggled => {
-                    App.toggle-loudness-norm();
-                }
-            }
-
+            // Modal top header
             Rectangle {
-                height: 1px;
-                background: Theme.border-hairline;
-            }
+                height: 48px;
+                background: Theme.bg-elevated;
 
-            Text {
-                text: App.signed-in ? "Google hesabı: " + App.account-name : "Google hesabıyla giriş";
-                font-size: 13.5px;
-                font-weight: 500;
-                color: Theme.ink-primary;
-                overflow: elide;
-            }
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 12px;
+                    alignment: space-between;
 
-            if !App.signed-in: Rectangle {
-                height: 40px;
-                border-radius: 20px;
-                clip: true;
-                opacity: App.signin-busy ? 0.65 : 1.0;
-                background: App.signin-busy ? Theme.bg-panel : Theme.accent;
-                animate background { duration: 450ms; easing: ease-in-out; }
+                    Text {
+                        text: "Ayarlar";
+                        font-size: 15.5px;
+                        font-weight: 600;
+                        color: Theme.ink-primary;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        y: (parent.height - 28px) / 2;
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 8px;
+                        background: cta.has-hover ? Theme.hover : transparent;
+                        animate background { duration: 100ms; easing: ease-out; }
+
+                        Icon {
+                            commands: Icons.close;
+                            width: 14px;
+                            height: 14px;
+                            tint: cta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+                        }
+
+                        cta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.close();
+                            }
+                        }
+                    }
+                }
+
                 Rectangle {
+                    x: 0;
+                    y: parent.height - 1px;
                     width: parent.width;
-                    height: parent.height;
-                    background: !App.signin-busy && gta.pressed ? #00000024 : (!App.signin-busy && gta.has-hover ? #ffffff18 : transparent);
-                    animate background { duration: 100ms; easing: ease-out; }
-                }
-                Text {
-                    text: "Google ile giriş yap";
-                    font-size: 13.5px;
-                    font-weight: 600;
-                    color: App.signin-busy ? Theme.ink-muted : Theme.accent-ink;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                gta := TouchArea {
-                    mouse-cursor: App.signin-busy ? default : pointer;
-                    clicked => {
-                        if !App.signin-busy {
-                            App.sign-in-google();
-                        }
-                    }
+                    height: 1px;
+                    background: Theme.border-hairline;
                 }
             }
 
-            if !App.signed-in: Text {
-                text: "Güvenli Google giriş penceresi açılır. 2FA ve Passkey desteklenir; şifren saklanmaz.";
-                font-size: 12px;
-                color: Theme.ink-secondary;
-                wrap: word-wrap;
-            }
-
-            if !App.signed-in && App.signin-busy: HorizontalLayout {
-                spacing: 10px;
-                Text {
-                    text: App.signin-status != "" ? App.signin-status : "Tarayıcıda giriş bekleniyor…";
-                    font-size: 12px;
-                    font-weight: 500;
-                    color: Theme.ink-primary;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    wrap: word-wrap;
-                }
-
-                Chip {
-                    text: "İptal";
-                    clicked => {
-                        App.cancel-sign-in();
-                    }
-                }
-            }
-
-            if !App.signed-in && !App.signin-busy && App.signin-status != "": Text {
-                text: App.signin-status;
-                font-size: 12px;
-                color: Theme.ink-secondary;
-                wrap: word-wrap;
-            }
-
-            if !App.signed-in: Rectangle {
-                height: 24px;
-                Text {
-                    text: (root.show-advanced ? "▾ " : "▸ ") + "Diğer yöntemler (tarayıcı çerezi / elle Cookie)";
-                    font-size: 12px;
-                    font-weight: 500;
-                    color: ata.has-hover ? Theme.ink-primary : Theme.ink-muted;
-                    vertical-alignment: center;
-                    height: parent.height;
-                }
-
-                ata := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.show-advanced = !root.show-advanced;
-                    }
-                }
-            }
-
-            if !App.signed-in && root.show-advanced: HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                Chip {
-                    text: "Firefox";
-                    enabled: !App.signin-busy;
-                    clicked => {
-                        App.sign-in-browser("firefox");
-                    }
-                }
-
-                Chip {
-                    text: "Chrome";
-                    enabled: !App.signin-busy;
-                    clicked => {
-                        App.sign-in-browser("chrome");
-                    }
-                }
-
-                Chip {
-                    text: "Edge";
-                    enabled: !App.signin-busy;
-                    clicked => {
-                        App.sign-in-browser("edge");
-                    }
-                }
-
-                Chip {
-                    text: "Brave";
-                    enabled: !App.signin-busy;
-                    clicked => {
-                        App.sign-in-browser("brave");
-                    }
-                }
-            }
-
-            if !App.signed-in && root.show-advanced: Text {
-                text: "ya da Cookie başlığını yapıştır:";
-                font-size: 12px;
-                color: Theme.ink-secondary;
-            }
-
-            if !App.signed-in && root.show-advanced: HorizontalLayout {
-                spacing: 8px;
-                cookie := LineEdit {
-                    placeholder-text: "SAPISID=…; SID=…";
-                    input-type: password;
-                    horizontal-stretch: 1;
-                    enabled: !App.signin-busy;
-                    accepted => {
-                        if !App.signin-busy {
-                            App.sign-in-cookie(self.text);
-                            self.text = "";
-                        }
-                    }
-                }
-
-                Chip {
-                    text: "Giriş";
-                    enabled: !App.signin-busy;
-                    clicked => {
-                        App.sign-in-cookie(cookie.text);
-                        cookie.text = "";
-                    }
-                }
-            }
-
-            if App.signed-in: HorizontalLayout {
-                alignment: start;
-                Chip {
-                    text: "Çıkış yap";
-                    clicked => {
-                        App.sign-out();
-                    }
-                }
-            }
-
-            if App.signed-in && App.signin-status != "": Text {
-                text: App.signin-status;
-                font-size: 12px;
-                color: Theme.ink-secondary;
-                wrap: word-wrap;
-            }
-
-            Rectangle {
+            // 2-column body: 148px left tab rail | right scrollable content pane
+            HorizontalLayout {
                 vertical-stretch: 1;
+                spacing: 0px;
+
+                // Left tab rail
+                Rectangle {
+                    width: 148px;
+                    horizontal-stretch: 0;
+                    background: Theme.bg-rail;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 4px;
+                        alignment: start;
+
+                        for t[i] in ["Hesap", "Genel", "Oynatma", "Gizlilik", "Dil & Konum", "Hakkında"]: SettingsTabItem {
+                            label: t;
+                            active: root.active-tab == i;
+                            clicked => {
+                                root.active-tab = i;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        x: parent.width - 1px;
+                        y: 0;
+                        width: 1px;
+                        height: parent.height;
+                        background: Theme.border-hairline;
+                    }
+                }
+
+                // Right scrollable content pane
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.bg-panel;
+
+                    sv := ScrollView {
+                        width: parent.width;
+                        height: parent.height;
+                        content-width: self.visible-width;
+                        vertical-scrollbar-policy: always-off;
+
+                        VerticalLayout {
+                            width: sv.visible-width;
+                            padding: 20px;
+                            spacing: 12px;
+                            alignment: start;
+
+                            // ---- TAB 0: HESAP
+                            if root.active-tab == 0: VerticalLayout {
+                                spacing: 12px;
+
+                                SettingsSection {
+                                    text: "HESAP";
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text {
+                                        text: App.signed-in ? "Google hesabı: " + App.account-name : "Google hesabıyla giriş";
+                                        font-size: 13.5px;
+                                        font-weight: 500;
+                                        color: Theme.ink-primary;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+
+                                    if App.signed-in: Chip {
+                                        text: "Çıkış yap";
+                                        chip-height: 28px;
+                                        clicked => {
+                                            App.sign-out();
+                                        }
+                                    }
+                                }
+
+                                if App.signed-in && App.signin-status != "": Text {
+                                    text: App.signin-status;
+                                    font-size: 12px;
+                                    color: Theme.ink-secondary;
+                                    wrap: word-wrap;
+                                }
+
+                                if !App.signed-in: Rectangle {
+                                    height: 38px;
+                                    border-radius: 19px;
+                                    clip: true;
+                                    opacity: App.signin-busy ? 0.65 : 1.0;
+                                    background: App.signin-busy ? Theme.bg-elevated : Theme.accent;
+                                    animate background { duration: 450ms; easing: ease-in-out; }
+                                    Rectangle {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        background: !App.signin-busy && gta.pressed ? #00000024 : (!App.signin-busy && gta.has-hover ? #ffffff18 : transparent);
+                                        animate background { duration: 100ms; easing: ease-out; }
+                                    }
+                                    Text {
+                                        text: "Google ile giriş yap";
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: App.signin-busy ? Theme.ink-muted : Theme.accent-ink;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+
+                                    gta := TouchArea {
+                                        mouse-cursor: App.signin-busy ? default : pointer;
+                                        clicked => {
+                                            if !App.signin-busy {
+                                                App.sign-in-google();
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if !App.signed-in: Text {
+                                    text: "Güvenli Google giriş penceresi açılır. 2FA ve Passkey desteklenir; şifren saklanmaz.";
+                                    font-size: 12px;
+                                    color: Theme.ink-secondary;
+                                    wrap: word-wrap;
+                                }
+
+                                if !App.signed-in && App.signin-busy: HorizontalLayout {
+                                    spacing: 10px;
+                                    Text {
+                                        text: App.signin-status != "" ? App.signin-status : "Tarayıcıda giriş bekleniyor…";
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                        color: Theme.ink-primary;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+
+                                    Chip {
+                                        text: "İptal";
+                                        chip-height: 28px;
+                                        clicked => {
+                                            App.cancel-sign-in();
+                                        }
+                                    }
+                                }
+
+                                if !App.signed-in && !App.signin-busy && App.signin-status != "": Text {
+                                    text: App.signin-status;
+                                    font-size: 12px;
+                                    color: Theme.ink-secondary;
+                                    wrap: word-wrap;
+                                }
+
+                                if !App.signed-in: Rectangle {
+                                    height: 24px;
+                                    Text {
+                                        text: (root.show-advanced ? "▾ " : "▸ ") + "Diğer yöntemler (tarayıcı çerezi / elle Cookie)";
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                        color: ata.has-hover ? Theme.ink-primary : Theme.ink-muted;
+                                        vertical-alignment: center;
+                                        height: parent.height;
+                                    }
+
+                                    ata := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show-advanced = !root.show-advanced;
+                                        }
+                                    }
+                                }
+
+                                if !App.signed-in && root.show-advanced: HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    Chip {
+                                        text: "Firefox";
+                                        chip-height: 28px;
+                                        enabled: !App.signin-busy;
+                                        clicked => { App.sign-in-browser("firefox"); }
+                                    }
+
+                                    Chip {
+                                        text: "Chrome";
+                                        chip-height: 28px;
+                                        enabled: !App.signin-busy;
+                                        clicked => { App.sign-in-browser("chrome"); }
+                                    }
+
+                                    Chip {
+                                        text: "Edge";
+                                        chip-height: 28px;
+                                        enabled: !App.signin-busy;
+                                        clicked => { App.sign-in-browser("edge"); }
+                                    }
+
+                                    Chip {
+                                        text: "Brave";
+                                        chip-height: 28px;
+                                        enabled: !App.signin-busy;
+                                        clicked => { App.sign-in-browser("brave"); }
+                                    }
+                                }
+
+                                if !App.signed-in && root.show-advanced: Text {
+                                    text: "ya da Cookie başlığını yapıştır:";
+                                    font-size: 12px;
+                                    color: Theme.ink-secondary;
+                                }
+
+                                if !App.signed-in && root.show-advanced: HorizontalLayout {
+                                    spacing: 8px;
+                                    cookie := LineEdit {
+                                        placeholder-text: "SAPISID=…; SID=…";
+                                        input-type: password;
+                                        horizontal-stretch: 1;
+                                        enabled: !App.signin-busy;
+                                        accepted => {
+                                            if !App.signin-busy {
+                                                App.sign-in-cookie(self.text);
+                                                self.text = "";
+                                            }
+                                        }
+                                    }
+
+                                    Chip {
+                                        text: "Giriş";
+                                        chip-height: 30px;
+                                        enabled: !App.signin-busy;
+                                        clicked => {
+                                            App.sign-in-cookie(cookie.text);
+                                            cookie.text = "";
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---- TAB 1: GENEL
+                            if root.active-tab == 1: VerticalLayout {
+                                spacing: 14px;
+
+                                SettingsSection {
+                                    text: "GENEL";
+                                }
+
+                                ToggleRow {
+                                    label: "Gece teması";
+                                    checked: Theme.night;
+                                    toggled => { App.toggle-night(); }
+                                }
+
+                                ToggleRow {
+                                    label: "Sağ panel (\"Şu An Çalıyor\")";
+                                    checked: App.right-panel-open;
+                                    toggled => { App.right-panel-open = !App.right-panel-open; }
+                                }
+
+                                ToggleRow {
+                                    label: "Son oturumu hatırla";
+                                    checked: App.remember-session;
+                                    toggled => { App.toggle-remember-session(); }
+                                }
+
+                                ToggleRow {
+                                    label: "Kısıtlı Mod";
+                                    checked: App.restricted-mode;
+                                    toggled => { App.toggle-restricted-mode(); }
+                                }
+
+                                Text {
+                                    text: "Kısıtlı Mod, hassas veya yetişkin içerikleri gizlemeye yardımcı olur.";
+                                    font-size: 11.5px;
+                                    color: Theme.ink-muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // ---- TAB 2: OYNATMA
+                            if root.active-tab == 2: VerticalLayout {
+                                spacing: 14px;
+
+                                SettingsSection {
+                                    text: "OYNATMA";
+                                }
+
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Ses kalitesi";
+                                        font-size: 13px;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Chip {
+                                            text: "Düşük";
+                                            chip-height: 30px;
+                                            active: App.audio-quality == "low";
+                                            clicked => { App.set-audio-quality("low"); }
+                                        }
+
+                                        Chip {
+                                            text: "Normal";
+                                            chip-height: 30px;
+                                            active: App.audio-quality == "normal";
+                                            clicked => { App.set-audio-quality("normal"); }
+                                        }
+
+                                        Chip {
+                                            text: "Yüksek";
+                                            chip-height: 30px;
+                                            active: App.audio-quality == "high";
+                                            clicked => { App.set-audio-quality("high"); }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                ToggleRow {
+                                    label: "Dinamik sıra (Otomatik çalma)";
+                                    checked: App.autoplay;
+                                    toggled => { App.toggle-autoplay(); }
+                                }
+
+                                ToggleRow {
+                                    label: "Ses dengeleme";
+                                    checked: App.loudness-norm;
+                                    toggled => { App.toggle-loudness-norm(); }
+                                }
+                            }
+
+                            // ---- TAB 3: GİZLİLİK
+                            if root.active-tab == 3: VerticalLayout {
+                                spacing: 14px;
+
+                                SettingsSection {
+                                    text: "GİZLİLİK";
+                                }
+
+                                ToggleRow {
+                                    label: "Arama geçmişini duraklat";
+                                    checked: App.pause-search-history;
+                                    toggled => { App.toggle-pause-search-history(); }
+                                }
+
+                                Text {
+                                    text: "Açıkken yaptığın yeni aramalar yerel arama geçmişine kaydedilmez.";
+                                    font-size: 11.5px;
+                                    color: Theme.ink-muted;
+                                    wrap: word-wrap;
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Chip {
+                                        text: "Arama geçmişini temizle";
+                                        chip-height: 32px;
+                                        enabled: App.search-history.length > 0;
+                                        clicked => { App.clear-search-history(); }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Chip {
+                                        text: "Akış önbelleğini temizle";
+                                        chip-height: 32px;
+                                        clicked => { App.clear-stream-cache(); }
+                                    }
+                                }
+                            }
+
+                            // ---- TAB 4: DİL & KONUM
+                            if root.active-tab == 4: VerticalLayout {
+                                spacing: 14px;
+
+                                SettingsSection {
+                                    text: "DİL & KONUM";
+                                }
+
+                                Text {
+                                    text: "Listeler ülkesi";
+                                    font-size: 13px;
+                                    color: Theme.ink-primary;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    for c in ["Global", "TR", "US", "GB", "DE"]: Chip {
+                                        text: c;
+                                        chip-height: 30px;
+                                        active: App.charts-country == c;
+                                        clicked => {
+                                            App.select-charts-country(c);
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: "Keşfet ve Listeler sayfasındaki trend sıralamaları seçili ülkeye göre yüklenir.";
+                                    font-size: 11.5px;
+                                    color: Theme.ink-muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // ---- TAB 5: HAKKINDA
+                            if root.active-tab == 5: VerticalLayout {
+                                spacing: 14px;
+
+                                SettingsSection {
+                                    text: "HAKKINDA";
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    alignment: start;
+
+                                    Rectangle {
+                                        width: 52px;
+                                        height: 52px;
+                                        border-radius: 14px;
+                                        background: Theme.bg-elevated;
+                                        border-width: 1px;
+                                        border-color: Theme.border-hairline;
+
+                                        Image {
+                                            width: 48px;
+                                            height: 48px;
+                                            source: @image-url("../assets/icon.png");
+                                            image-fit: ImageFit.contain;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 3px;
+                                        Text {
+                                            text: "ytmusic-rs v0.1.0";
+                                            font-size: 15px;
+                                            font-weight: 700;
+                                            color: Theme.ink-primary;
+                                        }
+
+                                        Text {
+                                            text: "Hafif yerel YouTube Music istemcisi (Rust + Slint)";
+                                            font-size: 12px;
+                                            color: Theme.ink-secondary;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

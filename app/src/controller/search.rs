@@ -37,11 +37,13 @@ impl Controller {
         }
         self.suggest_timer.stop();
         self.query = q.clone();
-        self.search_history.retain(|h| h != &q);
-        self.search_history.insert(0, q.clone());
-        self.search_history.truncate(8);
-        self.prefs.search_history = self.search_history.clone();
-        self.save_prefs();
+        if !self.prefs.pause_search_history {
+            self.search_history.retain(|h| h != &q);
+            self.search_history.insert(0, q.clone());
+            self.search_history.truncate(8);
+            self.prefs.search_history = self.search_history.clone();
+            self.save_prefs();
+        }
         let hist = strings(self.search_history.iter().map(String::as_str));
         // Navigate first so show_route() doesn't reset loading=false over our spinner.
         if !matches!(self.route, Route::Search) {
@@ -78,6 +80,34 @@ impl Controller {
             let q = self.query.clone();
             self.search_submit(q);
         }
+    }
+
+    pub(super) fn search_with_filter(&mut self, query: String, filter: SearchFilter) {
+        let idx = match filter {
+            SearchFilter::All => 0,
+            SearchFilter::Songs => 1,
+            SearchFilter::Videos => 2,
+            SearchFilter::Albums => 3,
+            SearchFilter::Artists => 4,
+            SearchFilter::Playlists => 5,
+            SearchFilter::CommunityPlaylists => 6,
+            SearchFilter::Podcasts => 7,
+        };
+        self.filter = filter;
+        let q = query.trim().to_string();
+        self.with_app(|a| {
+            a.set_search_filter(idx);
+            a.set_query(q.as_str().into());
+        });
+        self.search_submit(q);
+    }
+
+    pub(super) fn clear_search_history(&mut self) {
+        self.search_history.clear();
+        self.prefs.search_history.clear();
+        self.save_prefs();
+        self.with_app(|a| a.set_search_history(ModelRc::default()));
+        self.toast("Arama geçmişi temizlendi");
     }
 
     pub(super) fn apply_search(&mut self, r: SearchResults) {

@@ -41,73 +41,115 @@ export component FeaturedBanner inherits Rectangle {
         }
     }
 
-    VerticalLayout {
-        padding-top: 26px;
-        padding-bottom: 26px;
+    HorizontalLayout {
+        padding-top: 24px;
+        padding-bottom: 24px;
         padding-left: 30px;
-        padding-right: 30px;
-        spacing: 8px;
-        alignment: center;
-        Text {
-            text: root.banner.kicker;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 1.3px;
-            color: Theme.accent;
-            animate color { duration: 450ms; easing: ease-in-out; }
-        }
+        padding-right: 28px;
+        spacing: 24px;
 
-        Text {
-            text: root.banner.title;
-            font-size: 28px;
-            font-weight: 700;
-            color: Theme.ink-primary;
-            overflow: elide;
-        }
-
-        if root.banner.description != "": HorizontalLayout {
-            alignment: start;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            alignment: center;
             Text {
-                width: min(420px, root.width - 60px);
-                text: root.banner.description;
-                font-size: 13.5px;
-                color: Theme.ink-secondary;
-                wrap: word-wrap;
-                overflow: elide;
-                max-height: 44px;
+                text: root.banner.kicker;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 1.3px;
+                color: Theme.accent;
+                animate color { duration: 450ms; easing: ease-in-out; }
             }
-        }
-        HorizontalLayout {
-            padding-top: 6px;
-            spacing: 10px;
-            alignment: start;
-            Rectangle {
-                width: 24px;
-                height: 24px;
-                border-radius: 8px;
-                background: Theme.accent.with-alpha(0.18);
-                Icon {
-                    commands: Icons.heart;
-                    filled: true;
-                    tint: Theme.accent;
-                    width: 13px;
-                    height: 13px;
+
+            Text {
+                text: root.banner.title;
+                font-size: 28px;
+                font-weight: 700;
+                color: Theme.ink-primary;
+                overflow: elide;
+            }
+
+            if root.banner.description != "": HorizontalLayout {
+                alignment: start;
+                Text {
+                    width: min(420px, max(120px, root.width - 220px));
+                    text: root.banner.description;
+                    font-size: 13.5px;
+                    color: Theme.ink-secondary;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    max-height: 44px;
                 }
             }
+            HorizontalLayout {
+                padding-top: 6px;
+                spacing: 10px;
+                alignment: start;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 8px;
+                    background: Theme.accent.with-alpha(0.18);
+                    Icon {
+                        commands: Icons.heart;
+                        filled: true;
+                        tint: Theme.accent;
+                        width: 13px;
+                        height: 13px;
+                    }
+                }
 
-            Text {
-                text: root.banner.strong;
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.ink-primary;
-                vertical-alignment: center;
+                Text {
+                    text: root.banner.strong;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.ink-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: root.banner.meta == "" ? "" : "· " + root.banner.meta;
+                    font-size: 13px;
+                    color: Theme.ink-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Right framed square cover art with soft ambient glow behind it
+        Rectangle {
+            width: 124px;
+            horizontal-stretch: 0;
+
+            Rectangle {
+                x: -22px;
+                y: (parent.height - 168px) / 2;
+                width: 168px;
+                height: 168px;
+                property <color> cover-glow: Theme.accent.with-alpha(Theme.night ? 0.28 : 0.20);
+                animate cover-glow { duration: 450ms; easing: ease-in-out; }
+                background: @radial-gradient(circle, self.cover-glow 0%, transparent 70%);
             }
 
-            Text {
-                text: root.banner.meta == "" ? "" : "· " + root.banner.meta;
-                font-size: 13px;
-                color: Theme.ink-secondary;
-                vertical-alignment: center;
+            Cover {
+                x: 0;
+                y: (parent.height - 124px) / 2;
+                width: 124px;
+                height: 124px;
+                radius: 14px;
+                cover: root.banner.cover;
+                art: root.banner.art;
+                has-art: root.banner.has-art;
+
+                Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: #FFFFFF1A;
+                }
             }
         }
     }

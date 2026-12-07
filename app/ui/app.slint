@@ -62,6 +62,7 @@ export component AppWindow inherits Window {
     in property <bool> has-avatar;
 
     title: "ytmusic-rs";
+    icon: @image-url("../assets/icon.png");
     preferred-width: 1280px;
     preferred-height: 780px;
     min-width: 960px;
@@ -300,8 +301,8 @@ export component AppWindow inherits Window {
         }
 
         settings := SettingsPopup {
-            x: root.width - self.width - 24px;
-            y: 52px;
+            x: (root.width - self.width) / 2;
+            y: (root.height - root.top - self.height) / 2;
         }
 
         playlist-picker := PlaylistPickerPopup {

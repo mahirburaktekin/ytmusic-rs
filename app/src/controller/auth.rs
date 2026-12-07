@@ -23,6 +23,9 @@ impl Controller {
     pub(super) fn refresh_after_auth(&mut self) {
         self.send(Request::Home { continuation: None }, Pending::Home);
         self.send(Request::History, Pending::HomeRecent);
+        if self.signed_in {
+            self.fetch_sidebar_playlists();
+        }
         self.show_route();
     }
 
@@ -88,6 +91,7 @@ impl Controller {
         self.had_startup_cookie = false;
         self.user_playlists.clear();
         self.user_playlists_loaded = false;
+        self.clear_sidebar_playlists();
         if let Some(ui) = self.ui.upgrade() {
             ui.set_has_avatar(false);
         }
@@ -111,6 +115,9 @@ impl Controller {
     pub(super) fn handle_expired_session(&mut self) {
         self.had_startup_cookie = false;
         self.signed_in = false;
+        self.user_playlists.clear();
+        self.user_playlists_loaded = false;
+        self.clear_sidebar_playlists();
         crate::config::save_cookie(None);
         self.send(Request::SignOut, Pending::Silent);
         if let Some(ui) = self.ui.upgrade() {

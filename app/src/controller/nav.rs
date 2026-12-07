@@ -58,10 +58,15 @@ impl Controller {
         let gen = self.gen;
         let (nav, _) = Self::section(&self.route);
         let route = self.route.clone();
+        let active_pl_id = match &route {
+            Route::Playlist(id) => id.clone(),
+            _ => String::new(),
+        };
         self.with_app(|a| {
             if nav >= 0 {
                 a.set_nav(nav);
             }
+            a.set_active_playlist_id(active_pl_id.into());
             a.set_loading(false);
             a.set_empty_cta(false);
             a.set_show_create_playlist(false);
@@ -200,6 +205,14 @@ impl Controller {
         // sidebar entries start a fresh trail
         self.history.clear();
         self.go(route, false);
+    }
+
+    pub(super) fn open_sidebar_playlist(&mut self, id: String) {
+        if id.is_empty() {
+            return;
+        }
+        self.history.clear();
+        self.go(Route::Playlist(id), false);
     }
 
     pub(super) fn select_tab(&mut self, i: i32) {

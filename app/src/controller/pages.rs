@@ -66,7 +66,17 @@ impl Controller {
         if !meta.is_empty() {
             b.meta = meta.join(", ").into();
         }
+        let need_art = !b.has_art && !p.thumbnails.is_empty();
         self.with_app(|a| a.set_banner(b));
+        if need_art {
+            self.single_image(&p.thumbnails, 300, |ui, img| {
+                let a = ui.global::<App>();
+                let mut b = a.get_banner();
+                b.art = img;
+                b.has_art = true;
+                a.set_banner(b);
+            });
+        }
     }
 
     pub(super) fn apply_home(&mut self, feed: HomeFeed, first: bool) {
@@ -130,12 +140,14 @@ impl Controller {
         let mut b = Banner { visible: true, cover: 8, ..Default::default() };
         match &item {
             ShelfItem::Playlist(p) => {
+                b.cover = cover_index(&p.id);
                 b.kicker = "SEÇİLMİŞ LİSTE".into();
                 b.title = p.title.to_uppercase().into();
                 b.strong = p.subtitle.clone().unwrap_or_default().into();
                 self.send(Request::Playlist { id: p.id.clone(), continuation: None }, Pending::BannerDetails);
             }
             ShelfItem::Album(a) => {
+                b.cover = cover_index(&a.browse_id);
                 b.kicker = kind_label(a.kind).to_uppercase().into();
                 b.title = a.title.to_uppercase().into();
                 b.strong = a.artists.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ").into();
@@ -325,6 +337,7 @@ impl Controller {
             Response::Artists(v) => self.set_grid(v.into_iter().map(ShelfItem::Artist).collect()),
             Response::Playlists(v) => {
                 if matches!(self.route, Route::Library(Lib::Playlists)) {
+                    self.set_sidebar_playlists(&v);
                     self.user_playlists = v.clone();
                     self.user_playlists_loaded = true;
                 }

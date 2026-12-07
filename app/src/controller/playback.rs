@@ -5,8 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
 use ytm_core::{
-    LikeStatus, PlaybackState, PlayerCommand, PlayerEvent, RepeatMode, Request, StreamInfo, Track,
-    WatchPlaylist,
+    LikeStatus, PlaybackState, PlayerCommand, PlayerEvent, RepeatMode, Request, SearchFilter,
+    StreamInfo, Track, WatchPlaylist,
 };
 
 use crate::convert::{clock, cover_index, duration_text};
@@ -14,7 +14,7 @@ use crate::App;
 
 use super::theme::{dominant_rgb, placeholder_wave, resample_wave};
 use super::{
-    dispatch, friendly_error, nanos, Controller, Pending, Watch, WatchMeta,
+    dispatch, friendly_error, nanos, Controller, Pending, Route, Watch, WatchMeta,
     MAX_CONSECUTIVE_FAILURES, PX_NOW, S_HOME_RECENT, S_PAGE_TRACKS, S_QUEUE, S_SEARCH_SONGS,
     S_SEARCH_VIDEOS, WAVE_BARS,
 };
@@ -95,6 +95,7 @@ impl Controller {
         self.restored_seek = Some(pos);
         self.last_secs = u64::MAX;
         self.last_bars = -1;
+        self.last_progress = -1.0;
         self.last_line = -2;
         let status = self.liked.get(&id).copied().unwrap_or(t.like_status);
         self.with_app(|a| {
@@ -146,6 +147,7 @@ impl Controller {
         self.duration = t.duration_secs.map(|s| Duration::from_secs(s as u64));
         self.last_secs = u64::MAX;
         self.last_bars = -1;
+        self.last_progress = -1.0;
         self.last_line = -2;
         self.lyrics_for = None;
         self.related_for = None;
@@ -549,6 +551,49 @@ impl Controller {
         self.with_app(|a| a.set_loudness_norm(on));
     }
 
+    pub(super) fn toggle_remember_session(&mut self) {
+        self.prefs.remember_session = !self.prefs.remember_session;
+        let on = self.prefs.remember_session;
+        self.save_prefs();
+        self.with_app(|a| a.set_remember_session(on));
+        if !on {
+            crate::config::save_session(None);
+        } else {
+            self.save_session();
+        }
+    }
+
+    pub(super) fn toggle_restricted_mode(&mut self) {
+        self.prefs.restricted_mode = !self.prefs.restricted_mode;
+        let on = self.prefs.restricted_mode;
+        self.save_prefs();
+        self.with_app(|a| a.set_restricted_mode(on));
+    }
+
+    pub(super) fn set_audio_quality(&mut self, quality: String) {
+        let q = match quality.as_str() {
+            "low" | "normal" | "high" => quality,
+            _ => "high".to_string(),
+        };
+        self.prefs.audio_quality = q.clone();
+        self.save_prefs();
+        self.with_app(|a| a.set_audio_quality(q.into()));
+    }
+
+    pub(super) fn toggle_pause_search_history(&mut self) {
+        self.prefs.pause_search_history = !self.prefs.pause_search_history;
+        let on = self.prefs.pause_search_history;
+        self.save_prefs();
+        self.with_app(|a| a.set_pause_search_history(on));
+    }
+
+    pub(super) fn clear_stream_cache(&mut self) {
+        crate::config::clear_stream_cache();
+        self.streams.clear();
+        self.preloaded = None;
+        self.toast("Akış önbelleği temizlendi");
+    }
+
     pub(super) fn toggle_shuffle(&mut self) {
         let on = !self.queue.is_shuffled();
         self.queue.set_shuffle(on);
@@ -744,27 +789,59 @@ impl Controller {
         }
     }
 
-    /// Push time text / played bars / lyric line, only when they change.
+    pub(super) fn open_current_artist(&mut self) {
+        let Some(t) = self.current.clone() else { return };
+        if let Some(id) = t.artists.iter().find_map(|a| a.id.clone()).filter(|id| !id.is_empty()) {
+            self.go(Route::Artist(id), true);
+            return;
+        }
+        let artist_name = t.artist_line();
+        if !artist_name.trim().is_empty() {
+            self.search_with_filter(artist_name, SearchFilter::Artists);
+        } else {
+            self.toast("Sanatçı bilgisi bulunamadı");
+        }
+    }
+
+    pub(super) fn open_current_album(&mut self) {
+        let Some(t) = self.current.clone() else { return };
+        if let Some(id) = t.album.as_ref().and_then(|a| a.id.clone()).filter(|id| !id.is_empty()) {
+            self.go(Route::Album(id), true);
+            return;
+        }
+        let query = format!("{} {}", t.title, t.artist_line());
+        if !query.trim().is_empty() {
+            self.search_with_filter(query, SearchFilter::Albums);
+        } else {
+            self.toast("Albüm bilgisi bulunamadı");
+        }
+    }
+
+    /// Push time text / played bars / continuous progress / lyric line, only when they change.
     pub(super) fn update_position_ui(&mut self) {
         let secs = self.position.as_secs();
-        let bars = match self.duration {
-            Some(d) if !d.is_zero() => {
-                ((self.position.as_secs_f64() / d.as_secs_f64()) * WAVE_BARS as f64).floor() as i32
-            }
-            _ => 0,
+        let frac = match self.duration {
+            Some(d) if !d.is_zero() => (self.position.as_secs_f64() / d.as_secs_f64()).clamp(0.0, 1.0),
+            _ => 0.0,
         };
+        let bars = (frac * WAVE_BARS as f64).floor() as i32;
+        let progress = frac as f32;
         let line = if self.synced.is_empty() {
             -1
         } else {
             let ms = self.position.as_millis() as u32;
             self.synced.partition_point(|&s| s <= ms) as i32 - 1
         };
-        if secs == self.last_secs && bars == self.last_bars && line == self.last_line {
+        let ds = secs != self.last_secs;
+        let db = bars != self.last_bars;
+        let dp = (progress - self.last_progress).abs() >= 0.001;
+        let dl = line != self.last_line;
+        if !ds && !db && !dp && !dl {
             return;
         }
-        let (ds, db, dl) = (secs != self.last_secs, bars != self.last_bars, line != self.last_line);
         self.last_secs = secs;
         self.last_bars = bars;
+        self.last_progress = progress;
         self.last_line = line;
         self.with_app(|a| {
             if ds {
@@ -772,6 +849,9 @@ impl Controller {
             }
             if db {
                 a.set_played_bars(bars);
+            }
+            if dp {
+                a.set_progress(progress);
             }
             if dl {
                 a.set_lyric_line(line);

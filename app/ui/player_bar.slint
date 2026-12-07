@@ -1,33 +1,71 @@
-// Frosted glass 76px bottom player bar: Left track info | Wide centered transport + 3-tier waveform | Right volume + panel toggle.
+// Frosted glass 76px bottom player bar: Left track info | Wide centered transport + sleek progress scrubber | Right volume + panel toggle.
 import { Theme, App, Icon, Icons, IconButton, Cover } from "theme.slint";
 
-component Waveform inherits Rectangle {
-    property <int> n: max(1, App.wave.length);
-    property <length> gap: max(1px, min(2.5px, (root.width - n * 2px) / max(1, n - 1)));
-    property <length> bar: max(2px, (root.width - (n - 1) * gap) / n);
+component ProgressScrubber inherits Rectangle {
     // -1 while not dragging
     property <float> drag: -1;
-    property <int> lit: drag >= 0 ? round(drag * n) : App.played-bars;
-    property <int> buf: round(max(0.0, min(1.0, App.buffered)) * n);
-    property <int> hover-idx: ta.has-hover ? floor(max(0, min(0.999, ta.mouse-x / max(1px, ta.width))) * n) : -1;
-    height: 24px;
+    property <bool> dragging: drag >= 0;
+    property <bool> active: ta.has-hover || dragging;
+    property <float> visual-progress: max(0.0, min(1.0, dragging ? drag : App.progress));
+    property <float> buf-progress: max(0.0, min(1.0, App.buffered));
+    property <length> track-h: active ? 6px : 4px;
+    animate track-h { duration: 100ms; easing: ease-out; }
+    height: 22px;
 
-    for h[i] in App.wave: Rectangle {
-        property <bool> is-hovered: root.hover-idx >= 0 && (i == root.hover-idx || (root.drag < 0 && i < root.hover-idx && i >= root.lit));
-        x: i * (root.bar + root.gap);
-        width: root.bar;
-        height: max(3px, root.height * h);
-        y: (root.height - self.height) / 2;
-        border-radius: 1.5px;
-        background: i < root.lit ? Theme.accent : (is-hovered ? Theme.accent.with-alpha(0.55) : (i < root.buf ? Theme.ink-secondary.with-alpha(0.45) : Theme.border-hover));
-        animate background { duration: 90ms; easing: ease-out; }
+    // Track container (3 layers: background, buffered, played)
+    track := Rectangle {
+        x: 0;
+        y: (parent.height - root.track-h) / 2;
+        width: parent.width;
+        height: root.track-h;
+        border-radius: root.track-h / 2;
+        background: Theme.border-hover;
+        clip: true;
+
+        // Buffered progress fill
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * root.buf-progress;
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: Theme.ink-secondary.with-alpha(0.38);
+        }
+
+        // Played progress fill
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * root.visual-progress;
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: Theme.accent;
+            animate background { duration: 450ms; easing: ease-in-out; }
+        }
+    }
+
+    // Circular scrub thumb
+    Rectangle {
+        x: max(0px, min(parent.width - 12px, parent.width * root.visual-progress - 6px));
+        y: (parent.height - 12px) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.ink;
+        border-width: 1px;
+        border-color: Theme.night ? #00000044 : #00000024;
+        drop-shadow-blur: 6px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000044;
+        opacity: root.active ? 1.0 : 0.0;
+        animate opacity { duration: 110ms; easing: ease-out; }
     }
 
     ta := TouchArea {
         mouse-cursor: pointer;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                root.drag = max(0, min(1, self.mouse-x / max(1px, self.width)));
+                root.drag = max(0.0, min(1.0, self.mouse-x / max(1px, self.width)));
             } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.drag >= 0 {
                 App.seek(root.drag);
                 root.drag = -1;
@@ -37,7 +75,7 @@ component Waveform inherits Rectangle {
         }
         moved => {
             if root.drag >= 0 {
-                root.drag = max(0, min(1, self.mouse-x / max(1px, self.width)));
+                root.drag = max(0.0, min(1.0, self.mouse-x / max(1px, self.width)));
             }
         }
     }
@@ -83,19 +121,60 @@ export component PlayerBar inherits Rectangle {
                 horizontal-stretch: 1;
                 alignment: center;
                 spacing: 2px;
-                Text {
-                    text: App.has-track ? App.np-title : "Çalan bir şey yok";
-                    font-size: 13px;
-                    font-weight: 600;
-                    color: Theme.ink-primary;
-                    overflow: elide;
+
+                Rectangle {
+                    height: 19px;
+                    pb-title := Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: App.has-track ? App.np-title : "Çalan bir şey yok";
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: App.has-track && pb-title-ta.has-hover ? Theme.accent : Theme.ink-primary;
+                        animate color { duration: 100ms; easing: ease-out; }
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    if App.has-track && pb-title-ta.has-hover: Rectangle {
+                        x: 0;
+                        y: parent.height - 1px;
+                        width: min(pb-title.preferred-width, parent.width);
+                        height: 1px;
+                        background: Theme.accent.with-alpha(0.75);
+                    }
+
+                    pb-title-ta := TouchArea {
+                        mouse-cursor: App.has-track ? pointer : default;
+                        clicked => {
+                            if App.has-track {
+                                App.open-current-album();
+                            }
+                        }
+                    }
                 }
 
-                Text {
-                    text: App.has-track ? App.np-artist : "ytmusic-rs";
-                    font-size: 11.5px;
-                    color: Theme.ink-secondary;
-                    overflow: elide;
+                Rectangle {
+                    height: 17px;
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: App.has-track ? App.np-artist : "ytmusic-rs";
+                        font-size: 11.5px;
+                        color: App.has-track && pb-artist-ta.has-hover ? Theme.ink : Theme.ink-secondary;
+                        animate color { duration: 100ms; easing: ease-out; }
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    pb-artist-ta := TouchArea {
+                        mouse-cursor: App.has-track ? pointer : default;
+                        clicked => {
+                            if App.has-track {
+                                App.open-current-artist();
+                            }
+                        }
+                    }
                 }
             }
 
@@ -248,9 +327,9 @@ export component PlayerBar inherits Rectangle {
                 }
             }
 
-            // Wide centered 3-tier waveform scrubber with clean time labels
+            // Wide centered sleek continuous progress scrubber with clean time labels
             HorizontalLayout {
-                height: 24px;
+                height: 22px;
                 spacing: 10px;
                 Text {
                     text: App.time-text;
@@ -262,7 +341,7 @@ export component PlayerBar inherits Rectangle {
                     horizontal-stretch: 0;
                 }
 
-                Waveform {
+                ProgressScrubber {
                     horizontal-stretch: 1;
                     min-width: 140px;
                 }

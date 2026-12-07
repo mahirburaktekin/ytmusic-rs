@@ -80,6 +80,10 @@ pub struct Prefs {
     pub shuffle: bool,
     pub charts_country: Option<String>,
     pub search_history: Vec<String>,
+    pub remember_session: bool,
+    pub restricted_mode: bool,
+    pub audio_quality: String,
+    pub pause_search_history: bool,
 }
 
 impl Default for Prefs {
@@ -91,6 +95,10 @@ impl Default for Prefs {
             shuffle: false,
             charts_country: None,
             search_history: Vec::new(),
+            remember_session: true,
+            restricted_mode: false,
+            audio_quality: "high".to_owned(),
+            pause_search_history: false,
         }
     }
 }
@@ -104,6 +112,13 @@ pub fn load_prefs() -> Prefs {
 pub fn save_prefs(prefs: &Prefs) {
     if let Ok(json) = serde_json::to_string_pretty(prefs) {
         write_atomic("prefs.json", Some(&json));
+    }
+}
+
+/// Remove the on-disk stream URL cache (`streams-v4.json`).
+pub fn clear_stream_cache() {
+    if let Some(d) = dir() {
+        let _ = std::fs::remove_file(d.join("streams-v4.json"));
     }
 }
 
@@ -246,6 +261,10 @@ mod tests {
         assert!(!prefs.shuffle);
         assert_eq!(prefs.charts_country, None);
         assert!(prefs.search_history.is_empty());
+        assert!(prefs.remember_session);
+        assert!(!prefs.restricted_mode);
+        assert_eq!(prefs.audio_quality, "high");
+        assert!(!prefs.pause_search_history);
     }
 
     #[test]
@@ -257,6 +276,10 @@ mod tests {
             shuffle: true,
             charts_country: Some("US".to_owned()),
             search_history: vec!["daft punk".to_owned(), "radiohead".to_owned()],
+            remember_session: false,
+            restricted_mode: true,
+            audio_quality: "normal".to_owned(),
+            pause_search_history: true,
         };
         let json = serde_json::to_string_pretty(&prefs).expect("serialize Prefs");
         let back: Prefs = serde_json::from_str(&json).expect("deserialize Prefs");
@@ -273,6 +296,10 @@ mod tests {
         assert!(!partial.shuffle);
         assert_eq!(partial.charts_country, None);
         assert!(partial.search_history.is_empty());
+        assert!(partial.remember_session);
+        assert!(!partial.restricted_mode);
+        assert_eq!(partial.audio_quality, "high");
+        assert!(!partial.pause_search_history);
     }
 
     #[test]

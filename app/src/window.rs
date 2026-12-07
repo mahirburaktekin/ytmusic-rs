@@ -1,16 +1,54 @@
-//! Frameless window behaviour: drag, resize, minimize, maximize, close.
+//! Frameless window behaviour: drag, resize, minimize, maximize, close, and window icon.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 
 use crate::{App, AppWindow};
 
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+
+fn load_app_icon() -> Option<winit::window::Icon> {
+    let img = image::load_from_memory(ICON_PNG).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    winit::window::Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
 pub fn install(ui: &AppWindow) {
     let a = ui.global::<App>();
     a.set_maximized(ui.window().is_maximized());
 
+    let app_icon = load_app_icon();
+    let icon_applied = Arc::new(AtomicBool::new(false));
+    if let Some(icon) = app_icon.clone() {
+        if ui
+            .window()
+            .with_winit_window(|win: &winit::window::Window| {
+                win.set_window_icon(Some(icon));
+            })
+            .is_some()
+        {
+            icon_applied.store(true, Ordering::Relaxed);
+        }
+    }
+
     let w = ui.as_weak();
+    let icon_applied_ev = icon_applied.clone();
     ui.window().on_winit_window_event(move |win, event| {
+        if !icon_applied_ev.load(Ordering::Relaxed) {
+            if let Some(icon) = app_icon.clone() {
+                if win
+                    .with_winit_window(|winit_win| {
+                        winit_win.set_window_icon(Some(icon));
+                    })
+                    .is_some()
+                {
+                    icon_applied_ev.store(true, Ordering::Relaxed);
+                }
+            }
+        }
         use winit::event::WindowEvent;
         if matches!(
             event,

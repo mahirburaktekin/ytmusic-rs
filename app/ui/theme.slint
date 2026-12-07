@@ -116,6 +116,11 @@ export struct PageHeader {
     extra: string,
 }
 
+export struct SidebarPlaylist {
+    id: string,
+    title: string,
+}
+
 /// Sources passed back to Rust with a row index so it can find the item.
 export global Src {
     out property <int> home-recent: 0;
@@ -148,6 +153,9 @@ export global App {
     in property <bool> loading;
     in property <string> toast;
     in property <int> focus-search-tick;
+    in-out property <[SidebarPlaylist]> sidebar-playlists;
+    in-out property <bool> sidebar-playlists-open: true;
+    in property <string> active-playlist-id;
 
     // ---- home
     in property <Banner> banner;
@@ -207,6 +215,7 @@ export global App {
     in property <string> duration-text: "";
     in property <[float]> wave;
     in property <int> played-bars;
+    in property <float> progress;
     in property <float> buffered;
     in property <float> volume: 0.8;
     in property <bool> muted;
@@ -234,6 +243,7 @@ export global App {
 
     // ---- callbacks (handled in Rust, src/controller.rs)
     callback navigate(int);
+    callback open-sidebar-playlist(string);
     callback select-tab(int);
     callback back();
     callback open-search();
@@ -257,6 +267,7 @@ export global App {
     callback select-charts-country(string);
     callback search-edited(string);
     callback search-submit(string);
+    callback clear-search-history();
     callback select-filter(int);
     callback play-pause();
     callback next();
@@ -270,6 +281,8 @@ export global App {
     callback cycle-repeat();
     callback toggle-like();
     callback toggle-dislike();
+    callback open-current-artist();
+    callback open-current-album();
     callback select-np-tab(int);
     callback play-queue(int);
     callback clear-queue();
@@ -286,10 +299,19 @@ export global App {
     in property <bool> signin-busy;
     in property <bool> autoplay: true;
     in property <bool> loudness-norm: true;
+    in property <bool> remember-session: true;
+    in property <bool> restricted-mode: false;
+    in property <string> audio-quality: "high";
+    in property <bool> pause-search-history: false;
     in property <int> settings-tick;
     callback toggle-night();
     callback toggle-autoplay();
     callback toggle-loudness-norm();
+    callback toggle-remember-session();
+    callback toggle-restricted-mode();
+    callback set-audio-quality(string);
+    callback toggle-pause-search-history();
+    callback clear-stream-cache();
     callback sign-in-google();
     callback cancel-sign-in();
     callback sign-in-browser(string);
@@ -341,6 +363,16 @@ export global Icons {
     out property <string> close: "M6 6l12 12 M18 6L6 18";
     out property <string> more: "M5 12h.01 M12 12h.01 M19 12h.01";
     out property <string> panel-right: "M4 5a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H6a2 2 0 0 1 -2 -2z M15 3v18";
+    out property <string> compass: "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M16.24 7.76l-2.12 6.36 -6.36 2.12 2.12 -6.36z";
+    out property <string> music: "M9 18V5l12 -2v13 M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0 -6 M18 13a3 3 0 1 0 0 6a3 3 0 1 0 0 -6";
+    out property <string> disc: "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0 -6";
+    out property <string> mic: "M12 2a3 3 0 0 0 -3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0 -3 -3z M19 10v2a7 7 0 0 1 -14 0v-2 M12 19v3 M8 22h8";
+    out property <string> radio: "M4.9 19.1a10 10 0 0 1 0 -14.2 M19.1 4.9a10 10 0 0 1 0 14.2 M7.8 16.2a6 6 0 0 1 0 -8.4 M16.2 7.8a6 6 0 0 1 0 8.4 M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0 -4";
+    out property <string> clock: "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M12 6v6l4 2";
+    out property <string> playlist: "M3 6h14 M3 12h10 M3 18h7 M17 18a2 2 0 1 0 0 -4a2 2 0 1 0 0 4 M19 16V8l3 -1";
+    out property <string> folder: "M3 7a2 2 0 0 1 2 -2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2z";
+    out property <string> chevron-down: "M6 9 L12 15 L18 9";
+    out property <string> chevron-right: "M9 6 L15 12 L9 18";
 }
 
 /// Transparent icon button with crisp 100ms hover tint.
