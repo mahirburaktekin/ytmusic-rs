@@ -12,8 +12,10 @@ use ytm_core::{Envelope, Request, Response};
 use crate::YtMusic;
 
 const WORKER_STACK_BYTES: usize = 1024 * 1024;
-/// Workers for background prefetches (`Request::Stream`).
-const STREAM_WORKERS: usize = 2;
+/// Workers for background prefetches (`Request::Stream`): one at a time, so
+/// prefetches never compete with the track the user is waiting on for
+/// bandwidth / CPU (they shared one warm yt_dlp slot anyway).
+const STREAM_WORKERS: usize = 1;
 /// Workers reserved for the track the user is waiting on
 /// (`Request::StreamNow` / `Request::StreamRefresh`), so a Play click never
 /// queues behind hover / page / upcoming-track prefetches.
@@ -51,7 +53,7 @@ fn spawn_pool(
 
 /// Spawn worker pools behind a lightweight router thread:
 /// - `Request::CancelSignIn`: cancels immediately on the router thread and replies `Done`.
-/// - `Request::Stream` (prefetch): 2 stream workers (`ytm-stream-0..1`).
+/// - `Request::Stream` (prefetch): 1 stream worker (`ytm-stream-0`).
 /// - `Request::StreamNow` / `Request::StreamRefresh` (track the user waits on):
 ///   2 priority workers (`ytm-stream-now-0..1`).
 /// - `Request::SignInGoogle` / `Request::SignIn`: 1 dedicated auth worker (`ytm-auth-0`).
@@ -160,8 +162,8 @@ mod tests {
         let (qtx, qrx) = crossbeam_channel::unbounded();
         let (rtx, rrx) = crossbeam_channel::unbounded();
         let handles = spawn_workers(api, 2, qrx, rtx);
-        // 2 browse + 4 stream + 1 auth + 1 router = 8
-        assert_eq!(handles.len(), 8);
+        // 2 browse + 1 prefetch + 2 urgent stream + 1 auth + 1 router = 7
+        assert_eq!(handles.len(), 7);
 
         // Browse pool: auth check fails immediately with no network.
         qtx.send(Envelope {

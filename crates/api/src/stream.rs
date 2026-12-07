@@ -28,6 +28,8 @@ pub fn format_for_quality(q: StreamQuality) -> &'static str {
 
 /// Urls are dropped from the cache this many seconds before they expire.
 const EXPIRY_MARGIN: u64 = 120;
+/// `--extractor-args` for every yt-dlp run (CLI and warm worker alike).
+const YT_DLP_EXTRACTOR_ARGS: &str = "youtube:skip=hls,dash,translated_subs";
 /// Hard timeout for a single `yt-dlp` fallback invocation.
 const YT_DLP_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -207,6 +209,8 @@ opts = {
     'extractor_retries': 1,
     'socket_timeout': 10,
     'ignoreconfig': True,
+    'check_formats': False,
+    'extractor_args': {'youtube': {'skip': ['hls', 'dash', 'translated_subs']}},
 }
 if len(sys.argv) > 2 and sys.argv[2]:
     opts['cachedir'] = sys.argv[2]
@@ -616,6 +620,10 @@ impl StreamResolver {
             "--no-warnings",
             "--no-playlist",
             "--no-check-formats",
+            // Only plain https audio is used: skip the HLS / DASH manifest
+            // downloads and translated subtitle lists (one request each).
+            "--extractor-args",
+            YT_DLP_EXTRACTOR_ARGS,
             "--retries",
             "1",
             "--extractor-retries",
