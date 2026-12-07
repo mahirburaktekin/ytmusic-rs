@@ -233,6 +233,17 @@ export component AppWindow inherits Window {
                         background: @linear-gradient(180deg, self.glow-top 0%, transparent 100%);
                     }
 
+                    // Music-reactive soft colour blobs, drawn tiny and stretched (the blur)
+                    if App.viz-on: Image {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        source: App.viz;
+                        image-fit: fill;
+                        image-rendering: smooth;
+                    }
+
                     VerticalLayout {
                         padding-top: 12px;
                         padding-left: 24px;

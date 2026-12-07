@@ -24,6 +24,7 @@ mod thumbs;
 mod translate;
 mod tray;
 mod updater;
+mod visualizer;
 mod window;
 
 use slint::ComponentHandle;
@@ -48,6 +49,7 @@ pub fn run_ui(backend: Backend) -> Result<(), slint::PlatformError> {
     window::install(&ui);
     window::apply_startup_maximized(&ui);
     thumbs::init(ui.window().scale_factor());
+    visualizer::install(&ui);
     controller::install(&ui, req_tx.clone(), player_tx.clone());
     let ui_weak = ui.as_weak();
     let _tray = tray::TrayBridge::new(include_bytes!("../assets/icon.png"), move |action| {

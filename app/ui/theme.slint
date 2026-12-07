@@ -379,6 +379,12 @@ export global App {
     in property <bool> restricted-mode: false;
     in property <bool> minimize-to-tray: false;
     in property <bool> start-maximized: true;
+    // music-reactive background (see src/visualizer.rs)
+    in property <image> viz;
+    in property <bool> viz-on;
+    in property <bool> viz-enabled: true;
+    in property <string> viz-quality: "medium";
+    in property <string> viz-intensity: "medium";
     in property <string> audio-quality: "high";
     in property <string> download-dir;
     in property <bool> download-dir-custom: false;
@@ -400,6 +406,9 @@ export global App {
     callback toggle-restricted-mode();
     callback toggle-minimize-to-tray();
     callback toggle-start-maximized();
+    callback toggle-viz();
+    callback set-viz-quality(string);
+    callback set-viz-intensity(string);
     callback set-audio-quality(string);
     callback set-crossfade(int);
     callback toggle-eq();

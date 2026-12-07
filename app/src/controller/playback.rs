@@ -1104,6 +1104,7 @@ impl Controller {
             PlayerEvent::LoadStarted(_) => unreachable!(),
             PlayerEvent::State(s) => {
                 self.playing = s == PlaybackState::Playing;
+                crate::visualizer::set_playing(self.playing);
                 if s == PlaybackState::Playing {
                     self.consecutive_failures = 0;
                     if let Some(id) = self.current_id().map(str::to_string) {

@@ -668,6 +668,87 @@ export component SettingsPopup inherits PopupWindow {
                                 }
 
                                 ToggleRow {
+                                    label: "Müziğe tepki veren arka plan";
+                                    checked: App.viz-enabled;
+                                    toggled => { App.toggle-viz(); }
+                                }
+
+                                if App.viz-enabled: VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Arka plan kalitesi";
+                                        font-size: 13px;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Chip {
+                                            text: "Düşük";
+                                            chip-height: 30px;
+                                            active: App.viz-quality == "low";
+                                            clicked => { App.set-viz-quality("low"); }
+                                        }
+
+                                        Chip {
+                                            text: "Orta";
+                                            chip-height: 30px;
+                                            active: App.viz-quality == "medium";
+                                            clicked => { App.set-viz-quality("medium"); }
+                                        }
+
+                                        Chip {
+                                            text: "Yüksek";
+                                            chip-height: 30px;
+                                            active: App.viz-quality == "high";
+                                            clicked => { App.set-viz-quality("high"); }
+                                        }
+                                    }
+                                }
+
+                                if App.viz-enabled: VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Arka plan hareketi";
+                                        font-size: 13px;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Chip {
+                                            text: "Sakin";
+                                            chip-height: 30px;
+                                            active: App.viz-intensity == "low";
+                                            clicked => { App.set-viz-intensity("low"); }
+                                        }
+
+                                        Chip {
+                                            text: "Orta";
+                                            chip-height: 30px;
+                                            active: App.viz-intensity == "medium";
+                                            clicked => { App.set-viz-intensity("medium"); }
+                                        }
+
+                                        Chip {
+                                            text: "Canlı";
+                                            chip-height: 30px;
+                                            active: App.viz-intensity == "high";
+                                            clicked => { App.set-viz-intensity("high"); }
+                                        }
+                                    }
+                                }
+
+                                if App.viz-enabled: Text {
+                                    text: "Pille çalışırken kalite otomatik olarak düşüğe iner. Duraklatınca veya pencere küçültülünce animasyon durur.";
+                                    font-size: 11.5px;
+                                    color: Theme.ink-muted;
+                                    wrap: word-wrap;
+                                }
+
+                                ToggleRow {
                                     label: "Kısıtlı Mod";
                                     checked: App.restricted-mode;
                                     toggled => { App.toggle-restricted-mode(); }
