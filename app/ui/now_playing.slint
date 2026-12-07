@@ -760,14 +760,16 @@ export component NowPlaying inherits Rectangle {
                 vertical-alignment: top;
                 wrap: word-wrap;
             }
-            // Soft bottom fade for the scrolling queue / lyrics / related / comments.
-            Rectangle {
-                x: 0;
-                y: parent.height - self.height;
-                width: parent.width;
-                height: 24px;
-                background: @linear-gradient(180deg, Theme.bg-panel.with-alpha(0) 0%, Theme.bg-panel 100%);
-            }
         }
+    }
+
+    // Soft bottom fade across the whole panel, ending flush on the player bar.
+    Rectangle {
+        x: 0;
+        y: parent.height - self.height;
+        width: parent.width;
+        height: 40px;
+        property <color> bar: Theme.bg-glass.with-alpha(1).mix(Theme.bg-base, Theme.night ? 0.878 : 0.922);
+        background: @linear-gradient(180deg, self.bar.with-alpha(0) 0%, self.bar.with-alpha(0.6) 50%, self.bar 100%);
     }
 }

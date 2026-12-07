@@ -295,16 +295,6 @@ export component AppWindow inherits Window {
                                 width: content.width;
                                 height: content.height;
                             }
-                            // Soft bottom fade so scrolled cards dissolve into the
-                            // stage instead of being cut off above the player bar.
-                            // Plain Rectangle: takes no input, scrolling passes through.
-                            Rectangle {
-                                x: 0;
-                                y: parent.height - self.height;
-                                width: parent.width;
-                                height: 36px;
-                                background: @linear-gradient(180deg, Theme.bg-base.with-alpha(0) 0%, Theme.bg-base.with-alpha(0.85) 70%, Theme.bg-base 100%);
-                            }
                             if App.loading && !(
                                 ((App.view == 2 || App.view == 4 || App.view == 5) && App.page-tracks.length == 0)
                                 || (App.view == 3 && App.page-tracks.length == 0 && App.page-sections.length == 0)
@@ -327,6 +317,18 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                    // Soft bottom fade over the full stage width, ending flush on
+                    // the player bar in the bar's own (glass over base) colour, so
+                    // scrolled cards dissolve instead of being cut off.
+                    // Plain Rectangle: takes no input, scrolling passes through.
+                    Rectangle {
+                        x: 0;
+                        y: parent.height - self.height;
+                        width: parent.width;
+                        height: 56px;
+                        property <color> bar: Theme.bg-glass.with-alpha(1).mix(Theme.bg-base, Theme.night ? 0.878 : 0.922);
+                        background: @linear-gradient(180deg, self.bar.with-alpha(0) 0%, self.bar.with-alpha(0.55) 45%, self.bar.with-alpha(0.9) 80%, self.bar 100%);
                     }
                 }
 
