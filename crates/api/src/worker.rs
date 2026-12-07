@@ -12,7 +12,12 @@ use ytm_core::{Envelope, Request, Response};
 use crate::YtMusic;
 
 const WORKER_STACK_BYTES: usize = 1024 * 1024;
-const STREAM_WORKERS: usize = 4;
+/// Workers for background prefetches (`Request::Stream`).
+const STREAM_WORKERS: usize = 2;
+/// Workers reserved for the track the user is waiting on
+/// (`Request::StreamNow` / `Request::StreamRefresh`), so a Play click never
+/// queues behind hover / page / upcoming-track prefetches.
+const URGENT_STREAM_WORKERS: usize = 2;
 
 fn spawn_pool(
     prefix: &str,
@@ -46,7 +51,9 @@ fn spawn_pool(
 
 /// Spawn worker pools behind a lightweight router thread:
 /// - `Request::CancelSignIn`: cancels immediately on the router thread and replies `Done`.
-/// - `Request::Stream` / `Request::StreamRefresh`: 4 dedicated stream workers (`ytm-stream-0..3`).
+/// - `Request::Stream` (prefetch): 2 stream workers (`ytm-stream-0..1`).
+/// - `Request::StreamNow` / `Request::StreamRefresh` (track the user waits on):
+///   2 priority workers (`ytm-stream-now-0..1`).
 /// - `Request::SignInGoogle` / `Request::SignIn`: 1 dedicated auth worker (`ytm-auth-0`).
 /// - All other requests: `n.max(2)` browse workers (`ytm-api-0..`).
 ///
@@ -60,17 +67,20 @@ pub fn spawn_workers(
     let browse_count = n.max(2);
     let (browse_tx, browse_rx) = unbounded::<Envelope<Request>>();
     let (stream_tx, stream_rx) = unbounded::<Envelope<Request>>();
+    let (urgent_tx, urgent_rx) = unbounded::<Envelope<Request>>();
     let (auth_tx, auth_rx) = unbounded::<Envelope<Request>>();
 
-    let mut handles = Vec::with_capacity(browse_count + STREAM_WORKERS + 2);
+    let mut handles = Vec::with_capacity(browse_count + STREAM_WORKERS + URGENT_STREAM_WORKERS + 2);
     spawn_pool("ytm-api", browse_count, &api, &browse_rx, &tx, &mut handles);
     spawn_pool("ytm-stream", STREAM_WORKERS, &api, &stream_rx, &tx, &mut handles);
+    spawn_pool("ytm-stream-now", URGENT_STREAM_WORKERS, &api, &urgent_rx, &tx, &mut handles);
     spawn_pool("ytm-auth", 1, &api, &auth_rx, &tx, &mut handles);
 
     // Drop the local receiver copies so workers exit as soon as the router
     // thread exits and drops the sender halves.
     drop(browse_rx);
     drop(stream_rx);
+    drop(urgent_rx);
     drop(auth_rx);
 
     match std::thread::Builder::new()
@@ -103,8 +113,13 @@ pub fn spawn_workers(
                             break;
                         }
                     }
-                    Request::Stream { .. } | Request::StreamRefresh { .. } => {
+                    Request::Stream { .. } => {
                         if stream_tx.send(env).is_err() {
+                            break;
+                        }
+                    }
+                    Request::StreamNow { .. } | Request::StreamRefresh { .. } => {
+                        if urgent_tx.send(env).is_err() {
                             break;
                         }
                     }

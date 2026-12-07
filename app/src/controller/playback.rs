@@ -112,6 +112,21 @@ impl Controller {
         }
     }
 
+    /// Resolve the track the user is waiting on through the priority lane, even
+    /// when a background prefetch for it is already in flight (that one may be
+    /// queued behind other prefetches; whichever answers first wins).
+    pub(super) fn request_stream_now(&mut self, video_id: &str) {
+        if video_id.starts_with("file://") {
+            return;
+        }
+        if self.stream_urgent.insert(video_id.to_string()) {
+            self.send(
+                Request::StreamNow { video_id: video_id.to_string() },
+                Pending::StreamNow(video_id.to_string()),
+            );
+        }
+    }
+
     /// Replace the queue with `tracks` and start at `start`.
     pub(super) fn play_list(&mut self, tracks: Vec<Track>, start: usize, shuffle: bool) {
         if tracks.is_empty() {
@@ -300,7 +315,7 @@ impl Controller {
                 a.set_playing(false);
                 a.set_buffered(0.0);
             });
-            self.request_stream(&id);
+            self.request_stream_now(&id);
         }
         self.refresh_stats();
         self.np_tab_needs();
@@ -448,7 +463,11 @@ impl Controller {
             let err = friendly_error(message);
             self.toast(&format!("İndirme başarısız: {err}"));
         }
-        if self.want_play.as_deref() == Some(video_id.as_str()) {
+        if self.want_play.as_deref() == Some(video_id.as_str())
+            && !self.stream_urgent.contains(&video_id)
+        {
+            // (A failed background prefetch is not final while a priority
+            // request for the same track is still running.)
             self.want_play = None;
             self.with_app(|a| a.set_buffering(false));
             self.consecutive_failures += 1;
@@ -631,7 +650,7 @@ impl Controller {
                         a.set_playing(false);
                         a.set_buffered(0.0);
                     });
-                    self.request_stream(&id);
+                    self.request_stream_now(&id);
                 }
                 self.np_tab_needs();
             }
@@ -1147,9 +1166,16 @@ impl Controller {
                 // Auto-retry a stale cached stream URL once before failing over (remote tracks only).
                 if let Some(id) = self.current_id().map(str::to_string) {
                     if !id.starts_with("file://") && self.retried_stream.insert(id.clone()) {
-                        log::info!("retrying stream for {id} after playback error");
+                        log::info!(
+                            "retrying stream for {id} after playback error at {:?}",
+                            self.position
+                        );
+                        // Continue where the expired / rejected url stopped
+                        // instead of restarting the song from 0:00.
+                        if !self.position.is_zero() {
+                            self.restored_seek = Some(self.position);
+                        }
                         self.streams.remove(&id);
-                        self.stream_inflight.remove(&id);
                         self.active_load_id += 1;
                         self.want_play = Some(id.clone());
                         self.playing = false;
@@ -1159,8 +1185,8 @@ impl Controller {
                             a.set_buffered(0.0);
                         });
                         self.player(PlayerCommand::Unload);
-                        self.stream_inflight.insert(id.clone());
-                        self.send(Request::StreamRefresh { video_id: id.clone() }, Pending::Stream(id));
+                        self.stream_urgent.insert(id.clone());
+                        self.send(Request::StreamRefresh { video_id: id.clone() }, Pending::StreamNow(id));
                         return;
                     }
                 }

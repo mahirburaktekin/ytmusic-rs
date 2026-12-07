@@ -66,6 +66,9 @@ pub enum Request {
     // --- playback ---
     /// Resolve a playable audio url for a track (uses cache when fresh).
     Stream { video_id: String },
+    /// Like [`Request::Stream`], for the track the user just asked to play:
+    /// served on a priority lane that background prefetches never occupy.
+    StreamNow { video_id: String },
     /// Evict any cached url for `video_id` and resolve a fresh one.
     StreamRefresh { video_id: String },
     /// Select the preferred audio stream quality and clear cached stream urls.

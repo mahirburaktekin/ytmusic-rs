@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -230,23 +229,40 @@ for line in sys.stdin:
 struct WarmProcess {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
-    stdout: std::io::BufReader<std::process::ChildStdout>,
+    /// Lines read from the worker's stdout by a helper thread, so every read
+    /// can time out instead of blocking forever on a hung Python process.
+    lines: std::sync::mpsc::Receiver<String>,
 }
 
 impl Drop for WarmProcess {
     fn drop(&mut self) {
+        // Killing closes stdout, which ends the reader thread.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
 enum WarmState {
-    /// Not yet probed.
+    /// Not yet probed, or the previous worker died / hung and must be respawned.
     Uninitialized,
     /// Running persistent Python `yt_dlp` worker.
     Ready(WarmProcess),
     /// Python or `yt_dlp` module not installed; use `yt-dlp` binary directly.
     Unavailable,
+}
+
+/// How long a warm worker may take to import `yt_dlp` and print `READY`.
+const WARM_STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a single warm resolve may take before the worker is killed and
+/// respawned (normally 1-2 s; a hang here used to block the slot forever).
+const WARM_RESOLVE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Why a warm resolve failed.
+enum WarmError {
+    /// yt_dlp answered with an error; the worker itself is still healthy.
+    Answer(ApiError),
+    /// The worker hung, died or spoke garbage: it must be respawned.
+    Broken(ApiError),
 }
 
 impl WarmProcess {
@@ -271,47 +287,72 @@ impl WarmProcess {
             let Ok(mut child) = cmd.spawn() else {
                 continue;
             };
-            let Some(stdin) = child.stdin.take() else {
+            let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
                 let _ = child.kill();
                 let _ = child.wait();
                 continue;
             };
-            let Some(stdout) = child.stdout.take() else {
-                let _ = child.kill();
-                let _ = child.wait();
-                continue;
-            };
-            let mut reader = std::io::BufReader::new(stdout);
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_ok() && line.trim() == "READY" {
-                log::info!("warm python yt_dlp worker ready ({exe})");
-                return Some(WarmProcess {
-                    child,
-                    stdin,
-                    stdout: reader,
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            let reader = std::thread::Builder::new()
+                .name("ytm-warm-reader".into())
+                .stack_size(64 * 1024)
+                .spawn(move || {
+                    let mut reader = std::io::BufReader::new(stdout);
+                    loop {
+                        let mut line = String::new();
+                        match reader.read_line(&mut line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                if tx.send(line).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 });
+            if reader.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+                continue;
             }
-            let _ = child.kill();
-            let _ = child.wait();
+            let proc = WarmProcess {
+                child,
+                stdin,
+                lines: rx,
+            };
+            match proc.lines.recv_timeout(WARM_STARTUP_TIMEOUT) {
+                Ok(line) if line.trim() == "READY" => {
+                    log::info!("warm python yt_dlp worker ready ({exe})");
+                    return Some(proc);
+                }
+                _ => drop(proc),
+            }
         }
         None
     }
 
-    fn resolve(&mut self, video_id: &str) -> Result<Value, ApiError> {
-        use std::io::{BufRead, Write};
+    fn resolve(&mut self, video_id: &str, timeout: Duration) -> Result<Value, WarmError> {
+        use std::io::Write;
+        use std::sync::mpsc::RecvTimeoutError;
         writeln!(self.stdin, "{video_id}")
             .and_then(|_| self.stdin.flush())
-            .map_err(|e| ApiError::YtDlp(format!("warm yt_dlp write failed: {e}")))?;
-        let mut line = String::new();
-        let n = self
-            .stdout
-            .read_line(&mut line)
-            .map_err(|e| ApiError::YtDlp(format!("warm yt_dlp read failed: {e}")))?;
-        if n == 0 {
-            return Err(ApiError::YtDlp("warm yt_dlp exited unexpectedly".into()));
-        }
-        let v: Value =
-            serde_json::from_str(&line).map_err(|e| ApiError::YtDlp(e.to_string()))?;
+            .map_err(|e| WarmError::Broken(ApiError::YtDlp(format!("warm yt_dlp write failed: {e}"))))?;
+        let line = match self.lines.recv_timeout(timeout) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(WarmError::Broken(ApiError::YtDlp(format!(
+                    "warm yt_dlp timed out after {}s",
+                    timeout.as_secs()
+                ))))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(WarmError::Broken(ApiError::YtDlp(
+                    "warm yt_dlp exited unexpectedly".into(),
+                )))
+            }
+        };
+        let v: Value = serde_json::from_str(&line)
+            .map_err(|e| WarmError::Broken(ApiError::YtDlp(e.to_string())))?;
         if let Some(ok) = v.get("ok") {
             return Ok(ok.clone());
         }
@@ -319,11 +360,25 @@ impl WarmProcess {
             .get("err")
             .and_then(Value::as_str)
             .unwrap_or("unknown error");
-        Err(ApiError::YtDlp(err.to_string()))
+        Err(WarmError::Answer(ApiError::YtDlp(err.to_string())))
     }
 }
 
+/// Which stream request lane a resolve belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lane {
+    /// The track the user just asked to play (or a 403 refresh of it).
+    Urgent,
+    /// Prefetches (hover, page, upcoming queue tracks).
+    Background,
+}
+
 const WARM_POOL_SIZE: usize = 2;
+/// Warm slot reserved for [`Lane::Urgent`]: background prefetches never take it,
+/// so a Play click never waits behind them.
+const URGENT_SLOT: usize = 0;
+/// Warm slot that [`Lane::Background`] prefetches queue on (one at a time).
+const BACKGROUND_SLOT: usize = 1;
 
 /// Resolves and caches stream urls.
 pub(crate) struct StreamResolver {
@@ -334,7 +389,6 @@ pub(crate) struct StreamResolver {
     /// Pool of persistent warm Python `yt_dlp` processes (avoids 1.5s PyInstaller boot per track
     /// and prevents background prefetches from blocking an interactive Play click).
     warm: [Mutex<WarmState>; WARM_POOL_SIZE],
-    warm_rr: AtomicUsize,
 }
 
 impl StreamResolver {
@@ -347,7 +401,6 @@ impl StreamResolver {
                 Mutex::new(WarmState::Uninitialized),
                 Mutex::new(WarmState::Uninitialized),
             ],
-            warm_rr: AtomicUsize::new(0),
         }
     }
 
@@ -449,51 +502,59 @@ impl StreamResolver {
         }
     }
 
-    /// Initialize slot 0 of the warm Python `yt_dlp` pool (skipped when a custom `yt-dlp` binary is configured).
+    /// Start the urgent warm Python `yt_dlp` worker so the first track starts
+    /// faster (skipped when a custom `yt-dlp` binary is configured).
     pub(crate) fn prewarm(&self) {
         if self.configured.is_some() {
             return;
         }
-        if let Ok(mut guard) = self.warm[0].lock() {
+        if let Ok(mut guard) = self.warm[URGENT_SLOT].lock() {
             self.ensure_warm_slot(&mut guard);
         }
     }
 
-    fn acquire_warm_slot(&self) -> Option<std::sync::MutexGuard<'_, WarmState>> {
-        let start = self.warm_rr.fetch_add(1, Ordering::Relaxed) % WARM_POOL_SIZE;
-        // Prefer an idle worker immediately so a Play click never waits behind a background prefetch.
-        for offset in 0..WARM_POOL_SIZE {
-            let idx = (start + offset) % WARM_POOL_SIZE;
-            if let Ok(guard) = self.warm[idx].try_lock() {
+    /// Urgent: the reserved slot, else the background one if it is idle and
+    /// already running, else wait for the reserved slot (only other urgent
+    /// requests ever hold it). Background: always the background slot.
+    fn acquire_warm_slot(&self, lane: Lane) -> Option<std::sync::MutexGuard<'_, WarmState>> {
+        if lane == Lane::Background {
+            return self.warm[BACKGROUND_SLOT].lock().ok();
+        }
+        if let Ok(guard) = self.warm[URGENT_SLOT].try_lock() {
+            return Some(guard);
+        }
+        if let Ok(guard) = self.warm[BACKGROUND_SLOT].try_lock() {
+            if matches!(*guard, WarmState::Ready(_)) {
                 return Some(guard);
             }
         }
-        self.warm[start].lock().ok()
+        self.warm[URGENT_SLOT].lock().ok()
     }
 
-    fn try_warm_yt_dlp(&self, video_id: &str) -> Option<Result<StreamInfo, ApiError>> {
-        let mut guard = self.acquire_warm_slot()?;
+    fn try_warm_yt_dlp(&self, video_id: &str, lane: Lane) -> Option<Result<StreamInfo, ApiError>> {
+        let mut guard = self.acquire_warm_slot(lane)?;
         self.ensure_warm_slot(&mut guard);
         let WarmState::Ready(proc) = &mut *guard else {
             return None;
         };
         let t0 = Instant::now();
-        match proc.resolve(video_id) {
+        match proc.resolve(video_id, WARM_RESOLVE_TIMEOUT) {
             Ok(v) => {
                 let res = parse_yt_dlp_json(&v);
                 if res.is_ok() {
                     log::info!(
-                        "warm yt_dlp resolved {video_id} in {} ms",
+                        "warm yt_dlp resolved {video_id} in {} ms ({lane:?})",
                         t0.elapsed().as_millis()
                     );
                 }
                 Some(res)
             }
-            Err(e) => {
-                // If the pipe broke / process died, reset so next call falls back cleanly.
-                if proc.child.try_wait().ok().flatten().is_some() {
-                    *guard = WarmState::Unavailable;
-                }
+            Err(WarmError::Answer(e)) => Some(Err(e)),
+            Err(WarmError::Broken(e)) => {
+                // Hung or dead: kill it now (Drop) and respawn on the next request
+                // instead of leaving the slot blocked or disabled for good.
+                log::warn!("warm yt_dlp worker broken ({e}); restarting it");
+                *guard = WarmState::Uninitialized;
                 Some(Err(e))
             }
         }
@@ -504,6 +565,7 @@ impl StreamResolver {
         &self,
         video_id: &str,
         direct: Option<&dyn Fn(&str) -> Result<StreamInfo, ApiError>>,
+        lane: Lane,
     ) -> Result<StreamInfo, ApiError> {
         if video_id.is_empty()
             || !video_id
@@ -529,7 +591,7 @@ impl StreamResolver {
             }
         }
         if self.configured.is_none() {
-            if let Some(res) = self.try_warm_yt_dlp(video_id) {
+            if let Some(res) = self.try_warm_yt_dlp(video_id, lane) {
                 match res {
                     Ok(info) => {
                         self.store(video_id, &info);
@@ -597,7 +659,7 @@ impl StreamResolver {
         direct: Option<&dyn Fn(&str) -> Result<StreamInfo, ApiError>>,
     ) -> Result<StreamInfo, ApiError> {
         self.invalidate(video_id);
-        self.resolve(video_id, direct)
+        self.resolve(video_id, direct, Lane::Urgent)
     }
 
     /// Evict any cached url for `video_id` and resolve a fresh, verified one
@@ -615,6 +677,54 @@ impl StreamResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_warm_worker_times_out_and_is_reset() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (_tx, rx) = std::sync::mpsc::channel::<String>();
+        let mut proc = WarmProcess { child, stdin, lines: rx };
+        let t0 = Instant::now();
+        let res = proc.resolve("dQw4w9WgXcQ", Duration::from_millis(200));
+        assert!(matches!(res, Err(WarmError::Broken(_))));
+        assert!(t0.elapsed() < Duration::from_secs(5));
+
+        // A broken worker in a slot is reset to be respawned, not disabled.
+        let r = StreamResolver::new(None);
+        *r.warm[URGENT_SLOT].lock().unwrap() = WarmState::Ready(proc);
+        {
+            let mut guard = r.acquire_warm_slot(Lane::Urgent).unwrap();
+            if let WarmState::Ready(p) = &mut *guard {
+                if let Err(WarmError::Broken(_)) =
+                    p.resolve("dQw4w9WgXcQ", Duration::from_millis(50))
+                {
+                    *guard = WarmState::Uninitialized;
+                }
+            }
+        }
+        assert!(matches!(
+            *r.warm[URGENT_SLOT].lock().unwrap(),
+            WarmState::Uninitialized
+        ));
+    }
+
+    #[test]
+    fn urgent_lane_never_waits_for_background_slot() {
+        let r = StreamResolver::new(None);
+        // A background prefetch is busy in its slot...
+        let _bg = r.warm[BACKGROUND_SLOT].lock().unwrap();
+        // ...an urgent request still gets the reserved slot at once.
+        let t0 = Instant::now();
+        let g = r.acquire_warm_slot(Lane::Urgent);
+        assert!(g.is_some());
+        assert!(t0.elapsed() < Duration::from_millis(500));
+    }
 
     #[test]
     fn reads_expire() {
@@ -650,7 +760,7 @@ mod tests {
         let direct = |_: &str| -> Result<StreamInfo, ApiError> { Err(ApiError::Status(403)) };
         // the fallback was tried: it fails only because yt-dlp is absent here
         assert!(matches!(
-            r.resolve("dQw4w9WgXcQ", Some(&direct)),
+            r.resolve("dQw4w9WgXcQ", Some(&direct), Lane::Urgent),
             Err(ApiError::YtDlpMissing)
         ));
         let ok = |_: &str| -> Result<StreamInfo, ApiError> {
@@ -661,22 +771,22 @@ mod tests {
             })
         };
         assert_eq!(
-            r.resolve("dQw4w9WgXcQ", Some(&ok)).unwrap().url,
+            r.resolve("dQw4w9WgXcQ", Some(&ok), Lane::Urgent).unwrap().url,
             "https://x/?expire=9999999999"
         );
         // now cached: no resolver needed
-        assert!(r.resolve("dQw4w9WgXcQ", Some(&direct)).is_ok());
+        assert!(r.resolve("dQw4w9WgXcQ", Some(&direct), Lane::Urgent).is_ok());
     }
 
     #[test]
     fn rejects_weird_ids() {
         let r = StreamResolver::new(Some("/nonexistent/yt-dlp".into()));
         assert!(matches!(
-            r.resolve("a b", None),
+            r.resolve("a b", None, Lane::Urgent),
             Err(ApiError::InvalidArgument(_))
         ));
         assert!(matches!(
-            r.resolve("dQw4w9WgXcQ", None),
+            r.resolve("dQw4w9WgXcQ", None, Lane::Urgent),
             Err(ApiError::YtDlpMissing)
         ));
     }
@@ -737,12 +847,12 @@ mod tests {
         };
 
         assert_eq!(
-            r.resolve("dQw4w9WgXcQ", Some(&first)).unwrap().url,
+            r.resolve("dQw4w9WgXcQ", Some(&first), Lane::Urgent).unwrap().url,
             "https://x/old?expire=9999999999"
         );
         // Normal resolve returns the cached entry without calling `second`.
         assert_eq!(
-            r.resolve("dQw4w9WgXcQ", Some(&second)).unwrap().url,
+            r.resolve("dQw4w9WgXcQ", Some(&second), Lane::Urgent).unwrap().url,
             "https://x/old?expire=9999999999"
         );
         // Fresh resolve invalidates cache and returns `second`'s URL.
@@ -754,7 +864,7 @@ mod tests {
         );
         // Subsequent resolve sees the newly cached entry.
         assert_eq!(
-            r.resolve("dQw4w9WgXcQ", Some(&first)).unwrap().url,
+            r.resolve("dQw4w9WgXcQ", Some(&first), Lane::Urgent).unwrap().url,
             "https://x/new?expire=9999999999"
         );
     }

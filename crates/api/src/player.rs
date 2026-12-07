@@ -228,6 +228,10 @@ fn needs_fast_probe(client_name: &str) -> bool {
     client_name == "ANDROID_VR"
 }
 
+/// Total time the direct clients may spend on one track before giving up and
+/// letting yt-dlp try (without it a bad network could cost 3 x (7 + 4) s).
+const DIRECT_BUDGET: Duration = Duration::from_secs(8);
+
 fn resolve_with_clients(
     http: &Http,
     video_id: &str,
@@ -235,7 +239,12 @@ fn resolve_with_clients(
     always_probe: bool,
 ) -> Result<StreamInfo, ApiError> {
     let mut last = ApiError::Parse("no player client tried".into());
+    let started = std::time::Instant::now();
     for (idx, c) in client_order(start) {
+        if started.elapsed() >= DIRECT_BUDGET {
+            log::warn!("direct clients out of time for {video_id}; falling back");
+            break;
+        }
         let t0 = std::time::Instant::now();
         // Never pass WEB_REMIX visitorData into mobile/VR /player requests.
         let body = request_body(c, video_id, &http.cfg.language, &http.cfg.region, None);

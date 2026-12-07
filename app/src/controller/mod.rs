@@ -166,6 +166,8 @@ pub(super) enum Pending {
     View(u64),
     More(u64),
     Stream(String),
+    /// Priority stream request for the track the user is waiting on.
+    StreamNow(String),
     Watch(Watch),
     Lyrics(String),
     Related(String),
@@ -288,6 +290,8 @@ pub struct Controller {
     pub(super) current: Option<Track>,
     pub(super) streams: HashMap<String, StreamInfo>,
     pub(super) stream_inflight: HashSet<String>,
+    /// Ids with a priority (`StreamNow` / `StreamRefresh`) request in flight.
+    pub(super) stream_urgent: HashSet<String>,
     pub(super) want_play: Option<String>,
     pub(super) pending_download: Option<Track>,
     pub(super) preloaded: HashSet<String>,
@@ -385,6 +389,7 @@ impl Controller {
             current: None,
             streams: HashMap::new(),
             stream_inflight: HashSet::new(),
+            stream_urgent: HashSet::new(),
             want_play: None,
             pending_download: None,
             preloaded: HashSet::new(),
@@ -658,6 +663,10 @@ impl Controller {
             log::warn!("request failed ({pending:?}): {message}");
             match pending {
                 Pending::Stream(v) => self.on_stream_error(v, message),
+                Pending::StreamNow(v) => {
+                    self.stream_urgent.remove(&v);
+                    self.on_stream_error(v, message);
+                }
                 Pending::Watch(Watch::Extend(_)) | Pending::Watch(Watch::Radio(_)) => {
                     self.radio_inflight = false;
                     self.advance_after_extend = false;
@@ -786,6 +795,10 @@ impl Controller {
             (Pending::More(g), Response::Playlist(p)) if g == self.gen => self.apply_more(p),
             (Pending::Stream(v), Response::Stream { video_id, info }) => {
                 self.stream_inflight.remove(&v);
+                self.on_stream(video_id, info);
+            }
+            (Pending::StreamNow(v), Response::Stream { video_id, info }) => {
+                self.stream_urgent.remove(&v);
                 self.on_stream(video_id, info);
             }
             (Pending::Watch(w), Response::WatchPlaylist(wp)) => self.on_watch(w, wp),

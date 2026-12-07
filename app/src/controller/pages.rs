@@ -203,7 +203,7 @@ impl Controller {
             if id.starts_with("file://") {
                 continue;
             }
-            if self.stream_inflight.len() >= 3 {
+            if self.want_play.is_some() || self.stream_inflight.len() >= 3 {
                 break;
             }
             if self.valid_stream(&id).is_none() {

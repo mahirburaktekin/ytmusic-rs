@@ -599,7 +599,16 @@ impl YtMusic {
     /// (cached until shortly before it expires).
     pub fn stream(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
         let direct = |id: &str| crate::player::resolve_direct(&self.http, id);
-        self.streams.resolve(video_id, Some(&direct))
+        self.streams
+            .resolve(video_id, Some(&direct), crate::stream::Lane::Background)
+    }
+
+    /// Like [`YtMusic::stream`] for the track the user just asked to play: uses
+    /// the warm `yt_dlp` worker reserved for interactive requests.
+    pub fn stream_now(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
+        let direct = |id: &str| crate::player::resolve_direct(&self.http, id);
+        self.streams
+            .resolve(video_id, Some(&direct), crate::stream::Lane::Urgent)
     }
 
     /// Evict any cached stream url for `video_id` and resolve a fresh, verified one.
@@ -712,6 +721,10 @@ impl YtMusic {
             } => done(self.subscribe(&channel_id, subscribe)?),
             Q::Stream { video_id } => {
                 let info = self.stream(&video_id)?;
+                R::Stream { video_id, info }
+            }
+            Q::StreamNow { video_id } => {
+                let info = self.stream_now(&video_id)?;
                 R::Stream { video_id, info }
             }
             Q::StreamRefresh { video_id } => {
