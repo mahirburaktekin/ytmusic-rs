@@ -200,7 +200,7 @@ impl Controller {
             .map(|t| t.video_id.clone())
             .collect();
         for id in ids {
-            if id.starts_with("file://") {
+            if id.starts_with("file://") || self.offline.contains_key(&id) {
                 continue;
             }
             // One background resolve at a time (it only ever runs one).

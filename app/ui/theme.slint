@@ -359,6 +359,8 @@ export global App {
     in property <bool> minimize-to-tray: false;
     in property <bool> start-maximized: true;
     in property <string> audio-quality: "high";
+    in property <string> download-dir;
+    in property <bool> download-dir-custom: false;
     in property <int> crossfade-secs: 0;
     in property <bool> eq-enabled: false;
     in property <string> eq-preset: "flat";
@@ -386,6 +388,9 @@ export global App {
     callback set-sleep-timer(int);
     callback toggle-pause-search-history();
     callback clear-stream-cache();
+    callback pick-download-dir();
+    callback reset-download-dir();
+    callback open-download-dir();
     callback open-update-url();
     callback copy-update-url();
     callback refresh-logs();

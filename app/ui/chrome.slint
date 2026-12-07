@@ -728,6 +728,56 @@ export component SettingsPopup inherits PopupWindow {
                                     background: Theme.border-hairline;
                                 }
 
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "İndirme klasörü";
+                                        font-size: 13px;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    Text {
+                                        text: App.download-dir != "" ? App.download-dir : "Bulunamadı";
+                                        font-size: 11.5px;
+                                        color: Theme.ink-secondary;
+                                        wrap: word-wrap;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Chip {
+                                            text: "Değiştir…";
+                                            chip-height: 30px;
+                                            clicked => { App.pick-download-dir(); }
+                                        }
+
+                                        Chip {
+                                            text: "Klasörü aç";
+                                            chip-height: 30px;
+                                            clicked => { App.open-download-dir(); }
+                                        }
+
+                                        if App.download-dir-custom: Chip {
+                                            text: "Varsayılana dön";
+                                            chip-height: 30px;
+                                            clicked => { App.reset-download-dir(); }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "İndirmeler, ses kalitesi ayarından bağımsız olarak her zaman en yüksek kalitede yapılır (Premium hesapta 256 kbps). Başlık, sanatçı, albüm ve kapak dosyaya yazılır; internet yokken \"İndirilenler\" sayfasından çalınır.";
+                                        font-size: 11.5px;
+                                        color: Theme.ink-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
                                 ToggleRow {
                                     label: "Dinamik sıra (Otomatik çalma)";
                                     checked: App.autoplay;

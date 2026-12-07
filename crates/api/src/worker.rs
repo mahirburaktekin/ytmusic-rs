@@ -115,7 +115,7 @@ pub fn spawn_workers(
                             break;
                         }
                     }
-                    Request::Stream { .. } => {
+                    Request::Stream { .. } | Request::DownloadStream { .. } => {
                         if stream_tx.send(env).is_err() {
                             break;
                         }

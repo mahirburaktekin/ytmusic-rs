@@ -656,6 +656,16 @@ impl YtMusic {
         self.streams.resolve_fresh(&self.http, video_id)
     }
 
+    /// Resolve the highest quality audio format available for `video_id`
+    /// (Premium 256 kbps AAC `itag 141` when the account gets it, else 128 kbps
+    /// `itag 140`), independent of the playback quality setting. Used for
+    /// offline downloads.
+    pub fn stream_for_download(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
+        let direct = |id: &str| crate::player::resolve_direct_best(&self.http, id);
+        let cookie = self.http.cookie_header();
+        self.streams.resolve_best(video_id, &direct, cookie.as_deref())
+    }
+
     /// Evict any cached stream url for `video_id` and resolve a fresh, verified one.
     pub fn stream_refresh(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
         self.stream_fresh(video_id)
@@ -769,6 +779,10 @@ impl YtMusic {
             }
             Q::StreamRefresh { video_id } => {
                 let info = self.stream_fresh(&video_id)?;
+                R::Stream { video_id, info }
+            }
+            Q::DownloadStream { video_id } => {
+                let info = self.stream_for_download(&video_id)?;
                 R::Stream { video_id, info }
             }
             Q::SetQuality(q) => {

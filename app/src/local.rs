@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use ytm_core::{AlbumRef, ArtistRef, Track};
+use ytm_core::{AlbumRef, ArtistRef, Thumbnail, Track};
 
 const AUDIO_EXTENSIONS: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus"];
 const MAX_SCAN_DEPTH: usize = 3;
@@ -41,28 +41,78 @@ pub fn downloads_dir(custom: Option<&str>) -> Option<PathBuf> {
     default_music_dir().map(|d| d.join("ytmusic-rs"))
 }
 
-/// Scans the user's Music directory and offline downloads directory (if
-/// distinct) recursively up to depth 3 for supported audio files.
+/// Scans the user's Music directory recursively up to depth 3 for supported
+/// audio files. The downloads directory is left out (it has its own
+/// "İndirilenler" page, see [`scan_downloads`]).
 pub fn scan_local_tracks(custom_dir: Option<&str>) -> Vec<Track> {
-    let mut roots = Vec::new();
-    if let Some(music) = default_music_dir() {
-        roots.push(music);
-    }
-    if let Some(dl) = downloads_dir(custom_dir) {
-        let same = roots.iter().any(|r| r == &dl);
-        if !same {
-            roots.push(dl);
-        }
-    }
-    scan_dirs(&roots)
+    let Some(music) = default_music_dir() else { return Vec::new() };
+    let skip = downloads_dir(custom_dir).map(|d| std::fs::canonicalize(&d).unwrap_or(d));
+    scan_dirs(&[music], skip.as_deref())
+        .into_iter()
+        .filter_map(|p| track_from_path(&p))
+        .collect()
 }
 
-fn scan_dirs(roots: &[PathBuf]) -> Vec<Track> {
+/// A downloaded file found on disk.
+#[derive(Clone, Debug)]
+pub struct Downloaded {
+    pub track: Track,
+    pub path: PathBuf,
+}
+
+/// Scans the downloads directory and reads each file's tags. Files we
+/// downloaded carry their YouTube video id, so the returned track uses it
+/// (likes, lyrics and radio keep working online, and playback is served from
+/// the file); other files get a `file://` id.
+pub fn scan_downloads(custom_dir: Option<&str>) -> Vec<Downloaded> {
+    let Some(dir) = downloads_dir(custom_dir) else { return Vec::new() };
+    scan_dirs(&[dir], None)
+        .into_iter()
+        .filter_map(|path| {
+            let track = downloaded_track(&path)?;
+            Some(Downloaded { track, path })
+        })
+        .collect()
+}
+
+/// Track for one file, from its tags with the file name as fallback.
+pub fn downloaded_track(path: &Path) -> Option<Track> {
+    let mut track = track_from_path(path)?;
+    let Some(tags) = crate::tags::read(path) else { return Some(track) };
+    if !tags.title.trim().is_empty() {
+        track.title = tags.title.trim().to_owned();
+    }
+    if !tags.artist.trim().is_empty() {
+        track.artists = vec![ArtistRef { id: None, name: tags.artist.trim().to_owned() }];
+    }
+    if let Some(album) = tags.album.filter(|a| !a.trim().is_empty()) {
+        track.album = Some(AlbumRef { id: None, name: album });
+    }
+    track.duration_secs = tags.duration_secs.or(track.duration_secs);
+    if tags.has_cover {
+        track.thumbnails = vec![Thumbnail { url: cover_url(path), width: 544, height: 544 }];
+    } else if let Some(url) = tags.thumbnail_url {
+        track.thumbnails = vec![Thumbnail { url, width: 544, height: 544 }];
+    }
+    if let Some(id) = tags.video_id.filter(|id| !id.is_empty()) {
+        track.video_id = id;
+    }
+    Some(track)
+}
+
+/// Pseudo url the thumbnail loader resolves to a file's embedded cover.
+pub fn cover_url(path: &Path) -> String {
+    format!("{COVER_SCHEME}{}", path.display())
+}
+
+pub const COVER_SCHEME: &str = "cover://";
+
+fn scan_dirs(roots: &[PathBuf], skip: Option<&Path>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut files = Vec::new();
     for root in roots {
         if root.is_dir() {
-            walk_dir(root, 0, &mut seen, &mut files);
+            walk_dir(root, 0, skip, &mut seen, &mut files);
         }
     }
     files.sort_by(|a, b| {
@@ -77,12 +127,9 @@ fn scan_dirs(roots: &[PathBuf]) -> Vec<Track> {
         fa.cmp(&fb).then_with(|| a.cmp(b))
     });
     files
-        .into_iter()
-        .filter_map(|p| track_from_path(&p))
-        .collect()
 }
 
-fn walk_dir(dir: &Path, depth: usize, seen: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+fn walk_dir(dir: &Path, depth: usize, skip: Option<&Path>, seen: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
     if depth > MAX_SCAN_DEPTH {
         return;
     }
@@ -96,7 +143,11 @@ fn walk_dir(dir: &Path, depth: usize, seen: &mut HashSet<PathBuf>, out: &mut Vec
         let path = entry.path();
         if ft.is_dir() {
             if depth < MAX_SCAN_DEPTH {
-                walk_dir(&path, depth + 1, seen, out);
+                let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                if skip.is_some_and(|s| s == canonical) {
+                    continue;
+                }
+                walk_dir(&path, depth + 1, skip, seen, out);
             }
         } else if ft.is_file() && is_audio_file(&path) {
             let canonical = std::fs::canonicalize(&path).unwrap_or(path);
@@ -201,10 +252,16 @@ mod tests {
         std::fs::write(sub4.join("IgnoredDepth.ogg"), b"audio").unwrap();
 
         // Passing the same root twice verifies canonical-path deduplication.
-        let tracks = scan_dirs(&[root.clone(), root.clone()]);
+        let tracks: Vec<Track> = scan_dirs(&[root.clone(), root.clone()], None)
+            .iter()
+            .filter_map(|p| track_from_path(p))
+            .collect();
+        let skipped = scan_dirs(std::slice::from_ref(&root), Some(&std::fs::canonicalize(&sub1).unwrap()));
 
         let _ = std::fs::remove_dir_all(&root);
 
+        // Skipping AlbumA leaves only the root file.
+        assert_eq!(skipped.len(), 1);
         assert_eq!(tracks.len(), 3);
         let titles: Vec<&str> = tracks.iter().map(|t| t.title.as_str()).collect();
         // Sorted by filename: "Artist - Song.m4a", "DeepTrack.FLAC", "SoloTrack.mp3"

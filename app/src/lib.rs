@@ -11,6 +11,8 @@ mod bridge;
 mod controller;
 mod convert;
 mod download_mgr;
+mod remux;
+mod tags;
 mod local;
 mod media_controls;
 pub mod mock;
