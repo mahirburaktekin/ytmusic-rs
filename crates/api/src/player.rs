@@ -2,12 +2,13 @@
 //! with clients that return plain (unsigned) googlevideo urls. One HTTP
 //! request (~0.3 s) instead of a yt-dlp run (several seconds).
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::cmp::Reverse;
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use ytm_core::StreamInfo;
+use ytm_core::{StreamInfo, StreamQuality};
 
 use crate::client::{unix_now, Http};
 use crate::error::ApiError;
@@ -21,6 +22,25 @@ static PREFERRED_CLIENT: AtomicUsize = AtomicUsize::new(0);
 /// of them failed verification (e.g. HTTP 403 / bot check on this network).
 static DIRECT_COOLDOWN_UNTIL: AtomicU64 = AtomicU64::new(0);
 const DIRECT_COOLDOWN_SECS: u64 = 600;
+/// Preferred stream quality: `0 = Low`, `1 = Normal`, `2 = High`.
+static STREAM_QUALITY: AtomicU8 = AtomicU8::new(2);
+
+pub(crate) fn set_quality(q: StreamQuality) {
+    let v = match q {
+        StreamQuality::Low => 0,
+        StreamQuality::Normal => 1,
+        StreamQuality::High => 2,
+    };
+    STREAM_QUALITY.store(v, Ordering::Relaxed);
+}
+
+pub(crate) fn current_quality() -> StreamQuality {
+    match STREAM_QUALITY.load(Ordering::Relaxed) {
+        0 => StreamQuality::Low,
+        1 => StreamQuality::Normal,
+        _ => StreamQuality::High,
+    }
+}
 
 /// An InnerTube client identity for `/player`.
 pub(crate) struct PlayerClient {
@@ -293,10 +313,18 @@ fn is_hls_url(url: &str) -> bool {
     url.contains(".m3u8") || url.contains("/manifest/hls")
 }
 
-/// Pick the best directly playable AAC (mp4a) audio format of a `/player` response.
-/// Prefers AAC-LC (`mp4a.40.2`), avoids HLS `.m3u8` URLs, and prefers the
-/// default/original audio track over dubbed tracks.
+/// Pick the best directly playable AAC (mp4a) audio format of a `/player` response
+/// matching [`current_quality`]. Prefers AAC-LC (`mp4a.40.2`), avoids HLS `.m3u8`
+/// URLs, and prefers the default/original audio track over dubbed tracks.
 pub fn parse_player_response(v: &Value) -> Result<StreamInfo, ApiError> {
+    parse_player_response_with_quality(v, current_quality())
+}
+
+/// Like [`parse_player_response`] with an explicit [`StreamQuality`] tier.
+pub fn parse_player_response_with_quality(
+    v: &Value,
+    quality: StreamQuality,
+) -> Result<StreamInfo, ApiError> {
     let status = v
         .pointer("/playabilityStatus/status")
         .and_then(Value::as_str)
@@ -316,24 +344,39 @@ pub fn parse_player_response(v: &Value) -> Result<StreamInfo, ApiError> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let best = formats
-        .iter()
-        .filter(|f| {
+    let candidates = formats.iter().filter(|f| {
+        let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+        let url = f.get("url").and_then(Value::as_str).unwrap_or("");
+        mime.starts_with("audio/mp4")
+            && mime.contains("mp4a")
+            && !url.is_empty()
+            && !is_hls_url(url)
+    });
+    let best = match quality {
+        StreamQuality::Low => candidates.max_by_key(|f| {
             let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
-            let url = f.get("url").and_then(Value::as_str).unwrap_or("");
-            mime.starts_with("audio/mp4")
-                && mime.contains("mp4a")
-                && !url.is_empty()
-                && !is_hls_url(url)
-        })
-        .max_by_key(|f| {
+            let is_aac_lc = mime.contains("mp4a.40.2");
+            let is_default = is_default_audio_track(f);
+            let bitrate = f.get("bitrate").and_then(Value::as_u64).unwrap_or(u64::MAX);
+            (is_default, bitrate <= 80_000, Reverse(bitrate), is_aac_lc)
+        }),
+        StreamQuality::Normal => candidates.max_by_key(|f| {
+            let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+            let is_aac_lc = mime.contains("mp4a.40.2");
+            let is_default = is_default_audio_track(f);
+            let bitrate = f.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
+            let dist = bitrate.abs_diff(128_000);
+            (is_aac_lc, is_default, Reverse(dist), bitrate)
+        }),
+        StreamQuality::High => candidates.max_by_key(|f| {
             let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
             let is_aac_lc = mime.contains("mp4a.40.2");
             let is_default = is_default_audio_track(f);
             let bitrate = f.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
             (is_aac_lc, is_default, bitrate)
-        })
-        .ok_or_else(|| ApiError::Parse("no direct AAC audio format".into()))?;
+        }),
+    }
+    .ok_or_else(|| ApiError::Parse("no direct AAC audio format".into()))?;
     let url = best["url"].as_str().unwrap_or_default().to_string();
     let expires_at = sd
         .get("expiresInSeconds")
@@ -500,5 +543,79 @@ mod tests {
         assert_eq!(single_probe_range(Some(1)), "bytes=0-0");
         assert_eq!(single_probe_range(Some(0)), "bytes=0-0");
         assert_eq!(single_probe_range(None), "bytes=0-0");
+    }
+
+    #[test]
+    fn selects_format_by_stream_quality() {
+        let v = json!({
+            "playabilityStatus": {"status": "OK"},
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "itag": 139,
+                        "url": "https://rr1.googlevideo.com/videoplayback?itag=139",
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"",
+                        "bitrate": 48000
+                    },
+                    {
+                        "itag": 140,
+                        "url": "https://rr1.googlevideo.com/videoplayback?itag=140",
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 129000
+                    },
+                    {
+                        "itag": 141,
+                        "url": "https://rr1.googlevideo.com/videoplayback?itag=141",
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 256000
+                    }
+                ]
+            }
+        });
+        assert_eq!(
+            parse_player_response_with_quality(&v, StreamQuality::Low)
+                .unwrap()
+                .bitrate,
+            48_000
+        );
+        assert_eq!(
+            parse_player_response_with_quality(&v, StreamQuality::Normal)
+                .unwrap()
+                .bitrate,
+            129_000
+        );
+        assert_eq!(
+            parse_player_response_with_quality(&v, StreamQuality::High)
+                .unwrap()
+                .bitrate,
+            256_000
+        );
+
+        // Low falls back to lowest available when nothing is <= 80_000 bps.
+        let v_no_low = json!({
+            "playabilityStatus": {"status": "OK"},
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "itag": 140,
+                        "url": "https://rr1.googlevideo.com/videoplayback?itag=140",
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 128000
+                    },
+                    {
+                        "itag": 141,
+                        "url": "https://rr1.googlevideo.com/videoplayback?itag=141",
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 256000
+                    }
+                ]
+            }
+        });
+        assert_eq!(
+            parse_player_response_with_quality(&v_no_low, StreamQuality::Low)
+                .unwrap()
+                .bitrate,
+            128_000
+        );
     }
 }

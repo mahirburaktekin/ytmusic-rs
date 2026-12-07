@@ -653,6 +653,12 @@ export component SettingsPopup inherits PopupWindow {
                                 }
 
                                 ToggleRow {
+                                    label: "Kapatınca tepsiye küçült";
+                                    checked: App.minimize-to-tray;
+                                    toggled => { App.toggle-minimize-to-tray(); }
+                                }
+
+                                ToggleRow {
                                     label: "Kısıtlı Mod";
                                     checked: App.restricted-mode;
                                     toggled => { App.toggle-restricted-mode(); }
@@ -723,6 +729,221 @@ export component SettingsPopup inherits PopupWindow {
                                     label: "Ses dengeleme";
                                     checked: App.loudness-norm;
                                     toggled => { App.toggle-loudness-norm(); }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Crossfade (Geçiş yumuşatma)";
+                                        font-size: 13px;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "Kapalı", secs: 0 },
+                                            { label: "2s", secs: 2 },
+                                            { label: "4s", secs: 4 },
+                                            { label: "6s", secs: 6 },
+                                            { label: "8s", secs: 8 },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.crossfade-secs == opt.secs;
+                                            clicked => { App.set-crossfade(opt.secs); }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text {
+                                            text: "Uyku zamanlayıcısı";
+                                            font-size: 13px;
+                                            color: Theme.ink-primary;
+                                            vertical-alignment: center;
+                                        }
+                                        if App.sleep-timer-text != "": Text {
+                                            text: App.sleep-timer-text;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: Theme.accent;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "Kapalı", val: 0 },
+                                            { label: "15 dk", val: 15 },
+                                            { label: "30 dk", val: 30 },
+                                            { label: "45 dk", val: 45 },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.sleep-timer-mode == opt.val;
+                                            clicked => { App.set-sleep-timer(opt.val); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "60 dk", val: 60 },
+                                            { label: "Şarkı sonu", val: -1 },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.sleep-timer-mode == opt.val;
+                                            clicked => { App.set-sleep-timer(opt.val); }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                VerticalLayout {
+                                    spacing: 10px;
+
+                                    ToggleRow {
+                                        label: "10-Bant Ekolayzer";
+                                        checked: App.eq-enabled;
+                                        toggled => { App.toggle-eq(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for p in [
+                                            { label: "Düz", key: "flat" },
+                                            { label: "Bas", key: "bass" },
+                                            { label: "Vokal", key: "vocal" },
+                                            { label: "Rock", key: "rock" },
+                                            { label: "Elektronik", key: "electronic" },
+                                        ]: Chip {
+                                            text: p.label;
+                                            chip-height: 26px;
+                                            active: App.eq-preset == p.key;
+                                            enabled: App.eq-enabled;
+                                            clicked => { App.select-eq-preset(p.key); }
+                                        }
+                                    }
+
+                                    // 10 compact interactive vertical EQ sliders (-12..+12 dB)
+                                    Rectangle {
+                                        height: 124px;
+                                        border-radius: 12px;
+                                        background: Theme.bg-rail;
+                                        border-width: 1px;
+                                        border-color: Theme.border-hairline;
+                                        opacity: App.eq-enabled ? 1.0 : 0.45;
+
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            padding-top: 8px;
+                                            padding-bottom: 6px;
+                                            spacing: 4px;
+
+                                            for freq[i] in ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]: VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 4px;
+                                                property <float> db: i < App.eq-bands.length ? clamp(App.eq-bands[i], -12.0, 12.0) : 0.0;
+                                                property <float> norm: (12.0 - db) / 24.0;
+
+                                                Text {
+                                                    text: (db > 0.4 ? "+" : "") + round(db);
+                                                    font-size: 9px;
+                                                    color: Theme.ink-muted;
+                                                    horizontal-alignment: center;
+                                                }
+
+                                                slider-area := Rectangle {
+                                                    vertical-stretch: 1;
+                                                    // Center 0dB hairline
+                                                    Rectangle {
+                                                        x: 4px;
+                                                        y: parent.height / 2;
+                                                        width: max(0px, parent.width - 8px);
+                                                        height: 1px;
+                                                        background: Theme.border-hover;
+                                                    }
+                                                    // Track rail
+                                                    Rectangle {
+                                                        x: (parent.width - 4px) / 2;
+                                                        y: 4px;
+                                                        width: 4px;
+                                                        height: max(0px, parent.height - 8px);
+                                                        border-radius: 2px;
+                                                        background: Theme.border-hover;
+                                                    }
+                                                    // Active fill from center
+                                                    Rectangle {
+                                                        property <length> track-h: max(0px, parent.height - 8px);
+                                                        property <length> mid-y: 4px + track-h / 2;
+                                                        property <length> val-y: 4px + track-h * norm;
+                                                        x: (parent.width - 4px) / 2;
+                                                        y: min(mid-y, val-y);
+                                                        width: 4px;
+                                                        height: abs(val-y - mid-y);
+                                                        border-radius: 2px;
+                                                        background: Theme.accent;
+                                                    }
+                                                    // Thumb
+                                                    Rectangle {
+                                                        property <length> track-h: max(0px, parent.height - 8px);
+                                                        x: (parent.width - 10px) / 2;
+                                                        y: 4px + track-h * norm - 5px;
+                                                        width: 10px;
+                                                        height: 10px;
+                                                        border-radius: 5px;
+                                                        background: eq-ta.has-hover || eq-ta.pressed ? Theme.accent : Theme.ink-primary;
+                                                    }
+
+                                                    eq-ta := TouchArea {
+                                                        mouse-cursor: App.eq-enabled ? pointer : default;
+                                                        pointer-event(ev) => {
+                                                            if App.eq-enabled && ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                                                App.set-eq-band(i, clamp(12.0 - 24.0 * ((self.mouse-y - 4px) / max(1px, self.height - 8px)), -12.0, 12.0));
+                                                            }
+                                                        }
+                                                        moved => {
+                                                            if App.eq-enabled && self.pressed {
+                                                                App.set-eq-band(i, clamp(12.0 - 24.0 * ((self.mouse-y - 4px) / max(1px, self.height - 8px)), -12.0, 12.0));
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: freq;
+                                                    font-size: 9.5px;
+                                                    color: Theme.ink-secondary;
+                                                    horizontal-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -853,6 +1074,41 @@ export component SettingsPopup inherits PopupWindow {
                                         }
                                     }
                                 }
+
+                                if App.update-version != "": Rectangle {
+                                    border-radius: 12px;
+                                    background: Theme.accent.with-alpha(Theme.night ? 0.14 : 0.12);
+                                    border-width: 1px;
+                                    border-color: Theme.accent.with-alpha(0.45);
+
+                                    VerticalLayout {
+                                        padding: 14px;
+                                        spacing: 10px;
+                                        Text {
+                                            text: "Yeni sürüm mevcut: " + App.update-version;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: Theme.ink-primary;
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+                                            Chip {
+                                                text: "İndir";
+                                                chip-height: 28px;
+                                                active: true;
+                                                clicked => { App.open-update-url(); }
+                                            }
+
+                                            Chip {
+                                                text: "Bağlantıyı kopyala";
+                                                chip-height: 28px;
+                                                clicked => { App.copy-update-url(); }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -961,3 +1217,113 @@ export component PlaylistPickerPopup inherits PopupWindow {
         }
     }
 }
+
+component StatsRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    height: 26px;
+    spacing: 12px;
+    Text {
+        width: 112px;
+        text: root.label;
+        font-size: 12px;
+        color: Theme.ink-muted;
+        vertical-alignment: center;
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.value != "" ? root.value : "—";
+        font-size: 12.5px;
+        font-weight: 500;
+        color: Theme.ink-primary;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+export component StatsPopup inherits PopupWindow {
+    width: 390px;
+    height: 292px;
+    close-policy: PopupClosePolicy.close-on-click-outside;
+
+    Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.border-hover;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #00000055;
+        clip: true;
+
+        VerticalLayout {
+            spacing: 0px;
+
+            // Header
+            Rectangle {
+                height: 46px;
+                background: Theme.bg-elevated;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 12px;
+                    alignment: space-between;
+                    Text {
+                        text: "Meraklısı için istatistikler";
+                        font-size: 14.5px;
+                        font-weight: 600;
+                        color: Theme.ink-primary;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        y: (parent.height - 28px) / 2;
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 8px;
+                        background: scta.has-hover ? Theme.hover : transparent;
+                        animate background { duration: 100ms; easing: ease-out; }
+                        Icon {
+                            commands: Icons.close;
+                            width: 14px;
+                            height: 14px;
+                            tint: scta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+                        }
+                        scta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.close(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    x: 0;
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border-hairline;
+                }
+            }
+
+            // Body
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.bg-panel;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 4px;
+                    alignment: start;
+
+                    StatsRow { label: "Video ID"; value: App.stats-video-id; }
+                    StatsRow { label: "Codec / MIME"; value: App.stats-codec; }
+                    StatsRow { label: "Bitrate"; value: App.stats-bitrate; }
+                    StatsRow { label: "Loudness (dB)"; value: App.stats-loudness; }
+                    StatsRow { label: "Dosya Boyutu"; value: App.stats-size; }
+                    StatsRow { label: "Tampon (%)"; value: App.stats-buffer; }
+                    StatsRow { label: "Ses Kalitesi"; value: App.stats-quality; }
+                }
+            }
+        }
+    }
+}
+

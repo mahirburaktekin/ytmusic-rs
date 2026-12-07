@@ -14,12 +14,12 @@ import { SearchView } from "search.slint";
 import { CollectionView, ArtistView, TrackListView, GridView, ShelvesView, InfoView } from "pages.slint";
 import { NowPlaying } from "now_playing.slint";
 import { PlayerBar } from "player_bar.slint";
-import { TitleBar, ResizeEdges, SettingsPopup, PlaylistPickerPopup } from "chrome.slint";
+import { TitleBar, ResizeEdges, SettingsPopup, PlaylistPickerPopup, StatsPopup } from "chrome.slint";
 
 export { Theme, App, Src }
 
 component MenuPopup inherits PopupWindow {
-    width: 224px;
+    width: 244px;
     height: App.menu-items.length * 38px + 12px;
     Rectangle {
         border-radius: 14px;
@@ -37,11 +37,21 @@ component MenuPopup inherits PopupWindow {
             border-radius: 9px;
             background: ta.has-hover ? Theme.hover : transparent;
             animate background { duration: 100ms; easing: ease-out; }
+            if item.icon != "": Icon {
+                x: 11px;
+                y: (parent.height - 15px) / 2;
+                width: 15px;
+                height: 15px;
+                commands: item.icon;
+                tint: ta.has-hover ? Theme.accent : Theme.ink-secondary;
+            }
             Text {
-                x: 12px;
-                text: item;
+                x: item.icon != "" ? 35px : 12px;
+                width: parent.width - (item.icon != "" ? 44px : 24px);
+                text: item.label;
                 font-size: 13px;
                 color: Theme.ink-primary;
+                overflow: elide;
                 vertical-alignment: center;
                 height: parent.height;
             }
@@ -77,6 +87,7 @@ export component AppWindow inherits Window {
     property <int> menu-tick: App.menu-tick;
     property <int> settings-tick: App.settings-tick;
     property <int> picker-tick: App.picker-tick;
+    property <int> stats-tick: App.stats-tick;
 
     changed view => {
         if view != 1 {
@@ -91,6 +102,9 @@ export component AppWindow inherits Window {
     }
     changed picker-tick => {
         playlist-picker.show();
+    }
+    changed stats-tick => {
+        stats-popup.show();
     }
     init => {
         keys.focus();
@@ -296,7 +310,7 @@ export component AppWindow inherits Window {
         }
 
         menu := MenuPopup {
-            x: max(8px, min(root.width - 232px, App.menu-x));
+            x: max(8px, min(root.width - 252px, App.menu-x));
             y: max(8px, min(root.height - root.top - self.height - 8px, App.menu-y - root.top));
         }
 
@@ -306,6 +320,11 @@ export component AppWindow inherits Window {
         }
 
         playlist-picker := PlaylistPickerPopup {
+            x: (root.width - self.width) / 2;
+            y: (root.height - root.top - self.height) / 2;
+        }
+
+        stats-popup := StatsPopup {
             x: (root.width - self.width) / 2;
             y: (root.height - root.top - self.height) / 2;
         }

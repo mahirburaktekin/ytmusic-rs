@@ -101,11 +101,11 @@ export component PlayerBar inherits Rectangle {
         padding-bottom: 4px;
         spacing: 20px;
 
-        // ---- Left zone (~240px): mini cover + track info + like heart
+        // ---- Left zone (~272px): mini cover + track info + like heart + menu
         HorizontalLayout {
-            width: 240px;
+            width: 272px;
             horizontal-stretch: 0;
-            spacing: 12px;
+            spacing: 10px;
 
             Cover {
                 y: (parent.height - 48px) / 2;
@@ -188,6 +188,18 @@ export component PlayerBar inherits Rectangle {
                 tint: App.np-liked ? Theme.accent : Theme.ink-secondary;
                 clicked => {
                     App.toggle-like();
+                }
+            }
+
+            if App.has-track: IconButton {
+                y: (parent.height - 32px) / 2;
+                width: 30px;
+                height: 32px;
+                icon: Icons.more;
+                icon-size: 16px;
+                tint: Theme.ink-secondary;
+                clicked => {
+                    App.open-current-menu(self.absolute-position.x, self.absolute-position.y - 260px);
                 }
             }
         }
@@ -358,11 +370,48 @@ export component PlayerBar inherits Rectangle {
             }
         }
 
-        // ---- Right zone (~196px): mute + slim volume bar + right panel toggle
+        // ---- Right zone: optional sleep timer pill + mute + slim volume bar + right panel toggle
         HorizontalLayout {
-            width: 196px;
             horizontal-stretch: 0;
             spacing: 8px;
+
+            if App.sleep-timer-text != "": Rectangle {
+                y: (parent.height - 26px) / 2;
+                height: 26px;
+                width: sl-lay.preferred-width;
+                border-radius: 13px;
+                background: Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14);
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.40);
+
+                sl-lay := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 9px;
+                    spacing: 4px;
+                    alignment: center;
+                    Icon {
+                        y: (parent.height - 12px) / 2;
+                        commands: Icons.moon;
+                        width: 12px;
+                        height: 12px;
+                        tint: Theme.accent;
+                    }
+                    Text {
+                        text: App.sleep-timer-text;
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        App.set-sleep-timer(0);
+                    }
+                }
+            }
 
             IconButton {
                 y: (parent.height - 32px) / 2;
@@ -379,7 +428,7 @@ export component PlayerBar inherits Rectangle {
             // Sleek slim inline volume scrubber
             vtrack := Rectangle {
                 y: (parent.height - 24px) / 2;
-                horizontal-stretch: 1;
+                width: 96px;
                 height: 24px;
                 property <float> value: App.muted ? 0 : App.volume;
 

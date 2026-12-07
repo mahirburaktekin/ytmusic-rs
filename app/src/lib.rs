@@ -10,9 +10,14 @@ pub use config::init_log;
 mod bridge;
 mod controller;
 mod convert;
+mod download_mgr;
+mod local;
+mod media_controls;
 pub mod mock;
 pub mod real;
 mod thumbs;
+mod tray;
+mod updater;
 mod window;
 
 use slint::ComponentHandle;
@@ -37,6 +42,24 @@ pub fn run_ui(backend: Backend) -> Result<(), slint::PlatformError> {
     window::install(&ui);
     thumbs::init(ui.window().scale_factor());
     controller::install(&ui, req_tx.clone(), player_tx.clone());
+    let ui_weak = ui.as_weak();
+    let _tray = tray::TrayBridge::new(include_bytes!("../assets/icon.png"), move |action| {
+        let w = ui_weak.clone();
+        let _ = slint::invoke_from_event_loop(move || match action {
+            tray::TrayAction::Show => {
+                if let Some(ui) = w.upgrade() {
+                    window::show_window(&ui);
+                }
+            }
+            tray::TrayAction::PlayPause => controller::dispatch(|c| c.on_tray_play_pause()),
+            tray::TrayAction::Next => controller::dispatch(|c| c.on_tray_next()),
+            tray::TrayAction::Previous => controller::dispatch(|c| c.on_tray_previous()),
+            tray::TrayAction::Quit => {
+                controller::save_session_now();
+                let _ = slint::quit_event_loop();
+            }
+        });
+    });
     bridge::spawn(resp_rx, player_rx);
     let result = ui.run();
     controller::save_session_now();

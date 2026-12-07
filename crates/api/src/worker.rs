@@ -91,6 +91,18 @@ pub fn spawn_workers(
                             break;
                         }
                     }
+                    Request::SetQuality(q) => {
+                        api.set_quality(*q);
+                        if tx
+                            .send(Envelope {
+                                id: env.id,
+                                body: Response::Done { created_id: None },
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
                     Request::Stream { .. } | Request::StreamRefresh { .. } => {
                         if stream_tx.send(env).is_err() {
                             break;
@@ -167,6 +179,16 @@ mod tests {
         let resp = rrx.recv().unwrap();
         assert_eq!(resp.id, 9);
         assert!(matches!(resp.body, Response::Error { .. }));
+
+        // SetQuality is answered immediately on the router thread.
+        qtx.send(Envelope {
+            id: 10,
+            body: Request::SetQuality(ytm_core::StreamQuality::High),
+        })
+        .unwrap();
+        let resp = rrx.recv().unwrap();
+        assert_eq!(resp.id, 10);
+        assert_eq!(resp.body, Response::Done { created_id: None });
 
         drop(qtx);
         for h in handles {

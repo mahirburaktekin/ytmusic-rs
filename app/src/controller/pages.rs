@@ -15,6 +15,8 @@ impl Controller {
         self.with_app(|a| {
             a.set_page(PageHeader { kicker: kicker.to_uppercase().into(), cover: 8, ..Default::default() });
             a.set_page_owned(false);
+            a.set_page_saved(false);
+            a.set_page_can_save(false);
             a.set_artist_subscribed(false);
             a.set_page_tracks(empty);
             a.set_page_sections(ModelRc::default());
@@ -192,6 +194,9 @@ impl Controller {
             .map(|t| t.video_id.clone())
             .collect();
         for id in ids {
+            if id.starts_with("file://") {
+                continue;
+            }
             if self.stream_inflight.len() >= 3 {
                 break;
             }
@@ -231,10 +236,20 @@ impl Controller {
                     &al.thumbnails,
                 );
                 self.set_label(&al.title);
+                let can_save = al.audio_playlist_id.is_some();
+                let saved = al
+                    .audio_playlist_id
+                    .as_deref()
+                    .is_some_and(|pid| self.user_playlists.iter().any(|u| u.id == pid));
                 self.page.shuffle_id = al.audio_playlist_id.clone();
+                self.page.saved = saved;
                 let m = self.track_model(S_PAGE_TRACKS, &al.tracks);
                 self.page.tracks = al.tracks;
-                self.with_app(|a| a.set_page_tracks(m));
+                self.with_app(|a| {
+                    a.set_page_can_save(can_save);
+                    a.set_page_saved(saved);
+                    a.set_page_tracks(m);
+                });
                 self.prefetch_page_tracks(3);
             }
             Response::Playlist(p) => {
@@ -278,13 +293,17 @@ impl Controller {
                         &p.thumbnails,
                     );
                     self.set_label(&p.title);
+                    let saved = !p.owned && self.user_playlists.iter().any(|u| u.id == p.id);
                     self.page.playlist_id = Some(p.id.clone());
                     self.page.owned = p.owned;
+                    self.page.saved = saved;
                     self.page.continuation = p.continuation;
                     let m = self.track_model(S_PAGE_TRACKS, &p.tracks);
                     self.page.tracks = p.tracks;
                     self.with_app(|a| {
                         a.set_page_owned(p.owned);
+                        a.set_page_can_save(!p.owned);
+                        a.set_page_saved(saved);
                         a.set_page_tracks(m);
                     });
                 }
@@ -500,6 +519,43 @@ impl Controller {
         }
         let Some(playlist_id) = self.page.playlist_id.clone() else { return };
         self.send(Request::DeletePlaylist { playlist_id }, Pending::DeletePlaylist);
+    }
+
+    pub(super) fn rename_playlist(&mut self, title: String) {
+        let title = title.trim().to_string();
+        if title.is_empty() || !self.page.owned {
+            return;
+        }
+        let Some(playlist_id) = self.page.playlist_id.clone() else { return };
+        if let Some(ui) = self.ui.upgrade() {
+            let a = ui.global::<App>();
+            let mut h = a.get_page();
+            h.title = title.as_str().into();
+            a.set_page(h);
+        }
+        self.set_label(&title);
+        self.send(Request::RenamePlaylist { playlist_id, title }, Pending::RenamePlaylist);
+    }
+
+    pub(super) fn toggle_save_playlist(&mut self) {
+        if !self.signed_in {
+            self.toast("Kitaplığa kaydetmek için Google hesabınla giriş yap");
+            return;
+        }
+        let target_id = self
+            .page
+            .playlist_id
+            .clone()
+            .or_else(|| self.page.shuffle_id.clone());
+        let Some(playlist_id) = target_id else { return };
+        let prev = self.page.saved;
+        let next = !prev;
+        self.page.saved = next;
+        self.with_app(|a| a.set_page_saved(next));
+        self.send(
+            Request::SavePlaylist { playlist_id, save: next },
+            Pending::SavePlaylist { prev },
+        );
     }
 
     pub(super) fn open_playlist_picker(&mut self, video_id: String) {

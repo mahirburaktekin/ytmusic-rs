@@ -10,13 +10,23 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use ytm_core::StreamInfo;
+use ytm_core::{StreamInfo, StreamQuality};
 
 use crate::client::unix_now;
 use crate::error::ApiError;
 
 /// Format selector: direct HTTP(S) AAC-LC in M4A, avoiding HLS manifests and WebM/Opus.
 pub const FORMAT: &str = "bestaudio[ext=m4a][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[acodec^=mp4a.40.2][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[ext=m4a]";
+
+/// `yt-dlp` format selector for a given [`StreamQuality`] tier.
+pub fn format_for_quality(q: StreamQuality) -> &'static str {
+    match q {
+        StreamQuality::Low => "bestaudio[abr<=80][ext=m4a]/bestaudio[ext=m4a]",
+        StreamQuality::Normal => "bestaudio[abr<=140][ext=m4a]/bestaudio[ext=m4a]",
+        StreamQuality::High => FORMAT,
+    }
+}
+
 /// Urls are dropped from the cache this many seconds before they expire.
 const EXPIRY_MARGIN: u64 = 120;
 /// Hard timeout for a single `yt-dlp` fallback invocation.
@@ -250,10 +260,11 @@ impl WarmProcess {
         let cache_arg = cache_dir
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let fmt = format_for_quality(crate::player::current_quality());
         for (exe, prefix) in candidates {
             let mut cmd = crate::auth::hidden_command(Path::new(exe));
             cmd.args(*prefix)
-                .args(["-u", "-c", WARM_YTDLP_SCRIPT, FORMAT, &cache_arg])
+                .args(["-u", "-c", WARM_YTDLP_SCRIPT, fmt, &cache_arg])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
@@ -369,6 +380,28 @@ impl StreamResolver {
             if let Some(path) = &self.disk {
                 if let Ok(bytes) = serde_json::to_vec(&*cache) {
                     let _ = std::fs::write(path, bytes);
+                }
+            }
+        }
+    }
+
+    /// Clear all cached stream urls (in-memory & disk) and reset warm yt-dlp workers
+    /// so subsequent tracks resolve with the newly selected quality.
+    pub(crate) fn clear_cache(&self) {
+        if let Ok(mut cache) = self.cache.lock() {
+            if !cache.is_empty() {
+                cache.clear();
+                if let Some(path) = &self.disk {
+                    if let Ok(bytes) = serde_json::to_vec(&*cache) {
+                        let _ = std::fs::write(path, bytes);
+                    }
+                }
+            }
+        }
+        for slot in &self.warm {
+            if let Ok(mut guard) = slot.lock() {
+                if matches!(*guard, WarmState::Ready(_)) {
+                    *guard = WarmState::Uninitialized;
                 }
             }
         }
@@ -529,7 +562,7 @@ impl StreamResolver {
             "10",
             "-J",
             "-f",
-            FORMAT,
+            format_for_quality(crate::player::current_quality()),
         ]);
         if let Some(cache_dir) = self.disk.as_ref().and_then(|p| p.parent()) {
             cmd.arg("--cache-dir").arg(cache_dir.join("yt-dlp-cache"));
@@ -724,5 +757,29 @@ mod tests {
             r.resolve("dQw4w9WgXcQ", Some(&first)).unwrap().url,
             "https://x/new?expire=9999999999"
         );
+    }
+
+    #[test]
+    fn quality_format_and_clear_cache() {
+        assert_eq!(
+            format_for_quality(StreamQuality::Low),
+            "bestaudio[abr<=80][ext=m4a]/bestaudio[ext=m4a]"
+        );
+        assert_eq!(
+            format_for_quality(StreamQuality::Normal),
+            "bestaudio[abr<=140][ext=m4a]/bestaudio[ext=m4a]"
+        );
+        assert_eq!(format_for_quality(StreamQuality::High), FORMAT);
+
+        let r = StreamResolver::new(None);
+        let fresh = StreamInfo {
+            url: "https://x/u?expire=9999999999".into(),
+            expires_at: Some(unix_now() + 3600),
+            ..Default::default()
+        };
+        r.store("vid1", &fresh);
+        assert!(r.cached("vid1").is_some());
+        r.clear_cache();
+        assert!(r.cached("vid1").is_none());
     }
 }

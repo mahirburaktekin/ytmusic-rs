@@ -176,15 +176,34 @@ impl Controller {
                 self.set_label(&title);
             }
             Route::Local => {
-                self.with_app(|a| {
-                    a.set_list_title("Yerel dosyalar".into());
-                    a.set_empty_text(
-                        "Bilgisayarındaki müzik dosyaları burada listelenecek.\nBu özellik henüz hazır değil."
+                let tracks = crate::local::scan_local_tracks(self.prefs.local_dir.as_deref());
+                if tracks.is_empty() {
+                    let hint = crate::local::downloads_dir(self.prefs.local_dir.as_deref())
+                        .map(|d| format!("\nİndirilenler klasörü: {}", d.display()))
+                        .unwrap_or_default();
+                    self.with_app(|a| {
+                        a.set_list_title("Yerel dosyalar".into());
+                        a.set_empty_text(
+                            format!(
+                                "Müzik klasöründe veya indirilenlerde ses dosyası bulunamadı.\nDesteklenen biçimler: mp3, m4a, flac, wav, ogg, opus{hint}"
+                            )
                             .into(),
-                    );
-                    a.set_empty_cta(false);
-                });
-                view(self, V_INFO);
+                        );
+                        a.set_empty_cta(false);
+                    });
+                    view(self, V_INFO);
+                } else {
+                    self.clear_page("");
+                    let n = tracks.len();
+                    let m = self.track_model(super::S_PAGE_TRACKS, &tracks);
+                    self.page.tracks = tracks;
+                    self.with_app(|a| {
+                        a.set_list_title("Yerel dosyalar".into());
+                        a.set_list_subtitle(format!("{n} yerel dosya").into());
+                        a.set_page_tracks(m);
+                    });
+                    view(self, V_LIST);
+                }
                 self.set_label("Yerel dosyalar");
             }
         }

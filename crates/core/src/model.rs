@@ -258,6 +258,15 @@ pub struct WatchPlaylist {
     pub continuation: Option<String>,
 }
 
+/// Preferred audio stream bitrate tier.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StreamQuality {
+    Low,
+    Normal,
+    #[default]
+    High,
+}
+
 /// A resolved, directly playable audio stream.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StreamInfo {

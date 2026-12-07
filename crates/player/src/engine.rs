@@ -18,6 +18,7 @@ use ytm_core::{PlaybackState, PlayerCommand, PlayerEvent};
 use crate::buffer::{BufferReader, Interrupt, SharedBuffer};
 use crate::decoder::{self, Chunk, DecCtl, DecEvent, OpenFn, PcmSource, TrackShared};
 use crate::download::{self, DownloadEvent};
+use crate::eq::EqState;
 use crate::output::{AudioOut, OutputFactory};
 use crate::waveform;
 use crate::PlayerConfig;
@@ -120,6 +121,8 @@ pub(crate) struct Engine {
     track_norm: f32,
     loudness_enabled: bool,
     gain: Arc<AtomicU32>,
+    eq: Arc<EqState>,
+    crossfade_secs: u8,
     next_id: u64,
     idle_since: Option<Instant>,
 }
@@ -167,6 +170,8 @@ impl Engine {
             track_norm: 1.0,
             loudness_enabled: true,
             gain: Arc::new(AtomicU32::new(1f32.to_bits())),
+            eq: Arc::new(EqState::new()),
+            crossfade_secs: 0,
             next_id: 1,
             idle_since: None,
         }
@@ -319,6 +324,12 @@ impl Engine {
             PlayerCommand::SetLoudnessNorm(enabled) => {
                 self.loudness_enabled = enabled;
                 self.update_gain();
+            }
+            PlayerCommand::SetEq { enabled, bands_db } => {
+                self.eq.set(enabled, bands_db);
+            }
+            PlayerCommand::SetCrossfade(secs) => {
+                self.crossfade_secs = secs.min(8);
             }
             PlayerCommand::Shutdown => {}
         }
@@ -520,7 +531,9 @@ impl Engine {
                 Err(e) => return self.output_failed(e),
             }
         }
-        let src = PcmSource::new(c.shared.clone(), c.chunks.clone(), rate, channels);
+        let src = PcmSource::new(c.shared.clone(), c.chunks.clone(), rate, channels)
+            .with_eq(self.eq.clone())
+            .with_crossfade(self.crossfade_secs, c.duration);
         let out = self.out.as_mut().expect("output");
         match out.attach(src) {
             Ok(()) => {
@@ -1055,5 +1068,50 @@ mod tests {
 
         engine.unload();
         std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn crossfade_and_eq_commands_play_cleanly() {
+        let path = temp_wav("crossfade", 1.0);
+        let h = Harness::new(PlayerConfig::default(), NullOut::factory(0.0));
+        // Values above 8 are clamped cleanly; EQ can be toggled before & during playback.
+        h.send(PlayerCommand::SetCrossfade(12));
+        h.send(PlayerCommand::SetCrossfade(2));
+        h.send(PlayerCommand::SetEq {
+            enabled: true,
+            bands_db: [3.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0],
+        });
+        let _ = h.load(&path, true);
+        let ev = h.until(T, |e| *e == PlayerEvent::Ended);
+        assert!(ev.contains(&PlayerEvent::State(PlaybackState::Playing)));
+        assert!(!ev.iter().any(|e| matches!(e, PlayerEvent::Error(_))));
+        h.send(PlayerCommand::SetCrossfade(0));
+        h.send(PlayerCommand::SetEq { enabled: false, bands_db: [0.0; 10] });
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn crossfade_envelope_fades_in_and_out() {
+        let shared = TrackShared::new(Arc::new(AtomicU32::new(1.0f32.to_bits())), || {});
+        shared.paused.store(false, Ordering::Relaxed);
+        let (tx, rx) = unbounded();
+        // 4 seconds at 100 Hz mono = 400 frames of constant 1.0.
+        tx.send(Chunk::Pcm {
+            gen: 0,
+            start_frame: 0,
+            samples: vec![1.0; 400],
+        })
+        .unwrap();
+        let mut src = PcmSource::new(shared, rx, 100, 1)
+            .with_crossfade(1, Some(Duration::from_secs(4)));
+        let mut out = vec![0.0; 400];
+        assert_eq!(src.fill(&mut out), 400);
+        // Frame 0 starts at 0.0, ramps up through frame 50, full gain at middle (frame 200),
+        // ramps down through frame 350 toward 0.0 at frame 399.
+        assert!(out[0].abs() < 1e-4, "expected fade-in start ~0, got {}", out[0]);
+        assert!(out[50] > 0.5 && out[50] < 0.9, "expected mid fade-in, got {}", out[50]);
+        assert!((out[200] - 1.0).abs() < 1e-4, "expected unity middle, got {}", out[200]);
+        assert!(out[350] > 0.5 && out[350] < 0.9, "expected mid fade-out, got {}", out[350]);
+        assert!(out[399] < 0.05, "expected fade-out end ~0, got {}", out[399]);
     }
 }

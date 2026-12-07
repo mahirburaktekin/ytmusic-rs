@@ -30,6 +30,7 @@ use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
 
 use crate::buffer::{is_interrupted, Interrupt};
+use crate::eq::{EqProcessor, EqState};
 
 /// Capacity of the PCM chunk channel (one chunk = one codec packet, ~23 ms
 /// for AAC at 44.1 kHz), i.e. ~1.5 s of audio for jitter resilience.
@@ -498,22 +499,72 @@ pub struct PcmSource {
     cur_start: u64,
     /// Remaining zero samples to finish a silent frame.
     silence: u16,
+    eq: EqProcessor,
+    /// Fade-in / fade-out length in frames (`0` disables crossfade envelope).
+    fade_frames: u64,
+    /// Total track length in frames when container duration is known.
+    total_frames: Option<u64>,
 }
 
 impl PcmSource {
     pub fn new(shared: Arc<TrackShared>, rx: Receiver<Chunk>, rate: u32, channels: u16) -> Self {
+        let rate_nz = NonZero::new(rate.max(1)).unwrap();
         Self {
             shared,
             rx,
             alive: Arc::new(AtomicBool::new(true)),
             channels: NonZero::new(channels.max(1)).unwrap(),
-            rate: NonZero::new(rate.max(1)).unwrap(),
+            rate: rate_nz,
             cur: Vec::new(),
             idx: 0,
             cur_gen: 0,
             cur_start: 0,
             silence: 0,
+            eq: EqProcessor::new(Arc::new(EqState::new()), rate_nz.get()),
+            fade_frames: 0,
+            total_frames: None,
         }
+    }
+
+    /// Attach a shared lock-free equalizer state to this source.
+    pub fn with_eq(mut self, eq: Arc<EqState>) -> Self {
+        self.eq = EqProcessor::new(eq, self.rate.get());
+        self
+    }
+
+    /// Configure smooth fade-in (at track start) and fade-out (near track end,
+    /// when `duration` is known) in seconds (`0..=8`).
+    pub fn with_crossfade(mut self, crossfade_secs: u8, duration: Option<Duration>) -> Self {
+        let secs = crossfade_secs.min(8) as u64;
+        let rate = self.rate.get() as u64;
+        let total = duration.map(|d| (d.as_secs_f64() * rate as f64).round() as u64);
+        let mut fade = secs.saturating_mul(rate);
+        if let Some(t) = total {
+            fade = fade.min(t / 2);
+        }
+        self.fade_frames = fade;
+        self.total_frames = total;
+        self
+    }
+
+    #[inline]
+    fn crossfade_gain(&self, frame: u64) -> f32 {
+        if self.fade_frames == 0 {
+            return 1.0;
+        }
+        let mut fade = 1.0f32;
+        if frame < self.fade_frames {
+            let t = frame as f32 / self.fade_frames as f32;
+            fade *= (t * std::f32::consts::FRAC_PI_2).sin();
+        }
+        if let Some(total) = self.total_frames {
+            let rem = total.saturating_sub(frame);
+            if rem < self.fade_frames {
+                let t = rem as f32 / self.fade_frames as f32;
+                fade *= (t * std::f32::consts::FRAC_PI_2).sin();
+            }
+        }
+        fade
     }
 
     /// Flag that ends this source (returns `None`) when cleared.
@@ -575,6 +626,7 @@ impl Iterator for PcmSource {
             if self.cur_gen != gen {
                 self.cur.clear();
                 self.idx = 0;
+                self.eq.reset();
             }
             if self.shared.paused.load(Ordering::Relaxed) {
                 return self.silent();
@@ -599,8 +651,12 @@ impl Iterator for PcmSource {
                 }
             }
         }
+        let ch_idx = self.idx % ch;
+        let frame = self.cur_start + (self.idx / ch) as u64;
         let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
-        let v = self.cur[self.idx] * gain;
+        let fade = self.crossfade_gain(frame);
+        let eqed = self.eq.process_sample(ch_idx, self.cur[self.idx]);
+        let v = eqed * gain * fade;
         self.idx += 1;
         if self.idx.is_multiple_of(ch) {
             self.shared

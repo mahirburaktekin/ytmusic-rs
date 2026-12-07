@@ -53,12 +53,16 @@ pub enum Request {
     AddToPlaylist { playlist_id: String, video_ids: Vec<String> },
     RemoveFromPlaylist { playlist_id: String, tracks: Vec<Track> },
     DeletePlaylist { playlist_id: String },
+    RenamePlaylist { playlist_id: String, title: String },
+    SavePlaylist { playlist_id: String, save: bool },
     Subscribe { channel_id: String, subscribe: bool },
     // --- playback ---
     /// Resolve a playable audio url for a track (uses cache when fresh).
     Stream { video_id: String },
     /// Evict any cached url for `video_id` and resolve a fresh one.
     StreamRefresh { video_id: String },
+    /// Select the preferred audio stream quality and clear cached stream urls.
+    SetQuality(StreamQuality),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +128,10 @@ pub enum PlayerCommand {
     SetVolume(f32),
     /// Enable or disable per-track loudness normalization.
     SetLoudnessNorm(bool),
+    /// Configure the 10-band equalizer (`bands_db` clamped to `-12.0..=12.0`).
+    SetEq { enabled: bool, bands_db: [f32; 10] },
+    /// Set track transition fade duration in seconds (`0..=8`, `0` disables).
+    SetCrossfade(u8),
     Shutdown,
 }
 

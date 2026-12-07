@@ -21,6 +21,13 @@ impl Controller {
         if tab == 0 {
             return;
         }
+        if id.starts_with("file://") {
+            self.with_app(|a| {
+                a.set_lyrics_note("Yerel dosyalar için sözler kullanılamaz.".into());
+                a.set_related_note("Yerel dosyalar için ilgili içerik kullanılamaz.".into());
+            });
+            return;
+        }
         let Some(meta) = self.watch_meta.get(&id).cloned() else {
             // Check !radio_inflight BEFORE inserting into meta_inflight so we don't
             // poison meta_inflight when radio is still in-flight.

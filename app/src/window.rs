@@ -117,7 +117,55 @@ pub fn install(ui: &AppWindow) {
         }
     });
 
-    a.on_win_close(|| {
+    let w = ui.as_weak();
+    a.on_win_close(move || {
+        if let Some(ui) = w.upgrade() {
+            if ui.global::<App>().get_minimize_to_tray() {
+                #[cfg(target_os = "windows")]
+                {
+                    ui.window().with_winit_window(|win: &winit::window::Window| {
+                        win.set_visible(false);
+                    });
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    ui.window().set_minimized(true);
+                }
+                return;
+            }
+        }
         let _ = slint::quit_event_loop();
     });
 }
+
+/// Extract the native Win32 `HWND` on Windows (returns `None` on other platforms).
+pub fn window_hwnd(ui: &AppWindow) -> Option<*mut std::ffi::c_void> {
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        ui.window()
+            .with_winit_window(|win: &winit::window::Window| {
+                win.window_handle().ok().and_then(|h| match h.as_raw() {
+                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as *mut std::ffi::c_void),
+                    _ => None,
+                })
+            })
+            .flatten()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = ui;
+        None
+    }
+}
+
+/// Restore and focus the main window (e.g. from the system tray).
+pub fn show_window(ui: &AppWindow) {
+    ui.window().set_minimized(false);
+    ui.window().with_winit_window(|win: &winit::window::Window| {
+        win.set_visible(true);
+        win.set_minimized(false);
+        win.focus_window();
+    });
+}
+

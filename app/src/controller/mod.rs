@@ -172,6 +172,8 @@ pub(super) enum Pending {
     Subscribe { channel_id: String, prev: bool },
     CreatePlaylist { added_track: bool },
     DeletePlaylist,
+    RenamePlaylist,
+    SavePlaylist { prev: bool },
     PickerPlaylists,
     SidebarPlaylists,
     AddToPlaylist { title: String },
@@ -187,6 +189,7 @@ pub(super) enum MenuAction {
     Dislike(Track),
     AddToPlaylist(Track),
     RemoveFromPlaylist { index: usize, track: Track },
+    Download(Track),
     CopyLink(String),
     GoArtist(String),
     GoAlbum(String),
@@ -194,6 +197,9 @@ pub(super) enum MenuAction {
     QueueMove(usize, usize),
     QueueMoveNext(usize),
     QueueRemove(usize),
+    ClearQueue,
+    ShowStats,
+    SleepTimer(i32),
 }
 
 #[derive(Default)]
@@ -219,6 +225,7 @@ pub(super) struct PageData {
     pub(super) artist_id: Option<String>,
     pub(super) artist_subscribed: bool,
     pub(super) owned: bool,
+    pub(super) saved: bool,
     pub(super) continuation: Option<String>,
     pub(super) loading_more: bool,
 }
@@ -238,6 +245,9 @@ pub struct Controller {
 
     // persisted preferences
     pub(super) prefs: crate::config::Prefs,
+
+    // OS media controls (SMTC on Windows, no-op elsewhere)
+    pub(super) media: crate::media_controls::MediaBridge,
 
     // auth
     pub(super) signed_in: bool,
@@ -275,6 +285,7 @@ pub struct Controller {
     pub(super) streams: HashMap<String, StreamInfo>,
     pub(super) stream_inflight: HashSet<String>,
     pub(super) want_play: Option<String>,
+    pub(super) pending_download: Option<Track>,
     pub(super) preloaded: HashSet<String>,
     pub(super) active_load_id: u64,
     pub(super) engine_load_id: u64,
@@ -289,6 +300,7 @@ pub struct Controller {
     pub(super) restored_seek: Option<Duration>,
     pub(super) position: Duration,
     pub(super) duration: Option<Duration>,
+    pub(super) last_buffered: f32,
     pub(super) volume: f32,
     pub(super) muted: bool,
     pub(super) watch_meta: HashMap<String, WatchMeta>,
@@ -307,6 +319,11 @@ pub struct Controller {
     pub(super) cover_rgb: Option<[f32; 3]>,
     pub(super) suggest_timer: Timer,
     toast_timer: Timer,
+    pub(super) sleep_timer: Timer,
+    pub(super) sleep_timer_end_of_track: bool,
+    pub(super) sleep_timer_remaining: u32,
+    pub(super) sleep_timer_mode: i32,
+    pub(super) update_url: String,
 }
 
 impl Controller {
@@ -318,6 +335,9 @@ impl Controller {
         queue.set_shuffle(prefs.shuffle);
         let autoplay = prefs.autoplay;
         let search_history = prefs.search_history.clone();
+        let media = crate::media_controls::MediaBridge::new(crate::window::window_hwnd(ui), |action| {
+            let _ = slint::invoke_from_event_loop(move || dispatch(move |c| c.on_media_action(action)));
+        });
         Controller {
             ui: ui.as_weak(),
             req_tx,
@@ -325,6 +345,7 @@ impl Controller {
             next_id: 1,
             pending: HashMap::new(),
             prefs,
+            media,
             signed_in: had_cookie,
             had_startup_cookie: had_cookie,
             gen: 0,
@@ -352,6 +373,7 @@ impl Controller {
             streams: HashMap::new(),
             stream_inflight: HashSet::new(),
             want_play: None,
+            pending_download: None,
             preloaded: HashSet::new(),
             active_load_id: 0,
             engine_load_id: 0,
@@ -366,6 +388,7 @@ impl Controller {
             restored_seek: None,
             position: Duration::ZERO,
             duration: None,
+            last_buffered: 0.0,
             volume: crate::config::load_volume(),
             muted: crate::config::load_muted(),
             watch_meta: HashMap::new(),
@@ -382,6 +405,11 @@ impl Controller {
             cover_rgb: None,
             suggest_timer: Timer::default(),
             toast_timer: Timer::default(),
+            sleep_timer: Timer::default(),
+            sleep_timer_end_of_track: false,
+            sleep_timer_remaining: 0,
+            sleep_timer_mode: 0,
+            update_url: String::new(),
         }
     }
 
@@ -444,7 +472,12 @@ impl Controller {
         let loudness_norm = self.prefs.loudness_norm;
         let remember_session = self.prefs.remember_session;
         let restricted_mode = self.prefs.restricted_mode;
+        let minimize_to_tray = self.prefs.minimize_to_tray;
         let audio_quality = self.prefs.audio_quality.clone();
+        let crossfade_secs = self.prefs.crossfade_secs;
+        let eq_enabled = self.prefs.eq_enabled;
+        let eq_preset = self.prefs.eq_preset.clone();
+        let eq_bands = self.prefs.eq_bands;
         let pause_search_history = self.prefs.pause_search_history;
         let shuffle = self.queue.is_shuffled();
         let repeat = match self.queue.repeat {
@@ -454,6 +487,7 @@ impl Controller {
         };
         let charts_country = self.prefs.charts_country.as_deref().unwrap_or("Global").to_string();
         let hist = strings(self.search_history.iter().map(String::as_str));
+        let eq_model = ModelRc::new(VecModel::from(eq_bands.to_vec()));
         self.with_app(|a| {
             a.set_volume(volume);
             a.set_muted(muted);
@@ -461,7 +495,12 @@ impl Controller {
             a.set_loudness_norm(loudness_norm);
             a.set_remember_session(remember_session);
             a.set_restricted_mode(restricted_mode);
-            a.set_audio_quality(audio_quality.into());
+            a.set_minimize_to_tray(minimize_to_tray);
+            a.set_audio_quality(audio_quality.as_str().into());
+            a.set_crossfade_secs(crossfade_secs as i32);
+            a.set_eq_enabled(eq_enabled);
+            a.set_eq_preset(eq_preset.into());
+            a.set_eq_bands(eq_model);
             a.set_pause_search_history(pause_search_history);
             a.set_shuffle(shuffle);
             a.set_repeat(repeat);
@@ -475,6 +514,22 @@ impl Controller {
         });
         self.player(PlayerCommand::SetVolume(if muted { 0.0 } else { volume }));
         self.player(PlayerCommand::SetLoudnessNorm(loudness_norm));
+        self.player(PlayerCommand::SetCrossfade(crossfade_secs));
+        self.player(PlayerCommand::SetEq { enabled: eq_enabled, bands_db: eq_bands });
+        self.send(Request::SetQuality(playback::stream_quality(&audio_quality)), Pending::Silent);
+        crate::updater::check_latest_async(|info| {
+            if let Some(info) = info {
+                let _ = slint::invoke_from_event_loop(move || {
+                    dispatch(move |c| {
+                        c.update_url = info.url.clone();
+                        c.with_app(|a| {
+                            a.set_update_version(info.version.into());
+                            a.set_update_url(info.url.into());
+                        });
+                    });
+                });
+            }
+        });
         if self.prefs.remember_session {
             if let Some(session) = crate::config::load_session() {
                 self.restore_session(session);
@@ -617,6 +672,11 @@ impl Controller {
                     }
                     self.toast(&friendly_error(message));
                 }
+                Pending::SavePlaylist { prev } => {
+                    self.page.saved = prev;
+                    self.with_app(|a| a.set_page_saved(prev));
+                    self.toast(&friendly_error(message));
+                }
                 Pending::PickerPlaylists => {
                     self.with_app(|a| a.set_picker_loading(false));
                     self.toast(&friendly_error(message));
@@ -730,6 +790,18 @@ impl Controller {
                 self.toast("Çalma listesi silindi");
                 self.back();
             }
+            (Pending::RenamePlaylist, Response::Done { .. }) => {
+                self.user_playlists.clear();
+                self.user_playlists_loaded = false;
+                self.fetch_sidebar_playlists();
+                self.toast("Çalma listesi adı güncellendi");
+            }
+            (Pending::SavePlaylist { prev }, Response::Done { .. }) => {
+                self.user_playlists.clear();
+                self.user_playlists_loaded = false;
+                self.fetch_sidebar_playlists();
+                self.toast(if !prev { "Kitaplığa kaydedildi" } else { "Kitaplıktan çıkarıldı" });
+            }
             (Pending::SidebarPlaylists, Response::Playlists(v)) => {
                 self.set_sidebar_playlists(&v);
                 self.user_playlists = v;
@@ -839,6 +911,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_play_track(|s, i| dispatch(move |c| c.play_track(s, i)));
     a.on_prefetch_track(|s, i| dispatch(move |c| c.prefetch_track(s, i)));
     a.on_track_menu(|s, i, x, y| dispatch(move |c| c.track_menu(s, i, x, y)));
+    a.on_open_current_menu(|x, y| dispatch(move |c| c.open_current_menu(x, y)));
     a.on_menu_action(|i| dispatch(move |c| c.menu_action(i)));
     a.on_open_card(|s, r, i| dispatch(move |c| c.open_card(s, r, i)));
     a.on_see_all(|s, r| dispatch(move |c| c.see_all(s, r)));
@@ -849,6 +922,8 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_load_more(|| dispatch(|c| c.load_more()));
     a.on_create_playlist(|t| dispatch(move |c| c.create_playlist(t.into())));
     a.on_delete_playlist(|| dispatch(|c| c.delete_playlist()));
+    a.on_rename_playlist(|t| dispatch(move |c| c.rename_playlist(t.into())));
+    a.on_toggle_save_playlist(|| dispatch(|c| c.toggle_save_playlist()));
     a.on_pick_playlist(|i| dispatch(move |c| c.pick_playlist(i)));
     a.on_create_and_add_playlist(|t| dispatch(move |c| c.create_and_add_playlist(t.into())));
     a.on_add_current_to_playlist(|| dispatch(|c| c.add_current_to_playlist()));
@@ -874,6 +949,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_open_current_album(|| dispatch(|c| c.open_current_album()));
     a.on_select_np_tab(|i| dispatch(move |c| c.select_np_tab(i)));
     a.on_play_queue(|i| dispatch(move |c| c.play_queue(i)));
+    a.on_move_queue_item(|from, to| dispatch(move |c| c.move_queue_item(from, to)));
     a.on_clear_queue(|| dispatch(|c| c.clear_queue()));
     a.on_want_art(|s, i| dispatch(move |c| c.want_art(s, i)));
     a.on_toggle_night(|| dispatch(|c| c.toggle_night()));
@@ -881,9 +957,17 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_toggle_loudness_norm(|| dispatch(|c| c.toggle_loudness_norm()));
     a.on_toggle_remember_session(|| dispatch(|c| c.toggle_remember_session()));
     a.on_toggle_restricted_mode(|| dispatch(|c| c.toggle_restricted_mode()));
+    a.on_toggle_minimize_to_tray(|| dispatch(|c| c.toggle_minimize_to_tray()));
     a.on_set_audio_quality(|q| dispatch(move |c| c.set_audio_quality(q.into())));
+    a.on_set_crossfade(|s| dispatch(move |c| c.set_crossfade(s)));
+    a.on_toggle_eq(|| dispatch(|c| c.toggle_eq()));
+    a.on_select_eq_preset(|p| dispatch(move |c| c.select_eq_preset(p.into())));
+    a.on_set_eq_band(|i, db| dispatch(move |c| c.set_eq_band(i, db)));
+    a.on_set_sleep_timer(|m| dispatch(move |c| c.set_sleep_timer(m)));
     a.on_toggle_pause_search_history(|| dispatch(|c| c.toggle_pause_search_history()));
     a.on_clear_stream_cache(|| dispatch(|c| c.clear_stream_cache()));
+    a.on_open_update_url(|| dispatch(|c| c.open_update_url()));
+    a.on_copy_update_url(|| dispatch(|c| c.copy_update_url()));
     a.on_sign_in_google(|| dispatch(|c| c.sign_in_google()));
     a.on_cancel_sign_in(|| dispatch(|c| c.cancel_sign_in()));
     a.on_sign_in_browser(|b| dispatch(move |c| c.sign_in(Some(b.to_string()), None)));

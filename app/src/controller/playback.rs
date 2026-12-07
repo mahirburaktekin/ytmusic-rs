@@ -3,13 +3,14 @@
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use slint::{ComponentHandle, Image, ModelRc, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, SharedString, TimerMode, VecModel};
 use ytm_core::{
     LikeStatus, PlaybackState, PlayerCommand, PlayerEvent, RepeatMode, Request, SearchFilter,
-    StreamInfo, Track, WatchPlaylist,
+    StreamInfo, StreamQuality, Track, WatchPlaylist,
 };
 
 use crate::convert::{clock, cover_index, duration_text};
+use crate::media_controls::{MediaAction, TrackMeta};
 use crate::App;
 
 use super::theme::{dominant_rgb, placeholder_wave, resample_wave};
@@ -19,9 +20,67 @@ use super::{
     S_SEARCH_VIDEOS, WAVE_BARS,
 };
 
+pub(super) fn stream_quality(s: &str) -> StreamQuality {
+    match s {
+        "low" => StreamQuality::Low,
+        "normal" => StreamQuality::Normal,
+        _ => StreamQuality::High,
+    }
+}
+
 impl Controller {
     pub(super) fn current_id(&self) -> Option<&str> {
         self.current.as_ref().map(|t| t.video_id.as_str())
+    }
+
+    pub(super) fn sync_media_metadata(&mut self) {
+        let Some(t) = self.current.as_ref() else { return };
+        let cover_url = crate::thumbs::pick(&t.thumbnails, PX_NOW).map(str::to_string);
+        let meta = TrackMeta {
+            title: t.title.clone(),
+            artist: t.artist_line(),
+            album: t.album.as_ref().map(|a| a.name.clone()),
+            cover_url,
+            duration: self.duration.or_else(|| t.duration_secs.map(|s| Duration::from_secs(s as u64))),
+        };
+        self.media.set_metadata(&meta);
+    }
+
+    pub(super) fn sync_media_playback(&mut self, stopped: bool) {
+        let pos = if stopped { None } else { Some(self.position) };
+        self.media.set_playback(self.playing, stopped, pos);
+    }
+
+    pub(super) fn on_media_action(&mut self, action: MediaAction) {
+        match action {
+            MediaAction::Play => {
+                if !self.playing {
+                    self.play_pause();
+                }
+            }
+            MediaAction::Pause => {
+                if self.playing {
+                    self.play_pause();
+                }
+            }
+            MediaAction::Toggle => self.play_pause(),
+            MediaAction::Next => self.next(),
+            MediaAction::Previous => self.previous(),
+            MediaAction::Stop => self.stop(),
+            MediaAction::SeekTo(pos) => self.seek_to(pos),
+        }
+    }
+
+    pub fn on_tray_play_pause(&mut self) {
+        self.play_pause();
+    }
+
+    pub fn on_tray_next(&mut self) {
+        self.next();
+    }
+
+    pub fn on_tray_previous(&mut self) {
+        self.previous();
     }
 
     pub(super) fn valid_stream(&self, video_id: &str) -> Option<StreamInfo> {
@@ -34,6 +93,9 @@ impl Controller {
     }
 
     pub(super) fn request_stream(&mut self, video_id: &str) {
+        if video_id.starts_with("file://") {
+            return;
+        }
         if self.stream_inflight.insert(video_id.to_string()) {
             self.send(
                 Request::Stream { video_id: video_id.to_string() },
@@ -64,17 +126,20 @@ impl Controller {
     /// Play one song; "Sıradaki" is filled from its radio (autoplay).
     pub(super) fn play_single(&mut self, t: Track) {
         let id = t.video_id.clone();
+        let is_local = id.starts_with("file://");
         self.queue.set(vec![t], 0);
-        self.radio_inflight = true;
+        self.radio_inflight = !is_local;
         self.advance_after_extend = false;
         self.consecutive_failures = 0;
         self.retried_stream.clear();
         self.preloaded.clear();
         self.play_current();
-        self.send(
-            Request::WatchPlaylist { video_id: Some(id.clone()), playlist_id: None, radio: true },
-            Pending::Watch(Watch::Radio(id)),
-        );
+        if !is_local {
+            self.send(
+                Request::WatchPlaylist { video_id: Some(id.clone()), playlist_id: None, radio: true },
+                Pending::Watch(Watch::Radio(id)),
+            );
+        }
     }
 
     /// Restore a previously saved queue and track position in paused state (no audio blast on startup).
@@ -97,6 +162,7 @@ impl Controller {
         self.last_bars = -1;
         self.last_progress = -1.0;
         self.last_line = -2;
+        self.last_buffered = 0.0;
         let status = self.liked.get(&id).copied().unwrap_or(t.like_status);
         self.with_app(|a| {
             a.set_has_track(true);
@@ -116,6 +182,8 @@ impl Controller {
             a.set_shuffle(self.queue.is_shuffled());
         });
         self.current = Some(t.clone());
+        self.sync_media_metadata();
+        self.sync_media_playback(false);
         self.update_position_ui();
         if !t.thumbnails.is_empty() {
             let want = id.clone();
@@ -149,6 +217,7 @@ impl Controller {
         self.last_bars = -1;
         self.last_progress = -1.0;
         self.last_line = -2;
+        self.last_buffered = 0.0;
         self.lyrics_for = None;
         self.related_for = None;
         self.preloaded_current_next = false;
@@ -179,6 +248,7 @@ impl Controller {
             a.set_related_note("İlgili içerik yükleniyor…".into());
         });
         self.current = Some(t.clone());
+        self.sync_media_metadata();
         self.update_position_ui();
         if !t.thumbnails.is_empty() {
             let want = id.clone();
@@ -198,7 +268,9 @@ impl Controller {
         self.refresh_queue();
         self.save_session();
 
-        if let Some(info) = self.valid_stream(&id) {
+        if id.starts_with("file://") {
+            self.load_local(&id);
+        } else if let Some(info) = self.valid_stream(&id) {
             self.load(&id, info);
         } else {
             // Bump load id immediately so stale events from the previous track
@@ -214,7 +286,23 @@ impl Controller {
             });
             self.request_stream(&id);
         }
+        self.refresh_stats();
         self.np_tab_needs();
+    }
+
+    fn load_local(&mut self, file_url: &str) {
+        self.want_play = None;
+        self.active_load_id += 1;
+        let load_id = self.active_load_id;
+        self.preloaded_current_next = false;
+        self.player(PlayerCommand::Load {
+            url: file_url.to_string(),
+            content_length: None,
+            autoplay: true,
+            user_agent: None,
+            loudness_db: None,
+            load_id,
+        });
     }
 
     fn load(&mut self, video_id: &str, info: StreamInfo) {
@@ -246,12 +334,16 @@ impl Controller {
     /// radio tracks when the queue is about to run out.
     fn after_load(&mut self) {
         if self.queue.peek_next().is_none() {
-            if self.autoplay && self.queue.repeat == RepeatMode::Off {
+            let is_local = self.current_id().is_some_and(|id| id.starts_with("file://"));
+            if !is_local && self.autoplay && self.queue.repeat == RepeatMode::Off {
                 self.extend_radio(false);
             }
             return;
         }
         for track in self.upcoming_tracks(2) {
+            if track.video_id.starts_with("file://") {
+                continue;
+            }
             if let Some(info) = self.valid_stream(&track.video_id) {
                 if self.preloaded.insert(track.video_id.clone()) {
                     self.player(PlayerCommand::Preload {
@@ -311,6 +403,14 @@ impl Controller {
             let keep: HashSet<String> = self.queue.tracks().map(|t| t.video_id.clone()).collect();
             self.streams.retain(|k, _| keep.contains(k));
         }
+        if self.pending_download.as_ref().is_some_and(|t| t.video_id == video_id) {
+            if let Some(t) = self.pending_download.take() {
+                self.kick_off_download(t, info.clone());
+            }
+        }
+        if self.current_id() == Some(video_id.as_str()) {
+            self.refresh_stats();
+        }
         if self.want_play.as_deref() == Some(video_id.as_str()) {
             self.load(&video_id, info);
         } else if self.preloaded_current_next
@@ -327,6 +427,11 @@ impl Controller {
 
     pub(super) fn on_stream_error(&mut self, video_id: String, message: &str) {
         self.stream_inflight.remove(&video_id);
+        if self.pending_download.as_ref().is_some_and(|t| t.video_id == video_id) {
+            self.pending_download = None;
+            let err = friendly_error(message);
+            self.toast(&format!("İndirme başarısız: {err}"));
+        }
         if self.want_play.as_deref() == Some(video_id.as_str()) {
             self.want_play = None;
             self.with_app(|a| a.set_buffering(false));
@@ -435,6 +540,7 @@ impl Controller {
         self.active_load_id += 1;
         self.player(PlayerCommand::Stop);
         self.playing = false;
+        self.sync_media_playback(true);
         self.with_app(|a| {
             a.set_playing(false);
             a.set_buffering(false);
@@ -442,9 +548,22 @@ impl Controller {
     }
 
     fn on_ended(&mut self) {
+        if self.sleep_timer_end_of_track {
+            self.sleep_timer.stop();
+            self.sleep_timer_end_of_track = false;
+            self.sleep_timer_remaining = 0;
+            self.sleep_timer_mode = 0;
+            self.with_app(|a| {
+                a.set_sleep_timer_mode(0);
+                a.set_sleep_timer_text(SharedString::new());
+            });
+            self.stop();
+            self.toast("Uyku zamanlayıcısı: oynatma durduruldu");
+            return;
+        }
         if self.queue.advance().is_some() {
             self.play_current();
-        } else if self.autoplay {
+        } else if self.autoplay && !self.current_id().is_some_and(|id| id.starts_with("file://")) {
             self.extend_radio(true);
         } else {
             self.stop();
@@ -454,7 +573,10 @@ impl Controller {
     pub(super) fn next(&mut self) {
         if self.queue.next().is_some() {
             self.play_current();
-        } else if self.autoplay && self.current.is_some() {
+        } else if self.autoplay
+            && self.current.is_some()
+            && !self.current_id().is_some_and(|id| id.starts_with("file://"))
+        {
             self.extend_radio(true);
         }
     }
@@ -477,7 +599,9 @@ impl Controller {
         if self.restored_paused {
             self.restored_paused = false;
             if let Some(id) = self.current_id().map(str::to_string) {
-                if let Some(info) = self.valid_stream(&id) {
+                if id.starts_with("file://") {
+                    self.load_local(&id);
+                } else if let Some(info) = self.valid_stream(&id) {
                     self.load(&id, info);
                 } else {
                     self.active_load_id += 1;
@@ -501,6 +625,7 @@ impl Controller {
             self.active_load_id += 1;
             self.playing = false;
             self.player(PlayerCommand::Unload);
+            self.sync_media_playback(false);
             self.with_app(|a| {
                 a.set_buffering(false);
                 a.set_playing(false);
@@ -510,6 +635,7 @@ impl Controller {
         self.playing = !self.playing;
         self.with_app(|a| a.set_playing(self.playing));
         self.player(if self.playing { PlayerCommand::Play } else { PlayerCommand::Pause });
+        self.sync_media_playback(false);
         if !self.playing {
             self.save_session();
         }
@@ -529,6 +655,7 @@ impl Controller {
         } else {
             self.player(PlayerCommand::Seek(to));
         }
+        self.sync_media_playback(false);
         self.update_position_ui();
     }
 
@@ -597,6 +724,13 @@ impl Controller {
         self.with_app(|a| a.set_restricted_mode(on));
     }
 
+    pub(super) fn toggle_minimize_to_tray(&mut self) {
+        self.prefs.minimize_to_tray = !self.prefs.minimize_to_tray;
+        let on = self.prefs.minimize_to_tray;
+        self.save_prefs();
+        self.with_app(|a| a.set_minimize_to_tray(on));
+    }
+
     pub(super) fn set_audio_quality(&mut self, quality: String) {
         let q = match quality.as_str() {
             "low" | "normal" | "high" => quality,
@@ -604,7 +738,128 @@ impl Controller {
         };
         self.prefs.audio_quality = q.clone();
         self.save_prefs();
+        self.streams.clear();
+        self.preloaded.clear();
+        self.send(Request::SetQuality(stream_quality(&q)), Pending::Silent);
         self.with_app(|a| a.set_audio_quality(q.into()));
+        self.refresh_stats();
+    }
+
+    pub(super) fn set_crossfade(&mut self, secs: i32) {
+        let clamped = secs.clamp(0, 8) as u8;
+        self.prefs.crossfade_secs = clamped;
+        self.save_prefs();
+        self.player(PlayerCommand::SetCrossfade(clamped));
+        self.with_app(|a| a.set_crossfade_secs(clamped as i32));
+    }
+
+    pub(super) fn toggle_eq(&mut self) {
+        self.prefs.eq_enabled = !self.prefs.eq_enabled;
+        let enabled = self.prefs.eq_enabled;
+        let bands_db = self.prefs.eq_bands;
+        self.save_prefs();
+        self.player(PlayerCommand::SetEq { enabled, bands_db });
+        self.with_app(|a| a.set_eq_enabled(enabled));
+    }
+
+    pub(super) fn select_eq_preset(&mut self, preset: String) {
+        let bands = match preset.as_str() {
+            "bass" => [6.0, 5.0, 4.0, 2.0, 0.0, -1.0, 0.0, 1.0, 2.0, 2.0],
+            "vocal" => [-2.0, -1.0, 0.0, 2.0, 4.0, 4.5, 3.0, 1.0, 0.0, -1.0],
+            "rock" => [4.0, 3.0, 1.5, 0.0, -1.5, -0.5, 1.5, 3.0, 4.0, 4.5],
+            "electronic" => [5.0, 4.0, 1.5, 0.0, -1.5, 0.0, 1.5, 3.5, 4.5, 5.0],
+            _ => [0.0; 10],
+        };
+        self.prefs.eq_preset = preset.clone();
+        self.prefs.eq_bands = bands;
+        let enabled = self.prefs.eq_enabled;
+        self.save_prefs();
+        self.player(PlayerCommand::SetEq { enabled, bands_db: bands });
+        let model = ModelRc::new(VecModel::from(bands.to_vec()));
+        self.with_app(|a| {
+            a.set_eq_preset(preset.into());
+            a.set_eq_bands(model);
+        });
+    }
+
+    pub(super) fn set_eq_band(&mut self, idx: i32, db: f32) {
+        if !(0..10).contains(&idx) {
+            return;
+        }
+        let val = (db.clamp(-12.0, 12.0) * 2.0).round() / 2.0;
+        self.prefs.eq_bands[idx as usize] = val;
+        self.prefs.eq_preset = "custom".to_string();
+        let enabled = self.prefs.eq_enabled;
+        let bands_db = self.prefs.eq_bands;
+        self.save_prefs();
+        self.player(PlayerCommand::SetEq { enabled, bands_db });
+        let model = ModelRc::new(VecModel::from(bands_db.to_vec()));
+        self.with_app(|a| {
+            a.set_eq_preset("custom".into());
+            a.set_eq_bands(model);
+        });
+    }
+
+    pub(super) fn set_sleep_timer(&mut self, minutes: i32) {
+        self.sleep_timer.stop();
+        if minutes == 0 {
+            self.sleep_timer_mode = 0;
+            self.sleep_timer_end_of_track = false;
+            self.sleep_timer_remaining = 0;
+            self.with_app(|a| {
+                a.set_sleep_timer_mode(0);
+                a.set_sleep_timer_text(SharedString::new());
+            });
+            self.toast("Uyku zamanlayıcısı kapatıldı");
+        } else if minutes < 0 {
+            self.sleep_timer_mode = -1;
+            self.sleep_timer_end_of_track = true;
+            self.sleep_timer_remaining = 0;
+            self.with_app(|a| {
+                a.set_sleep_timer_mode(-1);
+                a.set_sleep_timer_text("Şarkı sonu".into());
+            });
+            self.toast("Uyku zamanlayıcısı: şarkı sonunda durdurulacak");
+        } else {
+            let secs = (minutes as u32) * 60;
+            self.sleep_timer_mode = minutes;
+            self.sleep_timer_end_of_track = false;
+            self.sleep_timer_remaining = secs;
+            let text = format!("{:02}:{:02}", secs / 60, secs % 60);
+            self.with_app(|a| {
+                a.set_sleep_timer_mode(minutes);
+                a.set_sleep_timer_text(text.into());
+            });
+            self.sleep_timer.start(TimerMode::Repeated, Duration::from_secs(1), || {
+                dispatch(|c| c.tick_sleep_timer());
+            });
+            self.toast(&format!("Uyku zamanlayıcısı: {minutes} dk"));
+        }
+    }
+
+    fn tick_sleep_timer(&mut self) {
+        if self.sleep_timer_remaining <= 1 {
+            self.sleep_timer.stop();
+            self.sleep_timer_remaining = 0;
+            self.sleep_timer_mode = 0;
+            self.sleep_timer_end_of_track = false;
+            self.with_app(|a| {
+                a.set_sleep_timer_mode(0);
+                a.set_sleep_timer_text(SharedString::new());
+            });
+            if self.playing {
+                self.playing = false;
+                self.with_app(|a| a.set_playing(false));
+                self.player(PlayerCommand::Pause);
+                self.sync_media_playback(false);
+                self.save_session();
+            }
+            self.toast("Uyku zamanlayıcısı: oynatma durduruldu");
+        } else {
+            self.sleep_timer_remaining -= 1;
+            let text = format!("{:02}:{:02}", self.sleep_timer_remaining / 60, self.sleep_timer_remaining % 60);
+            self.with_app(|a| a.set_sleep_timer_text(text.into()));
+        }
     }
 
     pub(super) fn toggle_pause_search_history(&mut self) {
@@ -690,6 +945,18 @@ impl Controller {
         }
     }
 
+    pub(super) fn move_queue_item(&mut self, from: i32, to: i32) {
+        if from < 0 || to < 0 || from == to {
+            return;
+        }
+        let start = self.queue.position().map_or(0, |p| p + 1);
+        self.queue.move_item(start + from as usize, start + to as usize);
+        self.preloaded.clear();
+        self.refresh_queue();
+        self.after_load_if_loaded();
+        self.save_session();
+    }
+
     pub(super) fn track_at(&self, src: i32, idx: i32) -> Option<Track> {
         let i = idx.max(0) as usize;
         match src {
@@ -725,7 +992,7 @@ impl Controller {
             return;
         }
         if let Some(t) = self.track_at(src, idx) {
-            if self.valid_stream(&t.video_id).is_none() {
+            if !t.video_id.starts_with("file://") && self.valid_stream(&t.video_id).is_none() {
                 self.request_stream(&t.video_id);
             }
         }
@@ -762,6 +1029,7 @@ impl Controller {
                     }
                     self.maybe_trigger_after_load();
                 }
+                self.sync_media_playback(s == PlaybackState::Stopped);
                 let buffering = s == PlaybackState::Loading || self.want_play.is_some();
                 self.with_app(|a| {
                     a.set_playing(self.playing);
@@ -777,7 +1045,12 @@ impl Controller {
             }
             PlayerEvent::Buffered(f) => {
                 let f = f.clamp(0.0, 1.0);
-                self.with_app(|a| a.set_buffered(f));
+                self.last_buffered = f;
+                let pct = format!("{}%", (f * 100.0).round() as u32);
+                self.with_app(|a| {
+                    a.set_buffered(f);
+                    a.set_stats_buffer(pct.into());
+                });
                 if f >= 0.25 {
                     self.maybe_trigger_after_load();
                 }
@@ -789,9 +1062,9 @@ impl Controller {
             PlayerEvent::Ended => self.on_ended(),
             PlayerEvent::Error(e) => {
                 log::warn!("player error: {e}");
-                // Auto-retry a stale cached stream URL once before failing over.
+                // Auto-retry a stale cached stream URL once before failing over (remote tracks only).
                 if let Some(id) = self.current_id().map(str::to_string) {
-                    if self.retried_stream.insert(id.clone()) {
+                    if !id.starts_with("file://") && self.retried_stream.insert(id.clone()) {
                         log::info!("retrying stream for {id} after playback error");
                         self.streams.remove(&id);
                         self.stream_inflight.remove(&id);

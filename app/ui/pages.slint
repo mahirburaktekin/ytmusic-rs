@@ -5,7 +5,12 @@ import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, Sect
 component Header inherits Rectangle {
     in property <PageHeader> page;
     in property <bool> playable: true;
-    height: 204px;
+    property <bool> renaming: false;
+    property <string> page-title: page.title;
+    changed page-title => {
+        root.renaming = false;
+    }
+    height: root.renaming ? 220px : 204px;
     border-radius: 18px;
     border-width: 1px;
     border-color: Theme.border-hairline;
@@ -58,12 +63,45 @@ component Header inherits Rectangle {
                 animate color { duration: 450ms; easing: ease-in-out; }
             }
 
-            Text {
+            if !root.renaming: Text {
                 text: root.page.title;
                 font-size: 28px;
                 font-weight: 700;
                 color: Theme.ink-primary;
                 overflow: elide;
+            }
+
+            if root.renaming: HorizontalLayout {
+                spacing: 8px;
+                rename-input := LineEdit {
+                    horizontal-stretch: 1;
+                    text: root.page.title;
+                    placeholder-text: "Yeni çalma listesi adı…";
+                    accepted => {
+                        if self.text != "" {
+                            App.rename-playlist(self.text);
+                            root.renaming = false;
+                        }
+                    }
+                }
+
+                PillButton {
+                    text: "Kaydet";
+                    primary: true;
+                    clicked => {
+                        if rename-input.text != "" {
+                            App.rename-playlist(rename-input.text);
+                            root.renaming = false;
+                        }
+                    }
+                }
+
+                PillButton {
+                    text: "İptal";
+                    clicked => {
+                        root.renaming = false;
+                    }
+                }
             }
 
             if root.page.subtitle != "": Text {
@@ -127,10 +165,26 @@ component Header inherits Rectangle {
                     }
                 }
 
+                if App.view == 4 && App.page-owned && !root.renaming: PillButton {
+                    text: "Adını değiştir";
+                    icon: Icons.edit;
+                    clicked => {
+                        root.renaming = true;
+                    }
+                }
+
                 if App.view == 4 && App.page-owned: PillButton {
                     text: "Sil";
                     clicked => {
                         App.delete-playlist();
+                    }
+                }
+
+                if (App.view == 4 && !App.page-owned) || (App.view == 2 && App.page-can-save): PillButton {
+                    text: App.page-saved ? "Kaydedildi" : "Kitaplığa kaydet";
+                    icon: Icons.bookmark;
+                    clicked => {
+                        App.toggle-save-playlist();
                     }
                 }
             }

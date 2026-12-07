@@ -517,6 +517,36 @@ impl YtMusic {
         check_status(&resp)
     }
 
+    /// Rename an owned playlist.
+    pub fn rename_playlist(&self, playlist_id: &str, title: &str) -> Result<(), ApiError> {
+        self.http.require_auth()?;
+        if title.trim().is_empty() || title.contains(['<', '>']) {
+            return Err(ApiError::InvalidArgument(
+                "title must be non-empty and must not contain < or >".into(),
+            ));
+        }
+        self.edit_playlist(
+            playlist_id,
+            vec![json!({"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title})],
+        )
+    }
+
+    /// Save (like) or remove a playlist or album (by its audio playlist id) in the user's library.
+    pub fn save_playlist(&self, playlist_id: &str, save: bool) -> Result<(), ApiError> {
+        self.http.require_auth()?;
+        let ep = if save {
+            "like/like"
+        } else {
+            "like/removelike"
+        };
+        self.http.post(
+            ep,
+            json!({"target": {"playlistId": playlist_id_from_browse(playlist_id)}}),
+            "",
+        )?;
+        Ok(())
+    }
+
     /// Subscribe to (or unsubscribe from) an artist channel.
     pub fn subscribe(&self, channel_id: &str, subscribe: bool) -> Result<(), ApiError> {
         self.http.require_auth()?;
@@ -531,6 +561,12 @@ impl YtMusic {
     }
 
     // ------------------------------------------------------------ playback
+
+    /// Set the preferred audio stream quality and clear cached stream urls.
+    pub fn set_quality(&self, q: StreamQuality) {
+        crate::player::set_quality(q);
+        self.streams.clear_cache();
+    }
 
     /// Pre-warm a persistent Python `yt_dlp` worker so the first track starts faster.
     pub fn prewarm_streams(&self) {
@@ -642,6 +678,10 @@ impl YtMusic {
                 tracks,
             } => done(self.remove_from_playlist(&playlist_id, &tracks)?),
             Q::DeletePlaylist { playlist_id } => done(self.delete_playlist(&playlist_id)?),
+            Q::RenamePlaylist { playlist_id, title } => {
+                done(self.rename_playlist(&playlist_id, &title)?)
+            }
+            Q::SavePlaylist { playlist_id, save } => done(self.save_playlist(&playlist_id, save)?),
             Q::Subscribe {
                 channel_id,
                 subscribe,
@@ -653,6 +693,10 @@ impl YtMusic {
             Q::StreamRefresh { video_id } => {
                 let info = self.stream_fresh(&video_id)?;
                 R::Stream { video_id, info }
+            }
+            Q::SetQuality(q) => {
+                self.set_quality(q);
+                R::Done { created_id: None }
             }
         })
     }
@@ -699,6 +743,18 @@ mod tests {
             yt.rate("x", LikeStatus::Like),
             Err(ApiError::NotAuthenticated)
         ));
+        assert!(matches!(
+            yt.rename_playlist("VLPL123", "New Name"),
+            Err(ApiError::NotAuthenticated)
+        ));
+        assert!(matches!(
+            yt.save_playlist("VLPL123", true),
+            Err(ApiError::NotAuthenticated)
+        ));
+        assert_eq!(
+            yt.handle(Request::SetQuality(StreamQuality::High)),
+            Response::Done { created_id: None }
+        );
         match yt.handle(Request::LikedSongs) {
             Response::Error { message } => assert!(message.contains("sign")),
             other => panic!("unexpected {other:?}"),

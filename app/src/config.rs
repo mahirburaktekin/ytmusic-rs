@@ -71,7 +71,7 @@ fn write_atomic(name: &str, value: Option<&str>) {
 }
 
 /// Persisted user preferences (`prefs.json`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub autoplay: bool,
@@ -84,6 +84,12 @@ pub struct Prefs {
     pub restricted_mode: bool,
     pub audio_quality: String,
     pub pause_search_history: bool,
+    pub minimize_to_tray: bool,
+    pub crossfade_secs: u8,
+    pub eq_enabled: bool,
+    pub eq_bands: [f32; 10],
+    pub eq_preset: String,
+    pub local_dir: Option<String>,
 }
 
 impl Default for Prefs {
@@ -99,6 +105,12 @@ impl Default for Prefs {
             restricted_mode: false,
             audio_quality: "high".to_owned(),
             pause_search_history: false,
+            minimize_to_tray: false,
+            crossfade_secs: 0,
+            eq_enabled: false,
+            eq_bands: [0.0; 10],
+            eq_preset: "flat".to_owned(),
+            local_dir: None,
         }
     }
 }
@@ -265,6 +277,12 @@ mod tests {
         assert!(!prefs.restricted_mode);
         assert_eq!(prefs.audio_quality, "high");
         assert!(!prefs.pause_search_history);
+        assert!(!prefs.minimize_to_tray);
+        assert_eq!(prefs.crossfade_secs, 0);
+        assert!(!prefs.eq_enabled);
+        assert_eq!(prefs.eq_bands, [0.0; 10]);
+        assert_eq!(prefs.eq_preset, "flat");
+        assert_eq!(prefs.local_dir, None);
     }
 
     #[test]
@@ -280,6 +298,12 @@ mod tests {
             restricted_mode: true,
             audio_quality: "normal".to_owned(),
             pause_search_history: true,
+            minimize_to_tray: true,
+            crossfade_secs: 5,
+            eq_enabled: true,
+            eq_bands: [3.0, 2.0, 1.0, 0.0, -1.0, -1.5, 0.5, 1.5, 2.5, 3.5],
+            eq_preset: "rock".to_owned(),
+            local_dir: Some("/music/offline".to_owned()),
         };
         let json = serde_json::to_string_pretty(&prefs).expect("serialize Prefs");
         let back: Prefs = serde_json::from_str(&json).expect("deserialize Prefs");
@@ -300,6 +324,12 @@ mod tests {
         assert!(!partial.restricted_mode);
         assert_eq!(partial.audio_quality, "high");
         assert!(!partial.pause_search_history);
+        assert!(!partial.minimize_to_tray);
+        assert_eq!(partial.crossfade_secs, 0);
+        assert!(!partial.eq_enabled);
+        assert_eq!(partial.eq_bands, [0.0; 10]);
+        assert_eq!(partial.eq_preset, "flat");
+        assert_eq!(partial.local_dir, None);
     }
 
     #[test]

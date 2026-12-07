@@ -6,7 +6,7 @@ import { Theme, App, Src, Icon, Icons, IconButton, Cover, TrackRow } from "theme
 component QueueItem inherits Rectangle {
     in property <TrackRow> track;
     in property <int> index;
-    property <bool> row-hover: ta.has-hover || more.hovered;
+    property <bool> row-hover: ta.has-hover || more.hovered || up-btn.hovered || down-btn.hovered;
     height: 52px;
     border-radius: 10px;
     background: root.row-hover ? Theme.hover : transparent;
@@ -26,10 +26,15 @@ component QueueItem inherits Rectangle {
         clicked => {
             App.play-queue(root.index);
         }
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right {
+                App.track-menu(Src.queue, root.index, root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 
     HorizontalLayout {
-        spacing: 10px;
+        spacing: 8px;
         padding-left: 6px;
         padding-right: 4px;
         padding-top: 6px;
@@ -64,7 +69,7 @@ component QueueItem inherits Rectangle {
         }
 
         Rectangle {
-            width: 32px;
+            width: root.row-hover ? 76px : 34px;
             height: 40px;
             Text {
                 visible: !root.row-hover;
@@ -77,14 +82,48 @@ component QueueItem inherits Rectangle {
                 horizontal-alignment: right;
             }
 
-            more := IconButton {
+            HorizontalLayout {
                 visible: root.row-hover;
-                width: 32px;
-                height: 40px;
-                icon: Icons.more;
-                icon-size: 16px;
-                clicked => {
-                    App.track-menu(Src.queue, root.index, self.absolute-position.x - 170px, self.absolute-position.y + 36px);
+                spacing: 2px;
+                alignment: end;
+
+                up-btn := IconButton {
+                    y: (parent.height - 24px) / 2;
+                    width: 24px;
+                    height: 24px;
+                    icon: Icons.arrow-up;
+                    icon-size: 13px;
+                    opacity: root.index > 0 ? 1.0 : 0.3;
+                    clicked => {
+                        if root.index > 0 {
+                            App.move-queue-item(root.index, root.index - 1);
+                        }
+                    }
+                }
+
+                down-btn := IconButton {
+                    y: (parent.height - 24px) / 2;
+                    width: 24px;
+                    height: 24px;
+                    icon: Icons.arrow-down;
+                    icon-size: 13px;
+                    opacity: root.index + 1 < App.up-next.length ? 1.0 : 0.3;
+                    clicked => {
+                        if root.index + 1 < App.up-next.length {
+                            App.move-queue-item(root.index, root.index + 1);
+                        }
+                    }
+                }
+
+                more := IconButton {
+                    y: (parent.height - 28px) / 2;
+                    width: 24px;
+                    height: 28px;
+                    icon: Icons.more;
+                    icon-size: 15px;
+                    clicked => {
+                        App.track-menu(Src.queue, root.index, self.absolute-position.x - 190px, self.absolute-position.y + 32px);
+                    }
                 }
             }
         }
@@ -388,6 +427,16 @@ export component NowPlaying inherits Rectangle {
                 filled-icon: false;
                 clicked => {
                     App.add-current-to-playlist();
+                }
+            }
+
+            ActionPill {
+                icon: Icons.more;
+                label: "";
+                active: false;
+                filled-icon: false;
+                clicked => {
+                    App.open-current-menu(self.absolute-position.x - 190px, self.absolute-position.y + 34px);
                 }
             }
         }

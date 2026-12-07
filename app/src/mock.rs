@@ -904,6 +904,14 @@ impl Catalog {
                 }
                 Response::Done { created_id: None }
             }
+            Request::RenamePlaylist { playlist_id, title } => {
+                if let Some(p) = self.playlists.iter_mut().find(|p| p.id == *playlist_id) {
+                    p.title = title.clone();
+                }
+                Response::Done { created_id: None }
+            }
+            Request::SavePlaylist { .. } => Response::Done { created_id: None },
+            Request::SetQuality(_) => Response::Done { created_id: None },
             Request::Stream { video_id } | Request::StreamRefresh { video_id } => {
                 let secs = self
                     .songs
@@ -990,6 +998,10 @@ fn player_loop(cmd_rx: Receiver<PlayerCommand>, ev_tx: Sender<PlayerEvent>) {
             }
             Ok(PlayerCommand::SetVolume(v)) => log::debug!("mock volume {v}"),
             Ok(PlayerCommand::SetLoudnessNorm(on)) => log::debug!("mock loudness_norm {on}"),
+            Ok(PlayerCommand::SetEq { enabled, bands_db }) => {
+                log::debug!("mock eq enabled={enabled} bands={bands_db:?}")
+            }
+            Ok(PlayerCommand::SetCrossfade(secs)) => log::debug!("mock crossfade {secs}s"),
             Ok(PlayerCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
         }
