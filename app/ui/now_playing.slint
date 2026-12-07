@@ -230,8 +230,9 @@ component LyricsView inherits VerticalLayout {
                 property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
                 property <bool> is-past: App.lyric-line >= 0 && i < App.lyric-line;
                 property <length> row-y: self.y;
-                changed is-active => {
-                    if self.is-active && lyr.content-height > lyr.visible-height {
+                property <bool> layout-ready: self.is-active && lyr.visible-height > 0px && lyr.content-height > lyr.visible-height;
+                changed layout-ready => {
+                    if self.layout-ready {
                         lyr.content-y = max(
                             lyr.visible-height - lyr.content-height,
                             min(0px, -self.y + max(32px, lyr.visible-height * 0.28)),
@@ -239,7 +240,7 @@ component LyricsView inherits VerticalLayout {
                     }
                 }
                 changed row-y => {
-                    if self.is-active && lyr.content-height > lyr.visible-height {
+                    if self.layout-ready {
                         lyr.content-y = max(
                             lyr.visible-height - lyr.content-height,
                             min(0px, -self.row-y + max(32px, lyr.visible-height * 0.28)),
