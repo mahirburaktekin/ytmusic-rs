@@ -14,8 +14,10 @@ use std::time::Duration;
 
 use crate::buffer::{SharedBuffer, MAX_BUFFER_LEN};
 
-/// Size of the very first Range request at offset 0 for fast startup.
-pub const INITIAL_CHUNK: u64 = 64 * 1024;
+/// Size of the very first Range request at offset 0: large enough (~20-30 s of
+/// audio) that playback never stalls at second 1 while chunk #2 connects, while
+/// `PIECE = 8 KiB` still wakes the decoder on the very first TCP packet.
+pub const INITIAL_CHUNK: u64 = 512 * 1024;
 /// Bytes per subsequent Range request.
 pub const CHUNK: u64 = 2 * 1024 * 1024;
 /// Bytes per socket read (and granularity of reader wake-ups / abort checks).
