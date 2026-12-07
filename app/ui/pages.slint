@@ -55,13 +55,18 @@ component Header inherits HorizontalLayout {
             color: Theme.muted;
             overflow: elide;
         }
-        if root.page.description != "": Text {
-            text: root.page.description;
-            font-size: 13px;
-            color: Theme.muted;
-            wrap: word-wrap;
-            overflow: elide;
-            max-height: 40px;
+        if root.page.description != "": Rectangle {
+            height: 36px;
+            clip: true;
+            Text {
+                width: 100%;
+                height: 100%;
+                text: root.page.description;
+                font-size: 13px;
+                color: Theme.muted;
+                wrap: word-wrap;
+                overflow: elide;
+            }
         }
         if root.playable: HorizontalLayout {
             padding-top: 8px;

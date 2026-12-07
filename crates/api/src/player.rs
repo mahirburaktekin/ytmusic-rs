@@ -29,8 +29,19 @@ pub(crate) struct PlayerClient {
     pub extra: &'static [(&'static str, &'static str)],
 }
 
-/// Tried in order. Most reliable direct-URL clients first.
+/// Tried in order. Most reliable & fastest direct-URL clients first.
 pub(crate) const CLIENTS: &[PlayerClient] = &[
+    PlayerClient {
+        name: "ANDROID",
+        id: "3",
+        version: "20.10.38",
+        user_agent: "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+        extra: &[
+            ("osName", "Android"),
+            ("osVersion", "14"),
+            ("androidSdkVersion", "34"),
+        ],
+    },
     PlayerClient {
         name: "IOS",
         id: "5",
@@ -41,17 +52,6 @@ pub(crate) const CLIENTS: &[PlayerClient] = &[
             ("deviceModel", "iPhone16,2"),
             ("osName", "iPhone"),
             ("osVersion", "18.3.2.22D82"),
-        ],
-    },
-    PlayerClient {
-        name: "ANDROID",
-        id: "3",
-        version: "20.10.38",
-        user_agent: "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
-        extra: &[
-            ("osName", "Android"),
-            ("osVersion", "14"),
-            ("androidSdkVersion", "34"),
         ],
     },
     PlayerClient {
@@ -434,16 +434,16 @@ mod tests {
     #[test]
     fn client_order_and_identity() {
         let names: Vec<&str> = CLIENTS.iter().map(|c| c.name).collect();
-        assert_eq!(names, ["IOS", "ANDROID", "ANDROID_VR"]);
+        assert_eq!(names, ["ANDROID", "IOS", "ANDROID_VR"]);
 
-        let b_ios = request_body(&CLIENTS[0], "abc", "tr", "TR", None);
-        assert_eq!(b_ios["context"]["client"]["clientName"], "IOS");
-        assert!(b_ios["context"]["client"].get("visitorData").is_none());
-        assert_eq!(b_ios["videoId"], "abc");
-
-        let b_and = request_body(&CLIENTS[1], "abc", "tr", "TR", None);
+        let b_and = request_body(&CLIENTS[0], "abc", "tr", "TR", None);
         assert_eq!(b_and["context"]["client"]["clientName"], "ANDROID");
         assert_eq!(b_and["context"]["client"]["androidSdkVersion"], 34);
+        assert!(b_and["context"]["client"].get("visitorData").is_none());
+        assert_eq!(b_and["videoId"], "abc");
+
+        let b_ios = request_body(&CLIENTS[1], "abc", "tr", "TR", None);
+        assert_eq!(b_ios["context"]["client"]["clientName"], "IOS");
 
         let b_vr = request_body(&CLIENTS[2], "abc", "tr", "TR", Some("vd"));
         assert_eq!(b_vr["context"]["client"]["clientName"], "ANDROID_VR");
@@ -458,10 +458,10 @@ mod tests {
                 .map(|(i, c)| (i, c.name))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(0), vec![(0, "IOS"), (1, "ANDROID"), (2, "ANDROID_VR")]);
-        assert_eq!(names(1), vec![(1, "ANDROID"), (2, "ANDROID_VR"), (0, "IOS")]);
-        assert_eq!(names(2), vec![(2, "ANDROID_VR"), (0, "IOS"), (1, "ANDROID")]);
-        assert_eq!(names(3), vec![(0, "IOS"), (1, "ANDROID"), (2, "ANDROID_VR")]);
+        assert_eq!(names(0), vec![(0, "ANDROID"), (1, "IOS"), (2, "ANDROID_VR")]);
+        assert_eq!(names(1), vec![(1, "IOS"), (2, "ANDROID_VR"), (0, "ANDROID")]);
+        assert_eq!(names(2), vec![(2, "ANDROID_VR"), (0, "ANDROID"), (1, "IOS")]);
+        assert_eq!(names(3), vec![(0, "ANDROID"), (1, "IOS"), (2, "ANDROID_VR")]);
     }
 
     #[test]

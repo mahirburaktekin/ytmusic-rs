@@ -28,7 +28,7 @@ pub fn spawn_real() -> Result<Backend, String> {
     };
     if let Some(dir) = crate::config::dir() {
         let _ = std::fs::create_dir_all(&dir);
-        api = api.with_stream_cache(dir.join("streams-v3.json")).with_auth_dir(dir.clone());
+        api = api.with_stream_cache(dir.join("streams-v4.json")).with_auth_dir(dir.clone());
         if !env_cookie {
             api = api.with_cookie_file(dir.join("cookie.txt"));
         }

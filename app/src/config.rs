@@ -202,10 +202,18 @@ impl log::Log for FileLog {
             if let Ok(mut f) = f.lock() {
                 use std::io::Write;
                 let _ = f.write_all(line.as_bytes());
+                let _ = f.flush();
             }
         }
     }
-    fn flush(&self) {}
+    fn flush(&self) {
+        if let Some(f) = &self.file {
+            if let Ok(mut f) = f.lock() {
+                use std::io::Write;
+                let _ = f.flush();
+            }
+        }
+    }
 }
 
 pub fn init_log() {
