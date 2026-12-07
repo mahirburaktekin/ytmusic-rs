@@ -1095,8 +1095,12 @@ impl Controller {
             }
             PlayerEvent::Position { position, duration } => {
                 self.position = position;
-                if duration.is_some() {
-                    self.duration = duration;
+                if let Some(d) = duration {
+                    if self.duration != Some(d) {
+                        self.duration = Some(d);
+                        let secs = d.as_secs().min(u32::MAX as u64) as u32;
+                        self.with_app(|a| a.set_duration_text(duration_text(Some(secs))));
+                    }
                 }
                 if self.playing {
                     let cur_secs = position.as_secs();
