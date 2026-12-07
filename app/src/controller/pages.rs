@@ -83,12 +83,18 @@ impl Controller {
 
     pub(super) fn apply_home(&mut self, feed: HomeFeed, first: bool) {
         let mut shelves = feed.shelves;
-        // banner: first playlist / album of the feed
-        let banner = shelves
+        // banner: pick a personalized album / playlist from the feed (rotates each launch)
+        let candidates: Vec<&ShelfItem> = shelves
             .iter()
             .flat_map(|s| s.items.iter())
-            .find(|i| matches!(i, ShelfItem::Playlist(_) | ShelfItem::Album(_)))
-            .cloned();
+            .filter(|i| matches!(i, ShelfItem::Album(_) | ShelfItem::Playlist(_)))
+            .collect();
+        let banner = if candidates.is_empty() {
+            None
+        } else {
+            let pick = (super::nanos() as usize) % candidates.len();
+            Some(candidates[pick].clone())
+        };
         // artists row: the first shelf made of artists
         let artists = shelves
             .iter()
