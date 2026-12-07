@@ -1,7 +1,7 @@
 // "Göz at" home: atmospheric featured banner, mood chips, popular artists,
 // recent tracks, and editorial home feed shelves.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, PillButton } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, Shelf, PillButton } from "theme.slint";
 
 export component FeaturedBanner inherits Rectangle {
     in property <Banner> banner;
@@ -210,6 +210,227 @@ component ArtistRow inherits Rectangle {
     }
 }
 
+/// Compact 4-row multi-column track grid (YouTube Music "Şarkı mix'leri" / Quick Picks style)
+/// with smooth horizontal paging via < / > arrows and mouse-wheel / trackpad.
+component QuickPicksShelf inherits VerticalLayout {
+    in property <Shelf> shelf;
+    in property <int> src;
+    in property <int> shelf-index;
+
+    property <int> rows: 4;
+    property <length> row-h: 56px;
+    property <length> row-gap: 4px;
+    property <length> col-gap: 16px;
+    property <int> visible-cols: grid.width >= 760px ? 3 : (grid.width >= 480px ? 2 : 1);
+    property <length> col-w: max(180px, (grid.width - (visible-cols - 1) * col-gap) / visible-cols);
+    property <int> total-cols: max(1, ceil(root.shelf.items.length / rows));
+    property <length> content-w: total-cols * (col-w + col-gap) - col-gap;
+    property <length> max-scroll: max(0px, content-w - grid.width);
+    property <length> scroll-x: 0px;
+    animate scroll-x { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+    spacing: 12px;
+
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.shelf.title;
+            font-size: 20px;
+            font-weight: 700;
+            letter-spacing: -0.2px;
+            color: Theme.ink-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.shelf.items.length > 0: Rectangle {
+            width: play-all-lbl.preferred-width + 24px;
+            height: 30px;
+            border-radius: 15px;
+            background: pa-ta.has-hover ? Theme.bg-elevated : transparent;
+            border-width: 1px;
+            border-color: pa-ta.has-hover ? Theme.border-hover : Theme.border-hairline;
+            animate background { duration: 100ms; easing: ease-out; }
+            animate border-color { duration: 100ms; easing: ease-out; }
+
+            pa-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    App.open-card(root.src, root.shelf-index, 0);
+                }
+            }
+
+            play-all-lbl := Text {
+                width: 100%;
+                height: 100%;
+                text: "Tümünü oynat";
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.ink-primary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.max-scroll > 2px: HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: prev-ta.has-hover && root.scroll-x > 2px ? Theme.bg-elevated : transparent;
+                border-width: 1px;
+                border-color: root.scroll-x > 2px ? Theme.border-hover : Theme.border-hairline;
+                opacity: root.scroll-x > 2px ? 1.0 : 0.35;
+                animate background { duration: 100ms; easing: ease-out; }
+                prev-ta := TouchArea {
+                    mouse-cursor: root.scroll-x > 2px ? pointer : default;
+                    clicked => {
+                        root.scroll-x = max(0px, root.scroll-x - (root.col-w + root.col-gap));
+                    }
+                }
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    commands: Icons.back;
+                    tint: Theme.ink-primary;
+                }
+            }
+
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: next-ta.has-hover && root.scroll-x < root.max-scroll - 2px ? Theme.bg-elevated : transparent;
+                border-width: 1px;
+                border-color: root.scroll-x < root.max-scroll - 2px ? Theme.border-hover : Theme.border-hairline;
+                opacity: root.scroll-x < root.max-scroll - 2px ? 1.0 : 0.35;
+                animate background { duration: 100ms; easing: ease-out; }
+                next-ta := TouchArea {
+                    mouse-cursor: root.scroll-x < root.max-scroll - 2px ? pointer : default;
+                    clicked => {
+                        root.scroll-x = min(root.max-scroll, root.scroll-x + (root.col-w + root.col-gap));
+                    }
+                }
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    commands: Icons.chevron-right;
+                    tint: Theme.ink-primary;
+                }
+            }
+        }
+    }
+
+    grid := Rectangle {
+        height: min(root.rows, max(1, root.shelf.items.length)) * (root.row-h + root.row-gap) - root.row-gap;
+        clip: true;
+
+        TouchArea {
+            scroll-event(ev) => {
+                if root.max-scroll <= 0px {
+                    return reject;
+                }
+                if ev.delta-x != 0px {
+                    let next = max(0px, min(root.max-scroll, root.scroll-x - ev.delta-x * 1.4));
+                    if next != root.scroll-x {
+                        root.scroll-x = next;
+                        return accept;
+                    }
+                }
+                return reject;
+            }
+        }
+
+        for item[i] in root.shelf.items: Rectangle {
+            property <int> grid-col: floor(i / root.rows);
+            property <int> grid-row: mod(i, root.rows);
+            x: grid-col * (root.col-w + root.col-gap) - root.scroll-x;
+            y: grid-row * (root.row-h + root.row-gap);
+            width: root.col-w;
+            height: root.row-h;
+            visible: self.x + root.col-w > -20px && self.x < grid.width + 20px;
+            border-radius: 10px;
+            background: cell-ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: 100ms; easing: ease-out; }
+
+            cell-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    App.open-card(root.src, root.shelf-index, i);
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 8px;
+                spacing: 12px;
+
+                Rectangle {
+                    width: 44px;
+                    height: 44px;
+                    y: (parent.height - self.height) / 2;
+                    horizontal-stretch: 0;
+
+                    Cover {
+                        width: 44px;
+                        height: 44px;
+                        radius: 8px;
+                        cover: item.cover;
+                        art: item.art;
+                        has-art: item.has-art;
+                    }
+
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 8px;
+                        background: cell-ta.has-hover ? #00000080 : transparent;
+                        animate background { duration: 100ms; easing: ease-out; }
+
+                        if cell-ta.has-hover: Icon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 16px;
+                            height: 16px;
+                            commands: Icons.play;
+                            filled: true;
+                            tint: #FFFFFF;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+
+                    Text {
+                        text: item.title;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        color: cell-ta.has-hover ? Theme.accent : Theme.ink-primary;
+                        animate color { duration: 100ms; easing: ease-out; }
+                        overflow: elide;
+                    }
+
+                    if item.subtitle != "": Text {
+                        text: item.subtitle;
+                        font-size: 12px;
+                        color: Theme.ink-secondary;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component HomeView inherits Rectangle {
     sv := ScrollView {
         width: root.width;
@@ -234,6 +455,18 @@ export component HomeView inherits Rectangle {
                         }
                     }
                 }
+            }
+            // 1. "Yeniden dinleyin" at the very top
+            if App.home-shelves.length > 0: ShelfView {
+                shelf: App.home-shelves[0];
+                src: Src.home-shelves;
+                shelf-index: 0;
+            }
+            // 2. "Şarkı mix'leri" right underneath in compact 4-row multi-column layout
+            if App.home-shelves.length > 1: QuickPicksShelf {
+                shelf: App.home-shelves[1];
+                src: Src.home-shelves;
+                shelf-index: 1;
             }
             if App.banner.visible: FeaturedBanner {
                 banner: App.banner;
@@ -271,6 +504,8 @@ export component HomeView inherits Rectangle {
                 }
             }
             for s[i] in App.home-shelves: ShelfView {
+                visible: i >= 2;
+                max-height: i >= 2 ? 10000px : 0px;
                 shelf: s;
                 src: Src.home-shelves;
                 shelf-index: i;
