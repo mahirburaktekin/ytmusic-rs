@@ -318,12 +318,14 @@ export global App {
     // a row with this (source, index) became visible and has no art yet
     callback want-art(int, int);
 
-    // ---- local listening stats
+    // ---- listening stats
+    in-out property <int> stats-tab: 0;
     in property <string> stats-total-time: "0 dk";
     in property <string> stats-total-plays: "0";
     in property <string> stats-unique-artists: "0";
     in property <[StatRow]> stats-top-tracks;
     in property <[StatRow]> stats-top-artists;
+    callback select-stats-tab(int);
     callback play-stat-track(string);
     callback open-stat-artist(string);
     callback clear-stats();

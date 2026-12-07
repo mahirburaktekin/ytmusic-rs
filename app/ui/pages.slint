@@ -655,13 +655,13 @@ export component StatsView inherits Rectangle {
                     }
 
                     Text {
-                        text: "Bu cihazdaki yerel dinleme özetin";
+                        text: App.stats-tab == 0 ? "YouTube Music dinleme geçmişinden hesap özetin" : "Bu cihazdaki yerel dinleme özetin";
                         font-size: 13px;
                         color: Theme.ink-secondary;
                     }
                 }
 
-                if App.stats-total-plays != "0": PillButton {
+                if App.stats-tab == 1 && App.stats-total-plays != "0": PillButton {
                     y: (parent.height - self.height) / 2;
                     text: "Sıfırla";
                     icon: Icons.trash;
@@ -671,7 +671,29 @@ export component StatsView inherits Rectangle {
                 }
             }
 
-            // Empty state
+            // Segmented source tabs: YouTube Hesabım | Bu Uygulama
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+
+                Chip {
+                    text: "YouTube Hesabım";
+                    active: App.stats-tab == 0;
+                    clicked => {
+                        App.select-stats-tab(0);
+                    }
+                }
+
+                Chip {
+                    text: "Bu Uygulama";
+                    active: App.stats-tab == 1;
+                    clicked => {
+                        App.select-stats-tab(1);
+                    }
+                }
+            }
+
+            // Empty / signed-out state
             if App.stats-total-plays == "0": Rectangle {
                 height: 260px;
                 border-radius: 16px;
@@ -695,7 +717,11 @@ export component StatsView inherits Rectangle {
                     }
 
                     Text {
-                        text: "Henüz dinleme istatistiği yok";
+                        text: App.stats-tab == 0 && !App.signed-in
+                            ? "YouTube hesabınla giriş yap"
+                            : (App.stats-tab == 0 && App.loading
+                                ? "YouTube geçmişi yükleniyor…"
+                                : "Henüz dinleme istatistiği yok");
                         font-size: 17px;
                         font-weight: 600;
                         color: Theme.ink-primary;
@@ -703,7 +729,11 @@ export component StatsView inherits Rectangle {
                     }
 
                     Text {
-                        text: "Şarkı dinledikçe toplam süren, en çok dinlediğin parçalar ve sanatçılar burada görünecek.";
+                        text: App.stats-tab == 0 && !App.signed-in
+                            ? "YouTube Music hesap istatistiklerini görmek için Ayarlar'dan Google hesabınla giriş yap. Yerel istatistiklerin için \"Bu Uygulama\" sekmesine geçebilirsin."
+                            : (App.stats-tab == 0
+                                ? "YouTube Music geçmişinde kayıtlı dinleme bulunduğunda toplam süren, en çok dinlediğin parçalar ve sanatçılar burada görünecek."
+                                : "Şarkı dinledikçe toplam süren, en çok dinlediğin parçalar ve sanatçılar burada görünecek.");
                         font-size: 13px;
                         color: Theme.ink-secondary;
                         horizontal-alignment: center;

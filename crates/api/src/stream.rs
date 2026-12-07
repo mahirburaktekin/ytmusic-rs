@@ -15,8 +15,8 @@ use ytm_core::{StreamInfo, StreamQuality};
 use crate::client::unix_now;
 use crate::error::ApiError;
 
-/// Format selector: direct HTTP(S) AAC-LC in M4A, avoiding HLS manifests and WebM/Opus.
-pub const FORMAT: &str = "bestaudio[ext=m4a][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[acodec^=mp4a.40.2][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[ext=m4a]";
+/// Format selector: direct HTTP(S) AAC-LC in M4A, preferring 256 kbps Premium AAC (`itag 141`) when available.
+pub const FORMAT: &str = "bestaudio[abr>=200][ext=m4a][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[ext=m4a][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[acodec^=mp4a.40.2][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[ext=m4a]";
 
 /// `yt-dlp` format selector for a given [`StreamQuality`] tier.
 pub fn format_for_quality(q: StreamQuality) -> &'static str {

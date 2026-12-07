@@ -218,7 +218,7 @@ component LyricsView inherits VerticalLayout {
         if self.active-line >= 0 && lyr.content-height > lyr.visible-height {
             lyr.content-y = max(
                 lyr.visible-height - lyr.content-height,
-                min(0px, -(self.active-line * 36px) + lyr.visible-height * 0.35),
+                min(0px, -(lyr.content-height * self.active-line / max(1, App.lyrics.length)) + lyr.visible-height * 0.35),
             );
         }
     }
@@ -228,19 +228,23 @@ component LyricsView inherits VerticalLayout {
         content-width: self.visible-width;
         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+        animate content-y { duration: 420ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
         VerticalLayout {
             width: lyr.visible-width;
-            spacing: 6px;
-            padding-top: 4px;
-            padding-bottom: 12px;
+            spacing: 4px;
+            padding-top: 6px;
+            padding-bottom: 20px;
             for l[i] in App.lyrics: Rectangle {
                 property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
-                min-height: is-active ? 38px : 26px;
+                property <bool> is-past: App.lyric-line >= 0 && i < App.lyric-line;
+                width: 100%;
                 border-radius: 10px;
                 background: is-active ? Theme.accent.with-alpha(Theme.night ? 0.14 : 0.12) : (App.lyrics-synced && lta.has-hover ? Theme.hover : transparent);
                 border-width: is-active ? 1px : 0px;
                 border-color: Theme.accent.with-alpha(0.32);
-                animate background { duration: 200ms; easing: ease-out; }
+                opacity: App.lyric-line < 0 ? 0.92 : (is-active ? 1.0 : (is-past ? 0.42 : (App.lyrics-synced && lta.has-hover ? 0.85 : 0.65)));
+                animate background { duration: 280ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                animate opacity { duration: 280ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                 lta := TouchArea {
                     mouse-cursor: App.lyrics-synced ? pointer : default;
                     clicked => {
@@ -250,22 +254,22 @@ component LyricsView inherits VerticalLayout {
                     }
                 }
 
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    padding-top: is-active ? 6px : 3px;
-                    padding-bottom: is-active ? 6px : 3px;
+                VerticalLayout {
+                    width: 100%;
+                    padding: 8px;
                     Text {
+                        width: 100%;
                         text: l;
                         wrap: word-wrap;
-                        font-size: is-active ? 18px : 14px;
-                        font-weight: is-active ? 700 : 400;
-                        color: App.lyric-line < 0 ? Theme.ink-primary : (is-active ? Theme.ink-primary : Theme.ink-muted);
-                        animate color { duration: 200ms; easing: ease-out; }
+                        font-size: is-active ? 18px : (is-past ? 14px : 14.5px);
+                        font-weight: is-active ? 700 : 500;
+                        color: App.lyric-line < 0 ? Theme.ink-primary : (is-active ? Theme.ink : (is-past ? Theme.ink-muted : Theme.ink-secondary));
+                        animate font-size, color { duration: 280ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                     }
                 }
             }
             if App.lyrics-source != "": Text {
+                width: 100%;
                 text: App.lyrics-source;
                 font-size: 11px;
                 color: Theme.ink-muted;

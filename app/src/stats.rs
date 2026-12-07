@@ -177,6 +177,23 @@ impl ListenStats {
         items
     }
 
+    /// Aggregate a slice of YouTube Music history tracks (`FEmusic_history`) into [`ListenStats`].
+    pub fn from_history(tracks: &[Track]) -> Self {
+        let mut stats = Self::default();
+        for track in tracks {
+            if track.video_id.trim().is_empty() {
+                continue;
+            }
+            stats.record_play(track);
+            if let Some(secs) = track.duration_secs {
+                if secs > 0 {
+                    stats.add_listen_secs(track, secs as u64);
+                }
+            }
+        }
+        stats
+    }
+
     pub fn clear(&mut self) {
         self.total_listen_secs = 0;
         self.total_plays = 0;
@@ -302,5 +319,30 @@ mod tests {
         assert_eq!(format_duration(2520), "42 dk");
         assert_eq!(format_duration(7200), "2 sa");
         assert_eq!(format_duration(8100), "2 sa 15 dk");
+    }
+
+    #[test]
+    fn from_history_aggregates_plays_artists_and_durations() {
+        let mut t1 = sample_track("v1", "Song One", "Artist A");
+        t1.duration_secs = Some(200);
+        let mut t2 = sample_track("v2", "Song Two", "Artist A");
+        t2.duration_secs = Some(150);
+        let mut t3 = sample_track("v3", "Song Three", "Artist B");
+        t3.duration_secs = None;
+        let empty = sample_track("", "Ignored", "Nobody");
+
+        let stats = ListenStats::from_history(&[t1.clone(), t1, t2, t3, empty]);
+        assert_eq!(stats.total_plays, 4);
+        assert_eq!(stats.total_listen_secs, 550);
+        assert_eq!(stats.tracks["v1"].play_count, 2);
+        assert_eq!(stats.tracks["v1"].listen_secs, 400);
+        assert_eq!(stats.tracks["v2"].play_count, 1);
+        assert_eq!(stats.tracks["v2"].listen_secs, 150);
+        assert_eq!(stats.tracks["v3"].play_count, 1);
+        assert_eq!(stats.tracks["v3"].listen_secs, 0);
+        assert_eq!(stats.artists["Artist A"].play_count, 3);
+        assert_eq!(stats.artists["Artist A"].listen_secs, 550);
+        assert_eq!(stats.artists["Artist B"].play_count, 1);
+        assert_eq!(stats.artists.len(), 2);
     }
 }

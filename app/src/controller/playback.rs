@@ -1253,11 +1253,16 @@ impl Controller {
     }
 
     pub(super) fn refresh_listen_stats_ui(&self) {
-        let total_time = crate::stats::format_duration(self.listen_stats.total_listen_secs);
-        let total_plays = self.listen_stats.total_plays.to_string();
-        let unique_artists = self.listen_stats.artists.len().to_string();
+        let stats = if self.stats_tab == 0 {
+            &self.yt_stats
+        } else {
+            &self.listen_stats
+        };
+        let total_time = crate::stats::format_duration(stats.total_listen_secs);
+        let total_plays = stats.total_plays.to_string();
+        let unique_artists = stats.artists.len().to_string();
 
-        let top_tracks = self.listen_stats.top_tracks(10);
+        let top_tracks = stats.top_tracks(10);
         let max_track_plays = top_tracks.first().map(|t| t.play_count).unwrap_or(1).max(1) as f32;
         let track_rows: Vec<StatRow> = top_tracks
             .into_iter()
@@ -1272,7 +1277,7 @@ impl Controller {
             })
             .collect();
 
-        let top_artists = self.listen_stats.top_artists(10);
+        let top_artists = stats.top_artists(10);
         let max_artist_plays = top_artists.first().map(|a| a.play_count).unwrap_or(1).max(1) as f32;
         let artist_rows: Vec<StatRow> = top_artists
             .into_iter()
@@ -1307,7 +1312,20 @@ impl Controller {
     }
 
     pub(super) fn play_stat_track(&mut self, video_id: String) {
-        let Some(stat) = self.listen_stats.tracks.get(&video_id).cloned() else { return };
+        let primary = if self.stats_tab == 0 {
+            &self.yt_stats
+        } else {
+            &self.listen_stats
+        };
+        let Some(stat) = primary
+            .tracks
+            .get(&video_id)
+            .or_else(|| self.listen_stats.tracks.get(&video_id))
+            .or_else(|| self.yt_stats.tracks.get(&video_id))
+            .cloned()
+        else {
+            return;
+        };
         let artists = if stat.artist.trim().is_empty() {
             Vec::new()
         } else {

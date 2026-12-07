@@ -180,6 +180,7 @@ pub(super) enum Pending {
     SidebarPlaylists,
     AddToPlaylist { title: String },
     RemoveFromPlaylist,
+    StatsHistory,
     Silent,
 }
 
@@ -327,6 +328,9 @@ pub struct Controller {
     pub(super) sleep_timer_mode: i32,
     pub(super) update_url: String,
     pub(super) listen_stats: crate::stats::ListenStats,
+    pub(super) yt_stats: crate::stats::ListenStats,
+    pub(super) yt_stats_loaded: bool,
+    pub(super) stats_tab: i32,
     pub(super) counted_current_play: bool,
     pub(super) last_stat_pos_secs: Option<u64>,
     pub(super) stats_dirty: bool,
@@ -418,6 +422,9 @@ impl Controller {
             sleep_timer_mode: 0,
             update_url: String::new(),
             listen_stats,
+            yt_stats: crate::stats::ListenStats::default(),
+            yt_stats_loaded: false,
+            stats_tab: 0,
             counted_current_play: false,
             last_stat_pos_secs: None,
             stats_dirty: false,
@@ -713,6 +720,11 @@ impl Controller {
                         self.handle_expired_session();
                     }
                 }
+                Pending::StatsHistory => {
+                    if matches!(self.route, Route::Stats) && self.stats_tab == 0 {
+                        self.with_app(|a| a.set_loading(false));
+                    }
+                }
                 Pending::HomeRecent
                 | Pending::BannerDetails
                 | Pending::SidebarPlaylists
@@ -835,6 +847,14 @@ impl Controller {
                 self.toast(&format!("\"{title}\" listesine eklendi"));
             }
             (Pending::RemoveFromPlaylist, Response::Done { .. }) => {}
+            (Pending::StatsHistory, Response::Tracks(tracks)) => {
+                self.yt_stats = crate::stats::ListenStats::from_history(&tracks);
+                self.yt_stats_loaded = true;
+                if matches!(self.route, Route::Stats) {
+                    self.with_app(|a| a.set_loading(false));
+                    self.refresh_listen_stats_ui();
+                }
+            }
             (p, r) => log::debug!("ignored response {p:?}: {}", resp_name(&r)),
         }
     }
@@ -966,6 +986,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_move_queue_item(|from, to| dispatch(move |c| c.move_queue_item(from, to)));
     a.on_clear_queue(|| dispatch(|c| c.clear_queue()));
     a.on_want_art(|s, i| dispatch(move |c| c.want_art(s, i)));
+    a.on_select_stats_tab(|i| dispatch(move |c| c.select_stats_tab(i)));
     a.on_play_stat_track(|id| dispatch(move |c| c.play_stat_track(id.into())));
     a.on_open_stat_artist(|name| dispatch(move |c| c.open_stat_artist(name.into())));
     a.on_clear_stats(|| dispatch(|c| c.clear_stats()));

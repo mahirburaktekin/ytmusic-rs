@@ -372,8 +372,13 @@ pub fn parse_player_response_with_quality(
             let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
             let is_aac_lc = mime.contains("mp4a.40.2");
             let is_default = is_default_audio_track(f);
-            let bitrate = f.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
-            (is_aac_lc, is_default, bitrate)
+            let is_itag_141 = f.get("itag").and_then(Value::as_u64) == Some(141);
+            let bitrate = f
+                .get("bitrate")
+                .or_else(|| f.get("averageBitrate"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            (is_aac_lc, is_default, bitrate, is_itag_141)
         }),
     }
     .ok_or_else(|| ApiError::Parse("no direct AAC audio format".into()))?;

@@ -91,6 +91,8 @@ impl Controller {
         self.had_startup_cookie = false;
         self.user_playlists.clear();
         self.user_playlists_loaded = false;
+        self.yt_stats.clear();
+        self.yt_stats_loaded = false;
         self.clear_sidebar_playlists();
         if let Some(ui) = self.ui.upgrade() {
             ui.set_has_avatar(false);
@@ -117,6 +119,8 @@ impl Controller {
         self.signed_in = false;
         self.user_playlists.clear();
         self.user_playlists_loaded = false;
+        self.yt_stats.clear();
+        self.yt_stats_loaded = false;
         self.clear_sidebar_playlists();
         crate::config::save_cookie(None);
         self.send(Request::SignOut, Pending::Silent);
@@ -128,7 +132,7 @@ impl Controller {
             a.set_account_name(SharedString::new());
         });
         self.toast("Oturumun süresi doldu, lütfen tekrar giriş yap");
-        if matches!(self.route, Route::Library(_)) {
+        if matches!(self.route, Route::Library(_) | Route::Stats) {
             self.show_route();
         }
     }

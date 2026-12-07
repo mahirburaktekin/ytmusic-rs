@@ -208,11 +208,32 @@ impl Controller {
                 self.set_label("Yerel dosyalar");
             }
             Route::Stats => {
+                if self.stats_tab == 0 && self.signed_in {
+                    if !self.yt_stats_loaded {
+                        loading(self);
+                    }
+                    self.send(Request::History, Pending::StatsHistory);
+                }
                 self.refresh_listen_stats_ui();
                 view(self, V_STATS);
                 self.set_label("İstatistikler");
             }
         }
+    }
+
+    pub(super) fn select_stats_tab(&mut self, tab: i32) {
+        let tab = if tab == 1 { 1 } else { 0 };
+        self.stats_tab = tab;
+        self.with_app(|a| a.set_stats_tab(tab));
+        if tab == 0 && self.signed_in {
+            if !self.yt_stats_loaded {
+                self.with_app(|a| a.set_loading(true));
+            }
+            self.send(Request::History, Pending::StatsHistory);
+        } else {
+            self.with_app(|a| a.set_loading(false));
+        }
+        self.refresh_listen_stats_ui();
     }
 
     pub(super) fn navigate(&mut self, i: i32) {

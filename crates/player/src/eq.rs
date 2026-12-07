@@ -157,9 +157,22 @@ pub struct EqProcessor {
     last_version: u64,
     enabled: bool,
     any_active: bool,
+    preamp: f64,
     band_active: [bool; EQ_BANDS],
     coeffs: [BiquadCoeffs; EQ_BANDS],
     channels: [[BiquadState; EQ_BANDS]; MAX_CHANNELS],
+}
+
+/// Transparent soft-knee limiter above `0.90` that leaves signals `<= 0.90`
+/// bit-for-bit untouched while smoothly compressing peaks into `(-1.0, 1.0)`.
+#[inline]
+fn soft_limit(y: f32) -> f32 {
+    let a = y.abs();
+    if a > 0.90 {
+        y.signum() * (0.90 + 0.10 * ((a - 0.90) / 0.10).tanh())
+    } else {
+        y
+    }
 }
 
 impl EqProcessor {
@@ -170,6 +183,7 @@ impl EqProcessor {
             last_version: u64::MAX,
             enabled: false,
             any_active: false,
+            preamp: 1.0,
             band_active: [false; EQ_BANDS],
             coeffs: [BiquadCoeffs::IDENTITY; EQ_BANDS],
             channels: [[BiquadState::default(); EQ_BANDS]; MAX_CHANNELS],
@@ -214,20 +228,30 @@ impl EqProcessor {
         self.enabled = self.state.enabled.load(Ordering::Relaxed);
         let fs = self.sample_rate as f64;
         let mut any = false;
+        let mut max_positive_db = 0.0_f32;
         for i in 0..EQ_BANDS {
-            let db = f32::from_bits(self.state.bands_db[i].load(Ordering::Relaxed)) as f64;
+            let db_f32 = f32::from_bits(self.state.bands_db[i].load(Ordering::Relaxed));
+            let db = db_f32 as f64;
             let active = db.is_finite()
                 && db.abs() >= 1e-4
                 && fs > 0.0
                 && (EQ_FREQS_HZ[i] as f64) < fs * 0.495;
             self.band_active[i] = active;
             self.coeffs[i] = if active {
+                if db_f32 > max_positive_db {
+                    max_positive_db = db_f32;
+                }
                 BiquadCoeffs::peaking(EQ_FREQS_HZ[i] as f64, fs, db, EQ_Q)
             } else {
                 BiquadCoeffs::IDENTITY
             };
             any |= active;
         }
+        self.preamp = if max_positive_db > 0.0 {
+            10f32.powf(-(max_positive_db * 0.45) / 20.0) as f64
+        } else {
+            1.0
+        };
         self.any_active = any;
         if was_enabled && !self.enabled {
             self.reset();
@@ -247,9 +271,9 @@ impl EqProcessor {
             return 0.0;
         }
         if !self.any_active || channel >= MAX_CHANNELS {
-            return sample.clamp(-1.0, 1.0);
+            return soft_limit(sample);
         }
-        let mut x = sample as f64;
+        let mut x = (sample as f64) * self.preamp;
         let ch_state = &mut self.channels[channel];
         for b in 0..EQ_BANDS {
             if self.band_active[b] {
@@ -257,7 +281,7 @@ impl EqProcessor {
             }
         }
         if x.is_finite() {
-            (x as f32).clamp(-1.0, 1.0)
+            soft_limit(x as f32)
         } else {
             self.reset();
             0.0
@@ -314,19 +338,21 @@ mod tests {
         // Baseline RMS of a 1 kHz sine wave (band index 8).
         let flat_rms = sine_rms(&mut proc, 1000.0, rate, frames);
 
-        // +6 dB boost at 1 kHz should roughly double amplitude (+6 dB => ~1.995x).
+        // +6 dB boost at 1 kHz with automatic preamp headroom (-6 * 0.45 = -2.7 dB) => ~+3.3 dB net.
         let mut boost = [0.0; EQ_BANDS];
         boost[8] = 6.0;
         state.set(true, boost);
         proc.reset();
         let boost_rms = sine_rms(&mut proc, 1000.0, rate, frames);
         let boost_db = 20.0 * (boost_rms / flat_rms).log10();
+        let expected_preamp_db = -6.0 * 0.45;
         assert!(
-            (boost_db - 6.0).abs() < 0.5,
-            "expected ~+6 dB at 1 kHz, got {boost_db:.2} dB"
+            (boost_db - (6.0 + expected_preamp_db)).abs() < 0.5,
+            "expected ~+{:.2} dB net at 1 kHz, got {boost_db:.2} dB",
+            6.0 + expected_preamp_db
         );
 
-        // -6 dB cut at 1 kHz should roughly halve amplitude (-6 dB => ~0.501x).
+        // -6 dB cut at 1 kHz has no positive boost (preamp = 1.0) => ~-6 dB.
         let mut cut = [0.0; EQ_BANDS];
         cut[8] = -6.0;
         state.set(true, cut);
@@ -338,7 +364,8 @@ mod tests {
             "expected ~-6 dB at 1 kHz, got {cut_db:.2} dB"
         );
 
-        // Boosting a distant band (63 Hz, index 2) should barely affect 1 kHz.
+        // Boosting a distant band (63 Hz, index 2) should apply only preamp headroom at 1 kHz,
+        // keeping the relative 1 kHz boost vs distant band at ~+6 dB.
         let mut distant = [0.0; EQ_BANDS];
         distant[2] = 6.0;
         state.set(true, distant);
@@ -346,9 +373,28 @@ mod tests {
         let distant_rms = sine_rms(&mut proc, 1000.0, rate, frames);
         let distant_db = 20.0 * (distant_rms / flat_rms).log10();
         assert!(
-            distant_db.abs() < 0.3,
-            "expected ~0 dB at 1 kHz when boosting 63 Hz, got {distant_db:.2} dB"
+            (distant_db - expected_preamp_db).abs() < 0.3,
+            "expected ~{expected_preamp_db:.2} dB at 1 kHz when boosting 63 Hz, got {distant_db:.2} dB"
         );
+        assert!(
+            ((boost_db - distant_db) - 6.0).abs() < 0.5,
+            "expected ~+6 dB relative boost at 1 kHz, got {:.2} dB",
+            boost_db - distant_db
+        );
+    }
+
+    #[test]
+    fn soft_knee_limiter_preserves_unity_and_compresses_peaks() {
+        // Signals with |y| <= 0.90 are untouched bit-for-bit.
+        for &v in &[-0.90_f32, -0.5, -0.1, 0.0, 0.1, 0.5, 0.90] {
+            assert_eq!(soft_limit(v), v);
+        }
+        // Signals above 0.90 are smoothly compressed strictly inside (-1.0, 1.0) and monotonic.
+        let a = soft_limit(0.95);
+        let b = soft_limit(1.20);
+        let c = soft_limit(2.50);
+        assert!(a > 0.90 && a < b && b < c && c <= 1.0);
+        assert_eq!(soft_limit(-1.20), -b);
     }
 
     #[test]
