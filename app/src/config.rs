@@ -153,7 +153,7 @@ pub fn save_cookie(cookie: Option<&str>) {
 }
 
 pub fn load_night() -> bool {
-    read("theme").as_deref() == Some("dark")
+    read("theme").as_deref() != Some("light")
 }
 
 pub fn save_night(night: bool) {

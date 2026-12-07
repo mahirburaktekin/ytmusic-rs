@@ -1,21 +1,40 @@
-// Full-height dark glass sidebar (design: <nav aria-label="Kenar çubuğu">).
-import { Theme, App } from "theme.slint";
+// 210px matte navigation rail with rounded active pill, 3px Theme.accent indicator bar,
+// generous vertical rhythm, and bottom settings/account chip.
+import { Theme, App, Icon, Icons } from "theme.slint";
 
 component SideItem inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     callback clicked();
-    height: 48px;
-    width: label.preferred-width + 44px;
-    border-radius: 24px;
-    background: active ? Theme.pill : (ta.has-hover ? #ffffff14 : transparent);
-    label := Text {
-        x: 22px;
+    height: 36px;
+    border-radius: 10px;
+    background: active ? Theme.bg-elevated : (ta.has-hover ? Theme.hover : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: Theme.border-hairline;
+    animate background { duration: 100ms; easing: ease-out; }
+
+    // 3px left accent indicator bar on active item
+    Rectangle {
+        x: 0px;
+        y: (parent.height - 18px) / 2;
+        width: 3px;
+        height: 18px;
+        border-radius: 1.5px;
+        background: root.active ? Theme.accent : transparent;
+        animate background { duration: 450ms; easing: ease-in-out; }
+    }
+
+    Text {
+        x: 14px;
+        width: parent.width - 24px;
+        height: parent.height;
         text: root.text;
-        font-size: 16px;
-        font-weight: root.active ? 400 : 300;
-        color: root.active ? Theme.accent : (ta.has-hover ? #ffffff : #ffffffd1);
+        font-size: 13.5px;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? Theme.ink-primary : (ta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+        animate color { duration: 100ms; easing: ease-out; }
         vertical-alignment: center;
+        overflow: elide;
     }
 
     ta := TouchArea {
@@ -27,64 +46,104 @@ component SideItem inherits Rectangle {
 }
 
 component SideHeading inherits Text {
-    font-size: 19px;
-    font-weight: 400;
-    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1.1px;
+    color: Theme.ink-muted;
 }
 
 export component Sidebar inherits Rectangle {
-    background: Theme.glass;
-    border-top-left-radius: 28px;
-    border-bottom-left-radius: 28px;
-    border-width: 1px;
-    border-color: Theme.glass-border;
+    background: Theme.bg-rail;
+
+    // 1px crisp right hairline border
+    Rectangle {
+        x: parent.width - 1px;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: Theme.border-hairline;
+    }
 
     VerticalLayout {
-        padding-top: 26px;
-        padding-left: 24px;
-        padding-right: 70px;
-        padding-bottom: 30px;
-        spacing: 10px;
-        alignment: start;
-        // Room where the design draws window controls (we keep native decorations).
-        Rectangle {
-            height: 53px;
-        }
+        padding-top: 18px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-bottom: 14px;
+        spacing: 4px;
 
         HorizontalLayout {
-            padding-left: 22px;
-            padding-bottom: 10px;
+            padding-left: 10px;
+            padding-bottom: 6px;
             SideHeading {
-                text: "Kitaplık";
+                text: "KİTAPLIK";
             }
         }
 
-        for t[i] in ["Göz at", "Şarkılar", "Albümler", "Sanatçılar", "Radyo"]: HorizontalLayout {
-            alignment: start;
-            SideItem {
-                text: t;
-                active: App.nav == i;
-                clicked => {
-                    App.navigate(i);
+        for t[i] in ["Göz at", "Şarkılar", "Albümler", "Sanatçılar", "Radyo"]: SideItem {
+            text: t;
+            active: App.nav == i;
+            clicked => {
+                App.navigate(i);
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-top: 22px;
+            padding-bottom: 6px;
+            SideHeading {
+                text: "MÜZİĞİM";
+            }
+        }
+
+        for t[i] in ["Son çalınanlar", "Favori şarkılar", "Çalma listeleri", "Yerel dosyalar"]: SideItem {
+            text: t;
+            active: App.nav == i + 5;
+            clicked => {
+                App.navigate(i + 5);
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        // Bottom user / settings chip
+        Rectangle {
+            height: 40px;
+            border-radius: 12px;
+            background: sta.has-hover ? Theme.bg-elevated : Theme.bg-panel;
+            border-width: 1px;
+            border-color: sta.has-hover ? Theme.border-hover : Theme.border-hairline;
+            animate background, border-color { duration: 100ms; easing: ease-out; }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+                Icon {
+                    y: (parent.height - 16px) / 2;
+                    commands: Icons.settings;
+                    width: 16px;
+                    height: 16px;
+                    tint: sta.has-hover ? Theme.accent : Theme.ink-secondary;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: App.signed-in && App.account-name != "" ? App.account-name : "Ayarlar & Giriş";
+                    font-size: 12.5px;
+                    font-weight: 500;
+                    color: Theme.ink-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
-        }
-        HorizontalLayout {
-            padding-left: 22px;
-            padding-top: 40px;
-            padding-bottom: 10px;
-            SideHeading {
-                text: "Müziğim";
-            }
-        }
 
-        for t[i] in ["Son çalınanlar", "Favori şarkılar", "Çalma listeleri", "Yerel dosyalar"]: HorizontalLayout {
-            alignment: start;
-            SideItem {
-                text: t;
-                active: App.nav == i + 5;
+            sta := TouchArea {
+                mouse-cursor: pointer;
                 clicked => {
-                    App.navigate(i + 5);
+                    App.top-action(0);
                 }
             }
         }

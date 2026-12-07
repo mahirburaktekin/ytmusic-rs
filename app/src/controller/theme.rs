@@ -17,12 +17,17 @@ impl Controller {
         self.apply_tint();
     }
 
-    /// Window background: a muted version of the current cover's colour.
+    /// Window ambient tint and dynamic signature accent colour derived from the
+    /// current cover art.
     pub(super) fn apply_tint(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let night = ui.global::<Theme>().get_night();
-        let c = tint_color(self.cover_rgb, night);
-        ui.global::<App>().set_tint(c);
+        let t = ui.global::<Theme>();
+        let night = t.get_night();
+        let tint = tint_color(self.cover_rgb, night);
+        let (accent, accent_ink) = accent_color(self.cover_rgb, night);
+        t.set_accent(accent);
+        t.set_accent_ink(accent_ink);
+        ui.global::<App>().set_tint(tint);
     }
 }
 
@@ -43,34 +48,29 @@ pub(super) fn dominant_rgb(img: &Image) -> Option<[f32; 3]> {
     (wsum > 0.0).then(|| acc.map(|v| v / wsum / 255.0))
 }
 
-/// Muted, low-saturation background derived from a cover colour.
-fn tint_color(rgb: Option<[f32; 3]>, night: bool) -> slint::Color {
-    let (h, s) = match rgb {
-        Some([r, g, b]) => {
-            let mx = r.max(g).max(b);
-            let mn = r.min(g).min(b);
-            let d = mx - mn;
-            let l = (mx + mn) / 2.0;
-            let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-3) };
-            let h = if d == 0.0 {
-                0.0
-            } else if mx == r {
-                60.0 * (((g - b) / d).rem_euclid(6.0))
-            } else if mx == g {
-                60.0 * ((b - r) / d + 2.0)
-            } else {
-                60.0 * ((r - g) / d + 4.0)
-            };
-            (h, (s * 0.45).min(0.30))
-        }
-        // the design's warm taupe
-        None => (15.0, 0.08),
+fn rgb_to_hsl([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    let d = mx - mn;
+    let l = (mx + mn) / 2.0;
+    let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-3) };
+    let h = if d == 0.0 {
+        0.0
+    } else if mx == r {
+        60.0 * (((g - b) / d).rem_euclid(6.0))
+    } else if mx == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
     };
-    let l = if night { 0.13 } else { 0.68 };
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
     let c = (1.0 - (2.0 * l - 1.0_f32).abs()) * s;
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
     let m = l - c / 2.0;
-    let (r, g, b) = match h as u32 / 60 {
+    let (r, g, b) = match (h.rem_euclid(360.0) as u32) / 60 {
         0 => (c, x, 0.0),
         1 => (x, c, 0.0),
         2 => (0.0, c, x),
@@ -78,8 +78,57 @@ fn tint_color(rgb: Option<[f32; 3]>, night: bool) -> slint::Color {
         4 => (x, 0.0, c),
         _ => (c, 0.0, x),
     };
-    let u = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    [(r + m).clamp(0.0, 1.0), (g + m).clamp(0.0, 1.0), (b + m).clamp(0.0, 1.0)]
+}
+
+fn rgb_to_color([r, g, b]: [f32; 3]) -> slint::Color {
+    let u = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     slint::Color::from_rgb_u8(u(r), u(g), u(b))
+}
+
+/// Muted, low-saturation ambient tint derived from a cover colour.
+fn tint_color(rgb: Option<[f32; 3]>, night: bool) -> slint::Color {
+    let (h, s) = match rgb {
+        Some(c) => {
+            let (h, s, _) = rgb_to_hsl(c);
+            (h, (s * 0.45).min(0.32))
+        }
+        None => (42.0, 0.14),
+    };
+    let l = if night { 0.16 } else { 0.84 };
+    rgb_to_color(hsl_to_rgb(h, s, l))
+}
+
+/// Dynamic signature accent colour and accessible foreground ink derived from
+/// the current track's cover art.
+pub(super) fn accent_color(rgb: Option<[f32; 3]>, night: bool) -> (slint::Color, slint::Color) {
+    let fallback = || {
+        if night {
+            (slint::Color::from_rgb_u8(0xF5, 0xC8, 0x4C), slint::Color::from_rgb_u8(0x11, 0x12, 0x15))
+        } else {
+            (slint::Color::from_rgb_u8(0xD9, 0x9B, 0x00), slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF))
+        }
+    };
+    let Some(c) = rgb else {
+        return fallback();
+    };
+    let (h, s, l) = rgb_to_hsl(c);
+    if s < 0.08 {
+        return fallback();
+    }
+    let (s_out, l_out) = if night {
+        (s.clamp(0.55, 0.85), l.clamp(0.58, 0.70))
+    } else {
+        (s.clamp(0.62, 0.85), l.clamp(0.38, 0.46))
+    };
+    let out = hsl_to_rgb(h, s_out, l_out);
+    let lum = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
+    let ink = if lum > 0.42 {
+        slint::Color::from_rgb_u8(0x11, 0x12, 0x15)
+    } else {
+        slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF)
+    };
+    (rgb_to_color(out), ink)
 }
 
 /// The design's bar heights (22%..100%), phase-shifted per track, used until
@@ -123,5 +172,29 @@ mod tests {
         let w = resample_wave(&[0.0, 1.0, 0.5]);
         assert_eq!(w.len(), WAVE_BARS);
         assert!(w.iter().all(|v| (0.22..=1.0).contains(v)));
+    }
+
+    #[test]
+    fn accent_color_fallbacks_and_contrast() {
+        let dark_ink = slint::Color::from_rgb_u8(0x11, 0x12, 0x15);
+        let light_ink = slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF);
+        let gold_night = slint::Color::from_rgb_u8(0xF5, 0xC8, 0x4C);
+        let gold_day = slint::Color::from_rgb_u8(0xD9, 0x9B, 0x00);
+
+        // None and near-achromatic covers fall back to signature gold
+        assert_eq!(accent_color(None, true), (gold_night, dark_ink));
+        assert_eq!(accent_color(None, false), (gold_day, light_ink));
+        assert_eq!(accent_color(Some([0.5, 0.5, 0.5]), true), (gold_night, dark_ink));
+        assert_eq!(accent_color(Some([0.52, 0.50, 0.49]), false), (gold_day, light_ink));
+
+        // Chromatic blue in day mode is deep -> white ink
+        let (blue_day, blue_day_ink) = accent_color(Some([0.1, 0.2, 0.9]), false);
+        assert_ne!(blue_day, gold_day);
+        assert_eq!(blue_day_ink, light_ink);
+
+        // Bright yellow-green in night mode has high luminance -> dark ink
+        let (lime_night, lime_night_ink) = accent_color(Some([0.7, 0.95, 0.2]), true);
+        assert_ne!(lime_night, gold_night);
+        assert_eq!(lime_night_ink, dark_ink);
     }
 }

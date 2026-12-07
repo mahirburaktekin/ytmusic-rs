@@ -2,111 +2,136 @@
 import { ScrollView, ListView, LineEdit } from "std-widgets.slint";
 import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader } from "theme.slint";
 
-component Header inherits HorizontalLayout {
+component Header inherits Rectangle {
     in property <PageHeader> page;
     in property <bool> playable: true;
-    spacing: 24px;
-    height: 180px;
-    Cover {
-        width: 180px;
-        height: 180px;
-        radius: 22px;
-        round: root.page.round;
-        cover: root.page.cover;
-        art: root.page.art;
-        has-art: root.page.has-art;
-        if root.page.round && !root.page.has-art: Silhouette {
-            width: parent.width * 0.7;
-            height: self.width;
-            x: (parent.width - self.width) / 2;
-            y: parent.height - self.height;
-        }
-    }
+    height: 204px;
+    border-radius: 18px;
+    border-width: 1px;
+    border-color: Theme.border-hairline;
+    clip: true;
 
-    VerticalLayout {
-        spacing: 6px;
-        alignment: center;
-        Text {
-            text: root.page.kicker;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 1.32px;
-            color: Theme.orange;
+    property <color> hero-tint: App.tint.with-alpha(Theme.night ? 0.30 : 0.22);
+    animate hero-tint { duration: 550ms; easing: ease-in-out; }
+    background: @linear-gradient(135deg, self.hero-tint 0%, Theme.bg-panel 72%);
+
+    HorizontalLayout {
+        padding: 18px;
+        spacing: 22px;
+
+        Rectangle {
+            width: 168px;
+            height: 168px;
+            border-radius: root.page.round ? 84px : 16px;
+            background: transparent;
+            drop-shadow-blur: 22px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.night ? #00000050 : #11121520;
+
+            Cover {
+                width: 168px;
+                height: 168px;
+                radius: 16px;
+                round: root.page.round;
+                cover: root.page.cover;
+                art: root.page.art;
+                has-art: root.page.has-art;
+                if root.page.round && !root.page.has-art: Silhouette {
+                    width: parent.width * 0.7;
+                    height: self.width;
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height;
+                }
+            }
         }
 
-        Text {
-            text: root.page.title;
-            font-size: 30px;
-            font-weight: 700;
-            color: Theme.ink;
-            overflow: elide;
-        }
-
-        if root.page.subtitle != "": Text {
-            text: root.page.subtitle;
-            font-size: 14px;
-            font-weight: 500;
-            color: Theme.icon;
-            overflow: elide;
-        }
-        if root.page.meta != "": Text {
-            text: root.page.meta;
-            font-size: 13px;
-            color: Theme.muted;
-            overflow: elide;
-        }
-        if root.page.description != "": Rectangle {
-            height: 36px;
-            clip: true;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 5px;
+            alignment: center;
             Text {
-                width: 100%;
-                height: 100%;
-                text: root.page.description;
-                font-size: 13px;
-                color: Theme.muted;
-                wrap: word-wrap;
+                text: root.page.kicker;
+                font-size: 11px;
+                font-weight: 700;
+                letter-spacing: 1.32px;
+                color: Theme.accent;
+                animate color { duration: 450ms; easing: ease-in-out; }
+            }
+
+            Text {
+                text: root.page.title;
+                font-size: 28px;
+                font-weight: 700;
+                color: Theme.ink-primary;
                 overflow: elide;
             }
-        }
-        if root.playable: HorizontalLayout {
-            padding-top: 8px;
-            spacing: 10px;
-            alignment: start;
-            PillButton {
-                text: "Çal";
-                icon: Icons.play;
-                primary: true;
-                clicked => {
-                    App.play-page(false);
+
+            if root.page.subtitle != "": Text {
+                text: root.page.subtitle;
+                font-size: 13.5px;
+                font-weight: 500;
+                color: Theme.ink-primary;
+                overflow: elide;
+            }
+            if root.page.meta != "": Text {
+                text: root.page.meta;
+                font-size: 12.5px;
+                color: Theme.ink-secondary;
+                overflow: elide;
+            }
+            if root.page.description != "": Rectangle {
+                height: 36px;
+                clip: true;
+                Text {
+                    width: 100%;
+                    height: 100%;
+                    text: root.page.description;
+                    font-size: 12.5px;
+                    color: Theme.ink-secondary;
+                    wrap: word-wrap;
+                    overflow: elide;
                 }
             }
-
-            PillButton {
-                text: "Karıştır";
-                icon: Icons.shuffle;
-                clicked => {
-                    App.play-page(true);
+            if root.playable: HorizontalLayout {
+                padding-top: 6px;
+                spacing: 8px;
+                alignment: start;
+                PillButton {
+                    text: "Çal";
+                    icon: Icons.play;
+                    primary: true;
+                    clicked => {
+                        App.play-page(false);
+                    }
                 }
-            }
 
-            if root.page.extra != "": PillButton {
-                text: root.page.extra;
-                clicked => {
-                    App.page-extra();
+                PillButton {
+                    text: "Karıştır";
+                    icon: Icons.shuffle;
+                    clicked => {
+                        App.play-page(true);
+                    }
                 }
-            }
 
-            if App.view == 3: PillButton {
-                text: App.artist-subscribed ? "Abone olundu" : "Abone ol";
-                clicked => {
-                    App.toggle-subscribe();
+                if root.page.extra != "": PillButton {
+                    text: root.page.extra;
+                    clicked => {
+                        App.page-extra();
+                    }
                 }
-            }
 
-            if App.view == 4 && App.page-owned: PillButton {
-                text: "Sil";
-                clicked => {
-                    App.delete-playlist();
+                if App.view == 3: PillButton {
+                    text: App.artist-subscribed ? "Abone olundu" : "Abone ol";
+                    clicked => {
+                        App.toggle-subscribe();
+                    }
+                }
+
+                if App.view == 4 && App.page-owned: PillButton {
+                    text: "Sil";
+                    clicked => {
+                        App.delete-playlist();
+                    }
                 }
             }
         }

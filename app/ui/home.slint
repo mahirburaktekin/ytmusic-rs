@@ -1,48 +1,37 @@
-// "Göz at" home: orange featured banner, popular artists, recent rows,
-// mood chips and the rest of the home feed shelves.
+// "Göz at" home: atmospheric featured banner, mood chips, popular artists,
+// recent tracks, and editorial home feed shelves.
 import { ScrollView } from "std-widgets.slint";
 import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, PillButton } from "theme.slint";
 
 export component FeaturedBanner inherits Rectangle {
     in property <Banner> banner;
-    min-height: 214px;
-    border-radius: 26px;
-    background: @linear-gradient(110deg, #9e4520 0%, #be5c2b 55%, #c4672f 100%);
-    drop-shadow-offset-y: 24px;
-    drop-shadow-blur: 44px;
-    drop-shadow-color: #be5c2b59;
+    min-height: 196px;
+    border-radius: 18px;
+    background: Theme.bg-panel;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.border-hover : Theme.border-hairline;
+    animate border-color { duration: 110ms; easing: ease-out; }
+    clip: true;
 
-    // decorations are clipped by the rounded card
+    // Subtle cover-accented atmospheric glow (zero drop-shadow-blur for 144Hz scroll)
     Rectangle {
-        border-radius: 26px;
-        clip: true;
-        // radial-gradient(circle at 40% 40%, rgba(240,170,120,.45), transparent 65%)
-        Rectangle {
-            x: parent.width + 30px - 300px - 30px;
-            y: -40px - 30px;
-            width: 300px;
-            height: 300px;
-            background: @radial-gradient(circle, #f0aa7873 0%, #f0aa7838 35%, #f0aa7800 65%);
-        }
+        x: parent.width - 340px;
+        y: -90px;
+        width: 380px;
+        height: 380px;
+        property <color> glow: Theme.accent.with-alpha(Theme.night ? 0.24 : 0.18);
+        animate glow { duration: 450ms; easing: ease-in-out; }
+        background: @radial-gradient(circle, self.glow 0%, transparent 68%);
+    }
 
-        Rectangle {
-            x: parent.width - 70px - 200px;
-            y: parent.height + 70px - 200px;
-            width: 200px;
-            height: 200px;
-            border-radius: 100px;
-            border-width: 1px;
-            border-color: #ffffff40;
-        }
-
-        // .cv highlight
-        Rectangle {
-            width: parent.width * 0.8;
-            height: self.width;
-            x: parent.width * 0.25 - self.width / 2;
-            y: parent.height * 0.2 - self.height / 2;
-            background: @radial-gradient(circle, #ffffff29 0%, #ffffff00 70%);
-        }
+    Rectangle {
+        x: parent.width - 210px;
+        y: parent.height - 130px;
+        width: 220px;
+        height: 220px;
+        border-radius: 110px;
+        border-width: 1px;
+        border-color: Theme.border-hairline;
     }
 
     ta := TouchArea {
@@ -53,55 +42,56 @@ export component FeaturedBanner inherits Rectangle {
     }
 
     VerticalLayout {
-        padding-top: 30px;
-        padding-bottom: 30px;
-        padding-left: 34px;
-        padding-right: 34px;
-        spacing: 10px;
+        padding-top: 26px;
+        padding-bottom: 26px;
+        padding-left: 30px;
+        padding-right: 30px;
+        spacing: 8px;
         alignment: center;
         Text {
             text: root.banner.kicker;
             font-size: 11px;
             font-weight: 700;
-            letter-spacing: 1.32px;
-            color: #ffffff;
+            letter-spacing: 1.3px;
+            color: Theme.accent;
+            animate color { duration: 450ms; easing: ease-in-out; }
         }
 
         Text {
             text: root.banner.title;
-            font-size: 30px;
+            font-size: 28px;
             font-weight: 700;
-            color: #ffffff;
+            color: Theme.ink-primary;
             overflow: elide;
         }
 
         if root.banner.description != "": HorizontalLayout {
             alignment: start;
             Text {
-                width: min(360px, root.width - 68px);
+                width: min(420px, root.width - 60px);
                 text: root.banner.description;
-                font-size: 14px;
-                color: #ffffffe6;
+                font-size: 13.5px;
+                color: Theme.ink-secondary;
                 wrap: word-wrap;
                 overflow: elide;
-                max-height: 63px;
+                max-height: 44px;
             }
         }
         HorizontalLayout {
-            padding-top: 8px;
+            padding-top: 6px;
             spacing: 10px;
             alignment: start;
             Rectangle {
-                width: 26px;
-                height: 26px;
+                width: 24px;
+                height: 24px;
                 border-radius: 8px;
-                background: #ffffff2e;
+                background: Theme.accent.with-alpha(0.18);
                 Icon {
                     commands: Icons.heart;
                     filled: true;
-                    tint: #ffffff;
-                    width: 14px;
-                    height: 14px;
+                    tint: Theme.accent;
+                    width: 13px;
+                    height: 13px;
                 }
             }
 
@@ -109,14 +99,14 @@ export component FeaturedBanner inherits Rectangle {
                 text: root.banner.strong;
                 font-size: 13px;
                 font-weight: 600;
-                color: #ffffff;
+                color: Theme.ink-primary;
                 vertical-alignment: center;
             }
 
             Text {
                 text: root.banner.meta == "" ? "" : "· " + root.banner.meta;
                 font-size: 13px;
-                color: #ffffffd9;
+                color: Theme.ink-secondary;
                 vertical-alignment: center;
             }
         }
@@ -158,8 +148,9 @@ component ArtistRow inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: parent.height - self.height;
             }
-            if ta.has-hover: Rectangle {
-                background: #ffffff1f;
+            Rectangle {
+                background: ta.has-hover ? #ffffff18 : transparent;
+                animate background { duration: 110ms; easing: ease-out; }
             }
         }
 
@@ -169,7 +160,8 @@ component ArtistRow inherits Rectangle {
             text: a.title;
             font-size: 13px;
             font-weight: 500;
-            color: Theme.ink;
+            color: ta.has-hover ? Theme.accent : Theme.ink-primary;
+            animate color { duration: 110ms; easing: ease-out; }
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -185,7 +177,22 @@ export component HomeView inherits Rectangle {
         VerticalLayout {
             width: sv.visible-width;
             spacing: 24px;
-            padding-bottom: 12px;
+            padding-bottom: 16px;
+            if App.home-chips.length > 0: Flickable {
+                height: 34px;
+                interactive: true;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for c[i] in App.home-chips: Chip {
+                        text: c;
+                        active: App.home-chip == i;
+                        clicked => {
+                            App.select-home-chip(i);
+                        }
+                    }
+                }
+            }
             if App.banner.visible: FeaturedBanner {
                 banner: App.banner;
             }
@@ -212,28 +219,13 @@ export component HomeView inherits Rectangle {
                 }
 
                 Rectangle {
-                    height: 2px;
+                    height: 4px;
                 }
 
                 for r[i] in App.home-recent: TrackRowItem {
                     track: r;
                     src: Src.home-recent;
                     index: i;
-                }
-            }
-            if App.home-chips.length > 0: Flickable {
-                height: 34px;
-                interactive: true;
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    for c[i] in App.home-chips: Chip {
-                        text: c;
-                        active: App.home-chip == i;
-                        clicked => {
-                            App.select-home-chip(i);
-                        }
-                    }
                 }
             }
             for s[i] in App.home-shelves: ShelfView {

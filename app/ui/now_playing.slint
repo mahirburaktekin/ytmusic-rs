@@ -1,14 +1,16 @@
-// Right "Şu an çalıyor" panel: cover, title, artist, tabs (Sıradaki / Sözler / İlgili).
+// Collapsible right "Şu an çalıyor" panel: cover, title, artist, pill actions,
+// segmented tabs (Sıradakiler | Sözler | İlgili), queue & karaoke synced lyrics.
 import { ScrollView, ListView } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, IconButton, Cover, Silhouette, TrackRow } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, IconButton, Cover, TrackRow } from "theme.slint";
 
 component QueueItem inherits Rectangle {
     in property <TrackRow> track;
     in property <int> index;
     property <bool> row-hover: ta.has-hover || more.hovered;
-    height: 56px;
-    border-radius: 12px;
+    height: 52px;
+    border-radius: 10px;
     background: root.row-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; easing: ease-out; }
     init => {
         if !root.track.has-art {
             App.want-art(Src.queue, root.index);
@@ -27,45 +29,50 @@ component QueueItem inherits Rectangle {
     }
 
     HorizontalLayout {
-        spacing: 12px;
+        spacing: 10px;
+        padding-left: 6px;
+        padding-right: 4px;
         padding-top: 6px;
         padding-bottom: 6px;
         Cover {
-            width: 44px;
-            height: 44px;
+            width: 40px;
+            height: 40px;
+            radius: 8px;
             cover: root.track.cover;
             art: root.track.art;
             has-art: root.track.has-art;
         }
 
         VerticalLayout {
+            horizontal-stretch: 1;
             alignment: center;
+            spacing: 2px;
             Text {
                 text: root.track.title;
-                font-size: 14px;
+                font-size: 13px;
                 font-weight: 500;
-                color: Theme.ink;
+                color: Theme.ink-primary;
                 overflow: elide;
             }
 
             Text {
                 text: root.track.artist;
-                font-size: 12px;
-                color: Theme.muted;
+                font-size: 11.5px;
+                color: Theme.ink-secondary;
                 overflow: elide;
             }
         }
 
         Rectangle {
             width: 32px;
-            height: 44px;
+            height: 40px;
             Text {
                 visible: !root.row-hover;
                 width: parent.width;
                 height: parent.height;
                 text: root.track.duration;
-                font-size: 12px;
-                color: Theme.muted;
+                font-size: 11.5px;
+                color: Theme.ink-muted;
                 vertical-alignment: center;
                 horizontal-alignment: right;
             }
@@ -73,8 +80,9 @@ component QueueItem inherits Rectangle {
             more := IconButton {
                 visible: root.row-hover;
                 width: 32px;
-                height: 44px;
+                height: 40px;
                 icon: Icons.more;
+                icon-size: 16px;
                 clicked => {
                     App.track-menu(Src.queue, root.index, self.absolute-position.x - 170px, self.absolute-position.y + 36px);
                 }
@@ -83,19 +91,77 @@ component QueueItem inherits Rectangle {
     }
 }
 
-component SmallTab inherits Rectangle {
+component ActionPill inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> filled-icon;
+    callback clicked();
+    height: 30px;
+    border-radius: 15px;
+    background: root.active ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) : (ta.has-hover ? Theme.hover : Theme.bg-elevated);
+    border-width: 1px;
+    border-color: root.active ? Theme.accent.with-alpha(0.45) : (ta.has-hover ? Theme.border-hover : Theme.border-hairline);
+    animate background, border-color { duration: 100ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 11px;
+        spacing: 5px;
+        alignment: center;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            commands: root.icon;
+            width: 14px;
+            height: 14px;
+            filled: root.filled-icon;
+            tint: root.active ? Theme.accent : Theme.ink-secondary;
+        }
+        if root.label != "": Text {
+            text: root.label;
+            font-size: 11.5px;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.accent : Theme.ink-primary;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component SegTab inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     callback clicked();
-    height: 30px;
-    width: label.preferred-width + 20px;
-    border-radius: 15px;
-    background: active ? Theme.dark : (ta.has-hover ? Theme.hover : transparent);
-    label := Text {
+    height: 34px;
+    horizontal-stretch: 1;
+    background: transparent;
+
+    Text {
+        width: parent.width;
+        height: parent.height - 2px;
         text: root.text;
-        font-size: 13px;
-        font-weight: root.active ? 500 : 400;
-        color: root.active ? Theme.accent : Theme.tab;
+        font-size: 12.5px;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? Theme.ink-primary : (ta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+        animate color { duration: 100ms; easing: ease-out; }
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        y: parent.height - 2px;
+        x: parent.width * 0.15;
+        width: parent.width * 0.70;
+        height: 2px;
+        border-radius: 1px;
+        background: root.active ? Theme.accent : transparent;
+        animate background { duration: 180ms; easing: ease-out; }
     }
 
     ta := TouchArea {
@@ -113,7 +179,7 @@ component LyricsView inherits VerticalLayout {
         if self.active-line >= 0 && lyr.content-height > lyr.visible-height {
             lyr.content-y = max(
                 lyr.visible-height - lyr.content-height,
-                min(0px, -(self.active-line * 30px) + lyr.visible-height * 0.35),
+                min(0px, -(self.active-line * 36px) + lyr.visible-height * 0.35),
             );
         }
     }
@@ -123,12 +189,17 @@ component LyricsView inherits VerticalLayout {
         content-width: self.visible-width;
         VerticalLayout {
             width: lyr.visible-width;
-            spacing: 4px;
-            padding-bottom: 8px;
+            spacing: 6px;
+            padding-top: 4px;
+            padding-bottom: 12px;
             for l[i] in App.lyrics: Rectangle {
-                min-height: 26px;
-                border-radius: 8px;
-                background: App.lyrics-synced && lta.has-hover ? Theme.hover : transparent;
+                property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
+                min-height: is-active ? 38px : 26px;
+                border-radius: 10px;
+                background: is-active ? Theme.accent.with-alpha(Theme.night ? 0.14 : 0.12) : (App.lyrics-synced && lta.has-hover ? Theme.hover : transparent);
+                border-width: is-active ? 1px : 0px;
+                border-color: Theme.accent.with-alpha(0.32);
+                animate background { duration: 200ms; easing: ease-out; }
                 lta := TouchArea {
                     mouse-cursor: App.lyrics-synced ? pointer : default;
                     clicked => {
@@ -139,23 +210,24 @@ component LyricsView inherits VerticalLayout {
                 }
 
                 HorizontalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    padding-top: 3px;
-                    padding-bottom: 3px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: is-active ? 6px : 3px;
+                    padding-bottom: is-active ? 6px : 3px;
                     Text {
                         text: l;
                         wrap: word-wrap;
-                        font-size: 14px;
-                        font-weight: i == App.lyric-line ? 600 : 400;
-                        color: App.lyric-line < 0 || i == App.lyric-line ? Theme.ink : Theme.muted;
+                        font-size: is-active ? 18px : 14px;
+                        font-weight: is-active ? 700 : 400;
+                        color: App.lyric-line < 0 ? Theme.ink-primary : (is-active ? Theme.ink-primary : Theme.ink-muted);
+                        animate color { duration: 200ms; easing: ease-out; }
                     }
                 }
             }
             if App.lyrics-source != "": Text {
                 text: App.lyrics-source;
                 font-size: 11px;
-                color: Theme.muted;
+                color: Theme.ink-muted;
                 wrap: word-wrap;
             }
         }
@@ -163,153 +235,163 @@ component LyricsView inherits VerticalLayout {
 }
 
 export component NowPlaying inherits Rectangle {
-    border-radius: 26px;
-    background: Theme.panel;
+    background: Theme.bg-panel;
+    clip: true;
+
+    // 1px crisp left hairline border
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: Theme.border-hairline;
+    }
+
+    // Fixed inner 310px layout so width animation clips cleanly at 144Hz without text reflow
     VerticalLayout {
-        padding: 18px;
-        spacing: 14px;
-        HorizontalLayout {
-            spacing: 10px;
-            height: 20px;
-            Icon {
-                commands: Icons.bars;
-                tint: Theme.ink;
+        x: 0;
+        y: 0;
+        width: 310px;
+        height: parent.height;
+        padding: 16px;
+        spacing: 12px;
+
+        // Large crisp album cover with subtle static shadow
+        Rectangle {
+            height: 236px;
+            Rectangle {
+                x: (parent.width - 232px) / 2;
+                y: 2px;
+                width: 232px;
+                height: 232px;
+                border-radius: 16px;
+                background: transparent;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: Theme.night ? #00000055 : #11121520;
+
+                Cover {
+                    width: parent.width;
+                    height: parent.height;
+                    radius: 16px;
+                    cover: App.np-cover;
+                    art: App.np-art;
+                    has-art: App.np-has-art;
+                    if !App.np-has-art: Rectangle {
+                        y: parent.height * 0.62;
+                        height: parent.height * 0.38;
+                        background: @linear-gradient(180deg, #00000000 0%, #00000070 100%);
+                    }
+                    if App.buffering: Rectangle {
+                        background: #00000048;
+                        Text {
+                            text: "Yükleniyor…";
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 500;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Track title + artist
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: App.has-track ? App.np-title : "Bir şarkı seçin";
+                font-size: 16px;
+                font-weight: 700;
+                color: Theme.ink-primary;
+                overflow: elide;
             }
 
             Text {
-                text: "Şu an çalıyor";
-                font-size: 14px;
-                font-weight: 500;
-                color: Theme.ink;
+                text: App.has-track ? App.np-artist : "Sıra boş";
+                font-size: 13px;
+                color: Theme.ink-secondary;
+                overflow: elide;
+            }
+        }
+
+        // Clean pill action row
+        if App.has-track: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            ActionPill {
+                icon: Icons.heart;
+                label: "Beğen";
+                active: App.np-liked;
+                filled-icon: App.np-liked;
+                clicked => {
+                    App.toggle-like();
+                }
+            }
+
+            ActionPill {
+                icon: Icons.thumbs-down;
+                label: "";
+                active: App.np-disliked;
+                filled-icon: App.np-disliked;
+                clicked => {
+                    App.toggle-dislike();
+                }
+            }
+
+            ActionPill {
+                icon: Icons.plus;
+                label: "Listeye ekle";
+                active: false;
+                filled-icon: false;
+                clicked => {
+                    App.add-current-to-playlist();
+                }
+            }
+        }
+
+        // Segmented tab bar with Theme.accent active indicator
+        Rectangle {
+            height: 35px;
+            HorizontalLayout {
+                for t[i] in ["Sıradakiler", "Sözler", "İlgili"]: SegTab {
+                    text: t;
+                    active: App.np-tab == i;
+                    clicked => {
+                        App.select-np-tab(i);
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border-hairline;
+            }
+        }
+
+        // Queue sub-header with "Temizle" button
+        if App.np-tab == 0 && App.up-next.length > 0: HorizontalLayout {
+            height: 24px;
+            alignment: space-between;
+            Text {
+                text: App.up-next.length + " parça sırada";
+                font-size: 11.5px;
+                color: Theme.ink-muted;
                 vertical-alignment: center;
             }
-        }
 
-        // big cover, aspect-ratio 1 / 1.05
-        Cover {
-            height: self.width * 1.05;
-            radius: 22px;
-            cover: App.np-cover;
-            art: App.np-art;
-            has-art: App.np-has-art;
-            if !App.np-has-art: Rectangle {
-                y: parent.height * 0.62;
-                height: parent.height * 0.38;
-                background: @linear-gradient(180deg, #3c423c00 0%, #3c423c8c 100%);
-            }
-            if !App.np-has-art && App.has-track: Rectangle {
-                x: parent.width / 2 - 13px;
-                y: parent.height * 0.42;
-                width: 26px;
-                height: 64px;
-                border-top-left-radius: 13px;
-                border-top-right-radius: 13px;
-                border-bottom-left-radius: 4px;
-                border-bottom-right-radius: 4px;
-                background: #a8594a;
-                opacity: 0.85;
-            }
-            if App.buffering: Rectangle {
-                background: #0000002e;
-                Text {
-                    text: "Yükleniyor…";
-                    color: #ffffff;
-                    font-size: 13px;
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 4px;
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                spacing: 3px;
-                Text {
-                    text: App.has-track ? App.np-title : "Bir şarkı seçin";
-                    font-size: 17px;
-                    font-weight: 600;
-                    color: Theme.ink;
-                    overflow: elide;
-                }
-
-                Text {
-                    text: App.has-track ? App.np-artist : "Sıra boş";
-                    font-size: 13px;
-                    color: Theme.muted;
-                    overflow: elide;
-                }
-            }
-
-            if App.has-track: HorizontalLayout {
-                spacing: 0px;
-                alignment: end;
-                IconButton {
-                    width: 34px;
-                    height: 34px;
-                    icon: Icons.heart;
-                    icon-size: 18px;
-                    filled: App.np-liked;
-                    tint: App.np-liked ? Theme.orange : Theme.icon;
-                    clicked => {
-                        App.toggle-like();
-                    }
-                }
-
-                IconButton {
-                    width: 34px;
-                    height: 34px;
-                    icon: Icons.thumbs-down;
-                    icon-size: 17px;
-                    filled: App.np-disliked;
-                    tint: App.np-disliked ? Theme.orange : Theme.icon;
-                    clicked => {
-                        App.toggle-dislike();
-                    }
-                }
-
-                IconButton {
-                    width: 34px;
-                    height: 34px;
-                    icon: Icons.plus;
-                    icon-size: 17px;
-                    tint: Theme.icon;
-                    clicked => {
-                        App.add-current-to-playlist();
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            height: 1px;
-            background: Theme.divider;
-        }
-
-        HorizontalLayout {
-            spacing: 2px;
-            for t[i] in ["Sıradaki", "Sözler", "İlgili"]: SmallTab {
-                text: t;
-                active: App.np-tab == i;
-                clicked => {
-                    App.select-np-tab(i);
-                }
-            }
             Rectangle {
-                horizontal-stretch: 1;
-            }
-
-            if App.np-tab == 0 && App.up-next.length > 0: Rectangle {
-                height: 26px;
-                y: 2px;
-                width: clr-txt.preferred-width + 14px;
-                border-radius: 13px;
+                height: 24px;
+                width: clr-txt.preferred-width + 16px;
+                border-radius: 12px;
                 background: clr-ta.has-hover ? Theme.hover : transparent;
+                animate background { duration: 100ms; easing: ease-out; }
                 clr-txt := Text {
                     text: "Temizle";
-                    font-size: 11px;
+                    font-size: 11.5px;
                     font-weight: 500;
-                    color: clr-ta.has-hover ? Theme.ink : Theme.muted;
+                    color: clr-ta.has-hover ? Theme.ink-primary : Theme.ink-muted;
                 }
 
                 clr-ta := TouchArea {
@@ -319,28 +401,9 @@ export component NowPlaying inherits Rectangle {
                     }
                 }
             }
-
-            // repeat: off / all / one
-            IconButton {
-                width: 30px;
-                height: 30px;
-                icon: Icons.repeat;
-                icon-size: 17px;
-                tint: App.repeat != 0 ? Theme.orange : Theme.tab;
-                clicked => {
-                    App.cycle-repeat();
-                }
-                if App.repeat == 2: Text {
-                    x: parent.width - 9px;
-                    y: 2px;
-                    text: "1";
-                    font-size: 9px;
-                    font-weight: 700;
-                    color: Theme.orange;
-                }
-            }
         }
 
+        // Tab content
         Rectangle {
             vertical-stretch: 1;
             min-height: 60px;
@@ -351,11 +414,11 @@ export component NowPlaying inherits Rectangle {
                 }
             }
             if App.np-tab == 0 && App.up-next.length == 0: Text {
-                y: 4px;
+                y: 8px;
                 width: parent.width;
                 text: "Sırada şarkı yok.";
                 font-size: 13px;
-                color: Theme.muted;
+                color: Theme.ink-muted;
                 vertical-alignment: top;
                 wrap: word-wrap;
             }
@@ -364,19 +427,20 @@ export component NowPlaying inherits Rectangle {
                 height: parent.height;
             }
             if App.np-tab == 1 && App.lyrics.length == 0: Text {
-                y: 4px;
+                y: 8px;
                 width: parent.width;
                 text: App.lyrics-note;
                 font-size: 13px;
-                color: Theme.muted;
+                color: Theme.ink-muted;
                 vertical-alignment: top;
                 wrap: word-wrap;
             }
             if App.np-tab == 2 && App.related.length > 0: ListView {
                 for c[i] in App.related: Rectangle {
-                    height: 56px;
-                    border-radius: 12px;
+                    height: 52px;
+                    border-radius: 10px;
                     background: rta.has-hover ? Theme.hover : transparent;
+                    animate background { duration: 100ms; easing: ease-out; }
                     rta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -385,12 +449,15 @@ export component NowPlaying inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        spacing: 12px;
+                        spacing: 10px;
+                        padding-left: 6px;
+                        padding-right: 6px;
                         padding-top: 6px;
                         padding-bottom: 6px;
                         Cover {
-                            width: 44px;
-                            height: 44px;
+                            width: 40px;
+                            height: 40px;
+                            radius: 8px;
                             round: c.kind == 3;
                             cover: c.cover;
                             art: c.art;
@@ -399,18 +466,19 @@ export component NowPlaying inherits Rectangle {
 
                         VerticalLayout {
                             alignment: center;
+                            spacing: 2px;
                             Text {
                                 text: c.title;
-                                font-size: 14px;
+                                font-size: 13px;
                                 font-weight: 500;
-                                color: Theme.ink;
+                                color: Theme.ink-primary;
                                 overflow: elide;
                             }
 
                             Text {
                                 text: c.subtitle;
-                                font-size: 12px;
-                                color: Theme.muted;
+                                font-size: 11.5px;
+                                color: Theme.ink-secondary;
                                 overflow: elide;
                             }
                         }
@@ -418,11 +486,11 @@ export component NowPlaying inherits Rectangle {
                 }
             }
             if App.np-tab == 2 && App.related.length == 0: Text {
-                y: 4px;
+                y: 8px;
                 width: parent.width;
                 text: App.related-note != "" ? App.related-note : (App.has-track ? "Yükleniyor…" : "Önce bir şarkı çalın.");
                 font-size: 13px;
-                color: Theme.muted;
+                color: Theme.ink-muted;
                 vertical-alignment: top;
                 wrap: word-wrap;
             }

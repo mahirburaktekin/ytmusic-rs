@@ -31,28 +31,31 @@ export component SearchView inherits Rectangle {
         spacing: 16px;
         // search field
         Rectangle {
-            height: 50px;
-            border-radius: 16px;
-            background: Theme.light;
-            border-width: input.has-focus ? 1px : 0px;
-            border-color: Theme.divider;
+            height: 44px;
+            border-radius: 14px;
+            background: Theme.bg-panel;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.accent : Theme.border-hairline;
+            animate border-color { duration: 120ms; easing: ease-out; }
             Icon {
-                x: 16px;
+                x: 14px;
                 commands: Icons.search;
-                tint: Theme.icon;
+                width: 17px;
+                height: 17px;
+                tint: input.has-focus ? Theme.accent : Theme.ink-muted;
             }
 
             input := TextInput {
-                x: 48px;
-                width: parent.width - 48px - 48px;
+                x: 42px;
+                width: parent.width - 42px - 44px;
                 height: parent.height;
                 text <=> App.query;
-                font-size: 15px;
-                color: Theme.ink;
+                font-size: 14px;
+                color: Theme.ink-primary;
                 vertical-alignment: center;
                 single-line: true;
-                selection-background-color: #f8f77a;
-                selection-foreground-color: Theme.ink;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.accent-ink;
                 edited => {
                     root.suggest-open = true;
                     App.search-edited(self.text);
@@ -64,17 +67,20 @@ export component SearchView inherits Rectangle {
             }
 
             if input.text == "": Text {
-                x: 48px;
+                x: 42px;
                 text: "Şarkı, albüm, sanatçı ara";
-                font-size: 15px;
-                color: Theme.muted;
+                font-size: 14px;
+                color: Theme.ink-muted;
                 vertical-alignment: center;
                 height: parent.height;
             }
             if input.text != "": IconButton {
-                x: parent.width - 47px;
+                x: parent.width - 40px;
+                y: 4px;
+                width: 36px;
+                height: 36px;
                 icon: Icons.close;
-                icon-size: 16px;
+                icon-size: 15px;
                 clicked => {
                     root.suggest-open = false;
                     App.query = "";
@@ -209,7 +215,7 @@ export component SearchView inherits Rectangle {
 
                             for r[i] in App.search-songs: TrackRowItem {
                                 visible: i < 4;
-                                height: i < 4 ? 65px : 0px;
+                                height: i < 4 ? 52px : 0px;
                                 track: r;
                                 src: Src.search-songs;
                                 index: i;
@@ -273,7 +279,7 @@ export component SearchView inherits Rectangle {
 
                         for r[i] in App.search-videos: TrackRowItem {
                             visible: i < 3;
-                            height: i < 3 ? 65px : 0px;
+                            height: i < 3 ? 52px : 0px;
                             track: r;
                             src: Src.search-videos;
                             index: i;
@@ -350,9 +356,9 @@ export component SearchView inherits Rectangle {
     // transparent backdrop to dismiss suggestions when clicking outside
     if root.show-suggest: TouchArea {
         x: 0;
-        y: 50px;
+        y: 44px;
         width: root.width;
-        height: root.height - 50px;
+        height: root.height - 44px;
         clicked => {
             root.suggest-open = false;
         }
@@ -360,36 +366,37 @@ export component SearchView inherits Rectangle {
 
     // live suggestions drop-down
     if root.show-suggest: Rectangle {
-        y: 54px;
-        height: min(App.suggestions.length, 8) * 40px + 12px;
+        y: 48px;
+        height: min(App.suggestions.length, 8) * 38px + 12px;
         border-radius: 14px;
-        background: Theme.card;
-        drop-shadow-blur: 30px;
+        background: Theme.bg-elevated;
+        drop-shadow-blur: 28px;
         drop-shadow-offset-y: 10px;
-        drop-shadow-color: #28221e33;
+        drop-shadow-color: #00000048;
         border-width: 1px;
-        border-color: Theme.line;
+        border-color: Theme.border-hover;
         for s[i] in App.suggestions: Rectangle {
             visible: i < 8;
             x: 6px;
-            y: 6px + i * 40px;
+            y: 6px + i * 38px;
             width: parent.width - 12px;
-            height: 40px;
-            border-radius: 10px;
-            background: sta.has-hover ? Theme.light : transparent;
+            height: 38px;
+            border-radius: 9px;
+            background: sta.has-hover ? Theme.hover : transparent;
+            animate background { duration: 100ms; easing: ease-out; }
             Icon {
                 x: 10px;
                 commands: Icons.search;
-                width: 16px;
-                height: 16px;
-                tint: Theme.muted;
+                width: 15px;
+                height: 15px;
+                tint: Theme.ink-muted;
             }
 
             Text {
-                x: 36px;
+                x: 34px;
                 text: s;
-                font-size: 14px;
-                color: Theme.ink;
+                font-size: 13.5px;
+                color: Theme.ink-primary;
                 vertical-alignment: center;
                 height: parent.height;
             }

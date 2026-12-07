@@ -1,4 +1,5 @@
-// Main window: warm taupe backdrop, glass sidebar, white card, floating player.
+// Main window: Obsidian Studio (Dark) & Warm Paper (Light) architecture.
+// Top frameless TitleBar | Left 210px Sidebar | Center ambient stage | Collapsible 310px NowPlaying | Bottom 76px frosted PlayerBar.
 import "../fonts/Poppins-Light.ttf";
 import "../fonts/Poppins-Regular.ttf";
 import "../fonts/Poppins-Medium.ttf";
@@ -18,28 +19,29 @@ import { TitleBar, ResizeEdges, SettingsPopup, PlaylistPickerPopup } from "chrom
 export { Theme, App, Src }
 
 component MenuPopup inherits PopupWindow {
-    width: 220px;
-    height: App.menu-items.length * 40px + 12px;
+    width: 224px;
+    height: App.menu-items.length * 38px + 12px;
     Rectangle {
         border-radius: 14px;
-        background: Theme.card;
+        background: Theme.bg-elevated;
         border-width: 1px;
-        border-color: Theme.line;
-        drop-shadow-blur: 30px;
+        border-color: Theme.border-hover;
+        drop-shadow-blur: 28px;
         drop-shadow-offset-y: 10px;
-        drop-shadow-color: #28221e40;
+        drop-shadow-color: #00000050;
         for item[i] in App.menu-items: Rectangle {
             x: 6px;
-            y: 6px + i * 40px;
+            y: 6px + i * 38px;
             width: parent.width - 12px;
-            height: 40px;
-            border-radius: 10px;
-            background: ta.has-hover ? Theme.light : transparent;
+            height: 38px;
+            border-radius: 9px;
+            background: ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: 100ms; easing: ease-out; }
             Text {
                 x: 12px;
                 text: item;
-                font-size: 14px;
-                color: Theme.ink;
+                font-size: 13px;
+                color: Theme.ink-primary;
                 vertical-alignment: center;
                 height: parent.height;
             }
@@ -60,22 +62,16 @@ export component AppWindow inherits Window {
     in property <bool> has-avatar;
 
     title: "ytmusic-rs";
-    preferred-width: 1240px;
-    preferred-height: 760px;
+    preferred-width: 1280px;
+    preferred-height: 780px;
     min-width: 960px;
     min-height: 600px;
     no-frame: true;
     default-font-family: "Poppins";
-    background: App.tint;
-    animate background { duration: 900ms; easing: ease-in-out; }
+    background: Theme.bg-base;
 
-    property <length> m: App.maximized ? 0px : 10px;
     property <length> top: 40px;
-    property <length> side-w: 280px;
-    property <length> card-x: m + side-w - 46px;
-    property <length> card-w: root.width - card-x - m;
-    property <length> body-h: root.height - top - m;
-    property <length> bar-h: 72px;
+    property <length> bar-h: 76px;
     property <int> view: App.view;
     property <int> menu-tick: App.menu-tick;
     property <int> settings-tick: App.settings-tick;
@@ -99,15 +95,6 @@ export component AppWindow inherits Window {
         keys.focus();
     }
 
-    // soft radial light, pre-rendered (blurred) in Rust: src/backdrop.rs
-    Image {
-        width: root.width;
-        height: root.height;
-        source: root.backdrop;
-        image-fit: fill;
-        opacity: Theme.night ? 0.35 : 1.0;
-    }
-
     TitleBar {
         x: 0;
         y: 0;
@@ -116,6 +103,7 @@ export component AppWindow inherits Window {
 
     keys := FocusScope {
         y: root.top;
+        width: root.width;
         height: root.height - root.top;
         key-pressed(event) => {
             if event.modifiers.control && (event.text == "f" || event.text == "F" || event.text == "k" || event.text == "K") {
@@ -171,124 +159,149 @@ export component AppWindow inherits Window {
             reject
         }
 
-        Sidebar {
-            x: root.m;
-            y: 0;
-            width: root.side-w;
-            height: root.body-h;
-        }
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            spacing: 0px;
 
-        // the big card overlaps the sidebar by 46px and fills the window
-        Rectangle {
-            x: root.card-x;
-            y: 0;
-            width: root.card-w;
-            height: root.body-h;
-            border-radius: 28px;
-            // a hint of the cover colour, so the whole window follows the song
-            background: Theme.card.mix(App.tint, Theme.night ? 0.8 : 0.86);
-            animate background { duration: 900ms; easing: ease-in-out; }
-            drop-shadow-offset-y: 20px;
-            drop-shadow-blur: 60px;
-            drop-shadow-color: #28221e2e;
+            // Main 3-column workspace: Sidebar | Stage | Collapsible NowPlaying
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
 
-            VerticalLayout {
-                padding: 30px;
-                padding-bottom: root.bar-h + 32px;
-                spacing: 24px;
-                TopBar {
-                    avatar: root.avatar;
-                    has-avatar: root.has-avatar;
+                Sidebar {
+                    width: 210px;
+                    horizontal-stretch: 0;
                 }
 
-                HorizontalLayout {
-                    spacing: 24px;
-                    content := Rectangle {
-                        horizontal-stretch: 1;
-                        min-width: 300px;
-                        if App.view == 0: HomeView {
-                            width: content.width;
-                            height: content.height;
+                // Center stage with subtle cover-derived ambient top glow
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 340px;
+                    background: Theme.bg-base;
+                    clip: true;
+
+                    // Subtle cover-derived top ambient wash (smooth 550ms transition)
+                    Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: 260px;
+                        property <color> glow-top: App.tint.with-alpha(Theme.night ? 0.34 : 0.24);
+                        animate glow-top { duration: 550ms; easing: ease-in-out; }
+                        background: @linear-gradient(180deg, self.glow-top 0%, transparent 100%);
+                    }
+
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-bottom: 12px;
+                        spacing: 16px;
+
+                        TopBar {
+                            avatar: root.avatar;
+                            has-avatar: root.has-avatar;
                         }
-                        if App.view == 1: SearchView {
-                            width: content.width;
-                            height: content.height;
-                        }
-                        if App.view == 2 || App.view == 4: CollectionView {
-                            width: content.width;
-                            height: content.height;
-                        }
-                        if App.view == 3: ArtistView {
-                            width: content.width;
-                            height: content.height;
-                        }
-                        if App.view == 5: TrackListView {
-                            width: content.width;
-                            height: content.height;
-                        }
-                        if App.view == 6: ShelvesView {
-                            width: content.width;
-                            height: content.height;
-                        }
-                        if App.view == 7: GridView {
-                            width: content.width;
-                            height: content.height;
-                        }
-                        if App.view == 8: InfoView {
-                            width: content.width;
-                            height: content.height;
-                        }
-                        if App.loading: Rectangle {
-                            x: (parent.width - self.width) / 2;
-                            y: 8px;
-                            width: 130px;
-                            height: 34px;
-                            border-radius: 17px;
-                            background: Theme.dark;
-                            Text {
-                                text: "Yükleniyor…";
-                                color: Theme.accent;
-                                font-size: 13px;
+
+                        content := Rectangle {
+                            vertical-stretch: 1;
+                            if App.view == 0: HomeView {
+                                width: content.width;
+                                height: content.height;
+                            }
+                            if App.view == 1: SearchView {
+                                width: content.width;
+                                height: content.height;
+                            }
+                            if App.view == 2 || App.view == 4: CollectionView {
+                                width: content.width;
+                                height: content.height;
+                            }
+                            if App.view == 3: ArtistView {
+                                width: content.width;
+                                height: content.height;
+                            }
+                            if App.view == 5: TrackListView {
+                                width: content.width;
+                                height: content.height;
+                            }
+                            if App.view == 6: ShelvesView {
+                                width: content.width;
+                                height: content.height;
+                            }
+                            if App.view == 7: GridView {
+                                width: content.width;
+                                height: content.height;
+                            }
+                            if App.view == 8: InfoView {
+                                width: content.width;
+                                height: content.height;
+                            }
+                            if App.loading: Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: 8px;
+                                width: 128px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: Theme.bg-elevated;
+                                border-width: 1px;
+                                border-color: Theme.border-hover;
+                                Text {
+                                    text: "Yükleniyor…";
+                                    color: Theme.accent;
+                                    font-size: 12.5px;
+                                    font-weight: 500;
+                                }
                             }
                         }
                     }
-
-                    NowPlaying {
-                        width: 300px;
-                    }
                 }
+
+                // Collapsible Right Panel (180ms ease-out glide at 144Hz)
+                NowPlaying {
+                    width: App.right-panel-open ? 310px : 0px;
+                    animate width { duration: 180ms; easing: ease-out; }
+                    horizontal-stretch: 0;
+                    clip: true;
+                }
+            }
+
+            // Full-width docked 76px frosted glass PlayerBar
+            PlayerBar {
+                height: root.bar-h;
+                vertical-stretch: 0;
             }
         }
 
-        PlayerBar {
-            width: min(900px, root.card-w - 48px);
-            height: root.bar-h;
-            x: root.card-x + (root.card-w - self.width) / 2;
-            y: root.body-h - root.bar-h - 16px;
-        }
-
         if App.toast != "": Rectangle {
-            x: root.card-x + (root.card-w - self.width) / 2;
-            y: root.body-h - root.bar-h - 72px;
-            width: toast-text.preferred-width + 40px;
-            height: 40px;
-            border-radius: 20px;
-            background: Theme.dark;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - root.bar-h - 54px;
+            width: toast-text.preferred-width + 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: Theme.bg-elevated;
+            border-width: 1px;
+            border-color: Theme.border-hover;
+            drop-shadow-blur: 20px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: #00000044;
             toast-text := Text {
                 text: App.toast;
-                font-size: 13px;
-                color: #ffffff;
+                font-size: 12.5px;
+                font-weight: 500;
+                color: Theme.ink-primary;
             }
         }
 
         menu := MenuPopup {
-            x: max(8px, min(root.width - 228px, App.menu-x));
+            x: max(8px, min(root.width - 232px, App.menu-x));
             y: max(8px, min(root.height - root.top - self.height - 8px, App.menu-y - root.top));
         }
 
         settings := SettingsPopup {
-            x: root.width - self.width - 40px;
-            y: 70px;
+            x: root.width - self.width - 24px;
+            y: 52px;
         }
 
         playlist-picker := PlaylistPickerPopup {
