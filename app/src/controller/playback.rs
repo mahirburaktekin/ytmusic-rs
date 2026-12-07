@@ -56,7 +56,7 @@ impl Controller {
         self.advance_after_extend = false;
         self.consecutive_failures = 0;
         self.retried_stream.clear();
-        self.preloaded = None;
+        self.preloaded.clear();
         self.with_app(|a| a.set_shuffle(self.queue.is_shuffled()));
         self.play_current();
     }
@@ -69,7 +69,7 @@ impl Controller {
         self.advance_after_extend = false;
         self.consecutive_failures = 0;
         self.retried_stream.clear();
-        self.preloaded = None;
+        self.preloaded.clear();
         self.play_current();
         self.send(
             Request::WatchPlaylist { video_id: Some(id.clone()), playlist_id: None, radio: true },
@@ -230,9 +230,7 @@ impl Controller {
             loudness_db: info.loudness_db,
             load_id,
         });
-        if self.preloaded.as_deref() == Some(video_id) {
-            self.preloaded = None;
-        }
+        self.preloaded.remove(video_id);
         // Next-track resolution / preload is deferred until Playing or Buffered >= 0.25
         // so it never competes with current-track startup.
     }
@@ -244,36 +242,66 @@ impl Controller {
         }
     }
 
-    /// Prefetch the next track's stream (and preload it), or ask for more
+    /// Prefetch and preload up to 2 upcoming tracks in the queue, or ask for more
     /// radio tracks when the queue is about to run out.
     fn after_load(&mut self) {
-        match self.next_track() {
-            Some(next) if Some(next.video_id.as_str()) != self.current_id() => {
-                if let Some(info) = self.valid_stream(&next.video_id) {
-                    if self.preloaded.as_deref() != Some(next.video_id.as_str()) {
-                        self.preloaded = Some(next.video_id.clone());
-                        self.player(PlayerCommand::Preload {
-                            url: info.url,
-                            content_length: info.content_length,
-                            user_agent: info.user_agent,
-                        });
-                    }
-                } else {
-                    self.request_stream(&next.video_id);
-                }
+        if self.queue.peek_next().is_none() {
+            if self.autoplay && self.queue.repeat == RepeatMode::Off {
+                self.extend_radio(false);
             }
-            Some(_) => {}
-            None => {
-                if self.autoplay && self.queue.repeat == RepeatMode::Off {
-                    self.extend_radio(false);
+            return;
+        }
+        for track in self.upcoming_tracks(2) {
+            if let Some(info) = self.valid_stream(&track.video_id) {
+                if self.preloaded.insert(track.video_id.clone()) {
+                    self.player(PlayerCommand::Preload {
+                        url: info.url,
+                        content_length: info.content_length,
+                        user_agent: info.user_agent,
+                    });
                 }
+            } else {
+                self.request_stream(&track.video_id);
             }
         }
     }
 
-    fn next_track(&self) -> Option<Track> {
-        let p = self.queue.peek_next()?;
-        self.queue.tracks().nth(p).cloned()
+    /// Up to `count` upcoming tracks in play order (starting from `peek_next()`).
+    fn upcoming_tracks(&self, count: usize) -> Vec<Track> {
+        let Some(first) = self.queue.peek_next() else {
+            return Vec::new();
+        };
+        let len = self.queue.len();
+        if len == 0 || count == 0 {
+            return Vec::new();
+        }
+        let mut positions = Vec::with_capacity(count);
+        positions.push(first);
+        if count > 1 && self.queue.repeat != RepeatMode::One {
+            let mut prev = first;
+            while positions.len() < count {
+                let next_pos = if prev + 1 < len {
+                    Some(prev + 1)
+                } else if self.queue.repeat == RepeatMode::All {
+                    Some(0)
+                } else {
+                    None
+                };
+                match next_pos {
+                    Some(p) if !positions.contains(&p) => {
+                        positions.push(p);
+                        prev = p;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        let cur_id = self.current_id();
+        positions
+            .into_iter()
+            .filter_map(|p| self.queue.tracks().nth(p).cloned())
+            .filter(|t| Some(t.video_id.as_str()) != cur_id)
+            .collect()
     }
 
     pub(super) fn on_stream(&mut self, video_id: String, info: StreamInfo) {
@@ -286,10 +314,9 @@ impl Controller {
         if self.want_play.as_deref() == Some(video_id.as_str()) {
             self.load(&video_id, info);
         } else if self.preloaded_current_next
-            && self.next_track().is_some_and(|t| t.video_id == video_id)
-            && self.preloaded.as_deref() != Some(video_id.as_str())
+            && self.upcoming_tracks(2).iter().any(|t| t.video_id == video_id)
+            && self.preloaded.insert(video_id)
         {
-            self.preloaded = Some(video_id);
             self.player(PlayerCommand::Preload {
                 url: info.url,
                 content_length: info.content_length,
@@ -397,7 +424,7 @@ impl Controller {
         } else {
             self.queue.clear();
         }
-        self.preloaded = None;
+        self.preloaded.clear();
         self.refresh_queue();
         self.save_session();
         self.toast("Sıra temizlendi");
@@ -590,7 +617,7 @@ impl Controller {
     pub(super) fn clear_stream_cache(&mut self) {
         crate::config::clear_stream_cache();
         self.streams.clear();
-        self.preloaded = None;
+        self.preloaded.clear();
         self.toast("Akış önbelleği temizlendi");
     }
 
@@ -599,7 +626,7 @@ impl Controller {
         self.queue.set_shuffle(on);
         self.prefs.shuffle = on;
         self.save_prefs();
-        self.preloaded = None;
+        self.preloaded.clear();
         self.with_app(|a| a.set_shuffle(on));
         self.refresh_queue();
         self.after_load_if_loaded();
@@ -689,6 +716,17 @@ impl Controller {
                 if let Some(t) = self.track_at(src, idx) {
                     self.play_single(t);
                 }
+            }
+        }
+    }
+
+    pub(super) fn prefetch_track(&mut self, src: i32, idx: i32) {
+        if self.want_play.is_some() || self.stream_inflight.len() >= 3 {
+            return;
+        }
+        if let Some(t) = self.track_at(src, idx) {
+            if self.valid_stream(&t.video_id).is_none() {
+                self.request_stream(&t.video_id);
             }
         }
     }

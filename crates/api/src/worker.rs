@@ -12,7 +12,7 @@ use ytm_core::{Envelope, Request, Response};
 use crate::YtMusic;
 
 const WORKER_STACK_BYTES: usize = 1024 * 1024;
-const STREAM_WORKERS: usize = 2;
+const STREAM_WORKERS: usize = 4;
 
 fn spawn_pool(
     prefix: &str,
@@ -46,7 +46,7 @@ fn spawn_pool(
 
 /// Spawn worker pools behind a lightweight router thread:
 /// - `Request::CancelSignIn`: cancels immediately on the router thread and replies `Done`.
-/// - `Request::Stream` / `Request::StreamRefresh`: 2 dedicated stream workers (`ytm-stream-0..1`).
+/// - `Request::Stream` / `Request::StreamRefresh`: 4 dedicated stream workers (`ytm-stream-0..3`).
 /// - `Request::SignInGoogle` / `Request::SignIn`: 1 dedicated auth worker (`ytm-auth-0`).
 /// - All other requests: `n.max(2)` browse workers (`ytm-api-0..`).
 ///
@@ -133,8 +133,8 @@ mod tests {
         let (qtx, qrx) = crossbeam_channel::unbounded();
         let (rtx, rrx) = crossbeam_channel::unbounded();
         let handles = spawn_workers(api, 2, qrx, rtx);
-        // 2 browse + 2 stream + 1 auth + 1 router = 6
-        assert_eq!(handles.len(), 6);
+        // 2 browse + 4 stream + 1 auth + 1 router = 8
+        assert_eq!(handles.len(), 8);
 
         // Browse pool: auth check fails immediately with no network.
         qtx.send(Envelope {

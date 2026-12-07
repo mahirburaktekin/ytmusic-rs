@@ -18,8 +18,8 @@ use ytm_core::Thumbnail;
 
 use crate::{Card, TrackRow};
 
-const CACHE_CAP: usize = 200;
-const WORKERS: usize = 2;
+const CACHE_CAP: usize = 600;
+const WORKERS: usize = 8;
 const MAX_BYTES: u64 = 8 << 20;
 
 type Key = (String, u32);
@@ -46,15 +46,36 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State { scale: 1.0, ..Default::default() });
 }
 
+fn thumb_cache_dir() -> Option<std::path::PathBuf> {
+    let dir = crate::config::dir()?.join("thumbs");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+fn fnv1a_64(s: &str, px: u32) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    for b in px.to_le_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
 /// Start the worker threads. Call once on the UI thread.
 pub fn init(scale_factor: f32) {
     let (tx, rx) = unbounded::<Job>();
+    let disk_dir = thumb_cache_dir();
     for i in 0..WORKERS {
         let rx = rx.clone();
+        let disk_dir = disk_dir.clone();
         let _ = std::thread::Builder::new()
             .name(format!("thumbs-{i}"))
             .stack_size(256 * 1024)
-            .spawn(move || worker(rx));
+            .spawn(move || worker(rx, disk_dir));
     }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -130,14 +151,16 @@ fn deliver(key: Key, buf: Option<SharedPixelBuffer<Rgba8Pixel>>) {
     }
 }
 
-fn worker(rx: Receiver<Job>) {
+fn worker(rx: Receiver<Job>, disk_dir: Option<std::path::PathBuf>) {
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
-        .user_agent("Mozilla/5.0 (X11; Linux x86_64) ytmusic-rs")
+        .ip_family(ureq::config::IpFamily::Ipv4Only)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_global(Some(Duration::from_secs(10)))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ytmusic-rs")
         .build()
         .into();
     for job in rx {
-        let buf = fetch_decode(&agent, &job.fetch, job.px)
+        let buf = fetch_decode(&agent, disk_dir.as_deref(), &job.fetch, job.px)
             .map_err(|e| log::debug!("thumbnail {}: {e}", job.fetch))
             .ok();
         let key = (job.key, job.px);
@@ -147,18 +170,41 @@ fn worker(rx: Receiver<Job>) {
     }
 }
 
-fn fetch_decode(agent: &ureq::Agent, url: &str, px: u32) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
+fn fetch_decode(
+    agent: &ureq::Agent,
+    disk_dir: Option<&std::path::Path>,
+    url: &str,
+    px: u32,
+) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
+    let cache_path = disk_dir.map(|d| d.join(format!("{:016x}.img", fnv1a_64(url, px))));
+    let bytes = if let Some(ref p) = cache_path {
+        if let Ok(b) = std::fs::read(p) {
+            b
+        } else {
+            let b = download_bytes(agent, url)?;
+            let _ = std::fs::write(p, &b);
+            b
+        }
+    } else {
+        download_bytes(agent, url)?
+    };
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    let rgba = if img.width() == px && img.height() == px {
+        img.into_rgba8()
+    } else {
+        img.resize_to_fill(px, px, image::imageops::FilterType::Triangle).into_rgba8()
+    };
+    let (w, h) = rgba.dimensions();
+    Ok(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), w, h))
+}
+
+fn download_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
     let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
-    let bytes = resp
-        .body_mut()
+    resp.body_mut()
         .with_config()
         .limit(MAX_BYTES)
         .read_to_vec()
-        .map_err(|e| e.to_string())?;
-    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
-    let img = img.resize_to_fill(px, px, image::imageops::FilterType::Triangle).into_rgba8();
-    let (w, h) = img.dimensions();
-    Ok(SharedPixelBuffer::clone_from_slice(img.as_raw(), w, h))
+        .map_err(|e| e.to_string())
 }
 
 // ------------------------------------------------------------ model helpers

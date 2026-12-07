@@ -34,6 +34,12 @@ pub fn spawn_real() -> Result<Backend, String> {
         }
     }
     let api = Arc::new(api);
+    {
+        let api = api.clone();
+        let _ = std::thread::Builder::new()
+            .name("ytm-prewarm".into())
+            .spawn(move || api.prewarm_streams());
+    }
 
     let (req_tx, req_rx) = unbounded();
     let (resp_tx, resp_rx) = unbounded();

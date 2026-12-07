@@ -249,6 +249,7 @@ export global App {
     callback open-search();
     callback top-action(int);
     callback play-track(int, int);
+    callback prefetch-track(int, int);
     callback track-menu(int, int, length, length);
     callback menu-action(int);
     callback open-card(int, int, int);
@@ -590,6 +591,11 @@ export component TrackRowItem inherits Rectangle {
         clicked => {
             App.play-track(root.src, root.index);
         }
+        changed has-hover => {
+            if self.has-hover {
+                App.prefetch-track(root.src, root.index);
+            }
+        }
     }
 
     // columns: 8px pad | 38px cover | title (1.4fr) | artist (1fr) | 52px duration | 36px plus | 4px pad
@@ -749,8 +755,7 @@ export component CardTile inherits Rectangle {
     }
 }
 
-/// A single row of tiles that shows as many as fit (CSS auto-fill grid),
-/// no nested horizontal scrolling.
+/// A single row of tiles that scrolls smoothly horizontally (wheel, trackpad, or edge arrows).
 export component CardRow inherits Rectangle {
     in property <[Card]> items;
     in property <int> src;
@@ -759,16 +764,85 @@ export component CardRow inherits Rectangle {
     in property <length> gap: 16px;
     property <int> fit: max(1, floor((root.width + gap) / (min-tile + gap)));
     property <length> tile: (root.width - (fit - 1) * gap) / fit;
+    property <length> max-scroll: max(0px, root.items.length * (root.tile + root.gap) - root.gap - root.width);
+    property <length> scroll-x: 0px;
+    animate scroll-x { duration: 150ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
     height: tile + 52px;
-    for c[i] in root.items: CardTile {
-        visible: i < root.fit;
-        x: i * (root.tile + root.gap);
-        y: 0;
-        width: root.tile;
-        card: c;
-        src: root.src;
-        shelf-index: root.shelf-index;
-        index: i;
+    clip: true;
+
+    function try-scroll(delta: length) -> EventResult {
+        if root.max-scroll <= 0px {
+            return reject;
+        }
+        if clamp(root.scroll-x - delta * 1.4, 0px, root.max-scroll) != root.scroll-x {
+            root.scroll-x = clamp(root.scroll-x - delta * 1.4, 0px, root.max-scroll);
+            return accept;
+        }
+        return reject;
+    }
+
+    TouchArea {
+        scroll-event(ev) => {
+            root.try-scroll(ev.delta-x != 0px ? ev.delta-x : ev.delta-y)
+        }
+        for c[i] in root.items: CardTile {
+            x: i * (root.tile + root.gap) - root.scroll-x;
+            y: 0;
+            width: root.tile;
+            visible: self.x + root.tile > -20px && self.x < root.width + 20px;
+            card: c;
+            src: root.src;
+            shelf-index: root.shelf-index;
+            index: i;
+        }
+    }
+
+    if root.scroll-x > 2px: Rectangle {
+        x: 6px;
+        y: (root.tile - self.height) / 2;
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        background: prev-ta.has-hover ? Theme.bg-elevated : Theme.bg-glass;
+        border-width: 1px;
+        border-color: Theme.border-hover;
+        animate background { duration: 100ms; easing: ease-out; }
+        Icon {
+            commands: Icons.back;
+            tint: Theme.ink-primary;
+            width: 15px;
+            height: 15px;
+        }
+        prev-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.scroll-x = max(0px, root.scroll-x - (root.tile + root.gap) * 2);
+            }
+        }
+    }
+
+    if root.scroll-x < root.max-scroll - 2px: Rectangle {
+        x: root.width - self.width - 6px;
+        y: (root.tile - self.height) / 2;
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        background: next-ta.has-hover ? Theme.bg-elevated : Theme.bg-glass;
+        border-width: 1px;
+        border-color: Theme.border-hover;
+        animate background { duration: 100ms; easing: ease-out; }
+        Icon {
+            commands: Icons.chevron;
+            tint: Theme.ink-primary;
+            width: 15px;
+            height: 15px;
+        }
+        next-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.scroll-x = min(root.max-scroll, root.scroll-x + (root.tile + root.gap) * 2);
+            }
+        }
     }
 }
 

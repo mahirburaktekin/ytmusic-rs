@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -311,14 +312,18 @@ impl WarmProcess {
     }
 }
 
+const WARM_POOL_SIZE: usize = 2;
+
 /// Resolves and caches stream urls.
 pub(crate) struct StreamResolver {
     configured: Option<PathBuf>,
     cache: Mutex<HashMap<String, StreamInfo>>,
     /// Where resolved urls are kept between runs (urls live ~6 h).
     disk: Option<PathBuf>,
-    /// Persistent warm Python `yt_dlp` process (avoids 1.5s PyInstaller boot per track).
-    warm: Mutex<WarmState>,
+    /// Pool of persistent warm Python `yt_dlp` processes (avoids 1.5s PyInstaller boot per track
+    /// and prevents background prefetches from blocking an interactive Play click).
+    warm: [Mutex<WarmState>; WARM_POOL_SIZE],
+    warm_rr: AtomicUsize,
 }
 
 impl StreamResolver {
@@ -327,7 +332,11 @@ impl StreamResolver {
             configured,
             cache: Mutex::new(HashMap::new()),
             disk: None,
-            warm: Mutex::new(WarmState::Uninitialized),
+            warm: [
+                Mutex::new(WarmState::Uninitialized),
+                Mutex::new(WarmState::Uninitialized),
+            ],
+            warm_rr: AtomicUsize::new(0),
         }
     }
 
@@ -390,19 +399,48 @@ impl StreamResolver {
         }
     }
 
-    fn try_warm_yt_dlp(&self, video_id: &str) -> Option<Result<StreamInfo, ApiError>> {
-        let mut guard = self.warm.lock().ok()?;
-        if matches!(*guard, WarmState::Uninitialized) {
-            let cache_dir = self
-                .disk
-                .as_ref()
-                .and_then(|p| p.parent())
-                .map(|d| d.join("yt-dlp-cache"));
-            *guard = match WarmProcess::spawn(cache_dir.as_deref()) {
+    fn warm_cache_dir(&self) -> Option<PathBuf> {
+        self.disk
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|d| d.join("yt-dlp-cache"))
+    }
+
+    fn ensure_warm_slot(&self, state: &mut WarmState) {
+        if matches!(*state, WarmState::Uninitialized) {
+            let cache_dir = self.warm_cache_dir();
+            *state = match WarmProcess::spawn(cache_dir.as_deref()) {
                 Some(p) => WarmState::Ready(p),
                 None => WarmState::Unavailable,
             };
         }
+    }
+
+    /// Initialize slot 0 of the warm Python `yt_dlp` pool (skipped when a custom `yt-dlp` binary is configured).
+    pub(crate) fn prewarm(&self) {
+        if self.configured.is_some() {
+            return;
+        }
+        if let Ok(mut guard) = self.warm[0].lock() {
+            self.ensure_warm_slot(&mut guard);
+        }
+    }
+
+    fn acquire_warm_slot(&self) -> Option<std::sync::MutexGuard<'_, WarmState>> {
+        let start = self.warm_rr.fetch_add(1, Ordering::Relaxed) % WARM_POOL_SIZE;
+        // Prefer an idle worker immediately so a Play click never waits behind a background prefetch.
+        for offset in 0..WARM_POOL_SIZE {
+            let idx = (start + offset) % WARM_POOL_SIZE;
+            if let Ok(guard) = self.warm[idx].try_lock() {
+                return Some(guard);
+            }
+        }
+        self.warm[start].lock().ok()
+    }
+
+    fn try_warm_yt_dlp(&self, video_id: &str) -> Option<Result<StreamInfo, ApiError>> {
+        let mut guard = self.acquire_warm_slot()?;
+        self.ensure_warm_slot(&mut guard);
         let WarmState::Ready(proc) = &mut *guard else {
             return None;
         };

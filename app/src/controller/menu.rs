@@ -138,7 +138,7 @@ impl Controller {
             }
             MenuAction::QueueMove(from, to) => {
                 self.queue.move_item(from, to);
-                self.preloaded = None;
+                self.preloaded.clear();
                 self.refresh_queue();
                 self.after_load_if_loaded();
                 self.save_session();
@@ -147,14 +147,14 @@ impl Controller {
                 if let Some(c) = self.queue.position() {
                     self.queue.move_item(p, c + 1);
                 }
-                self.preloaded = None;
+                self.preloaded.clear();
                 self.refresh_queue();
                 self.after_load_if_loaded();
                 self.save_session();
             }
             MenuAction::QueueRemove(p) => {
                 self.queue.remove(p);
-                self.preloaded = None;
+                self.preloaded.clear();
                 self.refresh_queue();
                 self.after_load_if_loaded();
                 self.save_session();

@@ -532,6 +532,11 @@ impl YtMusic {
 
     // ------------------------------------------------------------ playback
 
+    /// Pre-warm a persistent Python `yt_dlp` worker so the first track starts faster.
+    pub fn prewarm_streams(&self) {
+        self.streams.prewarm();
+    }
+
     /// Resolve a playable audio url via direct InnerTube `/player` or `yt-dlp`
     /// (cached until shortly before it expires).
     pub fn stream(&self, video_id: &str) -> Result<StreamInfo, ApiError> {

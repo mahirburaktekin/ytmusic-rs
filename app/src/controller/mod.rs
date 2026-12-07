@@ -275,7 +275,7 @@ pub struct Controller {
     pub(super) streams: HashMap<String, StreamInfo>,
     pub(super) stream_inflight: HashSet<String>,
     pub(super) want_play: Option<String>,
-    pub(super) preloaded: Option<String>,
+    pub(super) preloaded: HashSet<String>,
     pub(super) active_load_id: u64,
     pub(super) engine_load_id: u64,
     pub(super) consecutive_failures: u32,
@@ -352,7 +352,7 @@ impl Controller {
             streams: HashMap::new(),
             stream_inflight: HashSet::new(),
             want_play: None,
-            preloaded: None,
+            preloaded: HashSet::new(),
             active_load_id: 0,
             engine_load_id: 0,
             consecutive_failures: 0,
@@ -837,6 +837,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_open_search(|| dispatch(|c| c.open_search()));
     a.on_top_action(|i| dispatch(move |c| c.top_action(i)));
     a.on_play_track(|s, i| dispatch(move |c| c.play_track(s, i)));
+    a.on_prefetch_track(|s, i| dispatch(move |c| c.prefetch_track(s, i)));
     a.on_track_menu(|s, i, x, y| dispatch(move |c| c.track_menu(s, i, x, y)));
     a.on_menu_action(|i| dispatch(move |c| c.menu_action(i)));
     a.on_open_card(|s, r, i| dispatch(move |c| c.open_card(s, r, i)));

@@ -180,6 +180,27 @@ impl Controller {
         }
     }
 
+    fn prefetch_page_tracks(&mut self, limit: usize) {
+        if self.want_play.is_some() {
+            return;
+        }
+        let ids: Vec<String> = self
+            .page
+            .tracks
+            .iter()
+            .take(limit)
+            .map(|t| t.video_id.clone())
+            .collect();
+        for id in ids {
+            if self.stream_inflight.len() >= 3 {
+                break;
+            }
+            if self.valid_stream(&id).is_none() {
+                self.request_stream(&id);
+            }
+        }
+    }
+
     pub(super) fn apply_view(&mut self, resp: Response) {
         self.with_app(|a| a.set_loading(false));
         match resp {
@@ -212,14 +233,9 @@ impl Controller {
                 self.set_label(&al.title);
                 self.page.shuffle_id = al.audio_playlist_id.clone();
                 let m = self.track_model(S_PAGE_TRACKS, &al.tracks);
-                let first_id = al.tracks.first().map(|t| t.video_id.clone());
                 self.page.tracks = al.tracks;
                 self.with_app(|a| a.set_page_tracks(m));
-                if let Some(id) = first_id {
-                    if self.want_play.is_none() && self.valid_stream(&id).is_none() {
-                        self.request_stream(&id);
-                    }
-                }
+                self.prefetch_page_tracks(3);
             }
             Response::Playlist(p) => {
                 if matches!(self.route, Route::Library(Lib::Liked)) {
@@ -272,6 +288,7 @@ impl Controller {
                         a.set_page_tracks(m);
                     });
                 }
+                self.prefetch_page_tracks(3);
             }
             Response::Artist(ar) => {
                 self.page_header(
