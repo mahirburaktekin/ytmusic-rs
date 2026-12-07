@@ -320,8 +320,8 @@ component SettingsTabItem inherits Rectangle {
 export component SettingsPopup inherits PopupWindow {
     property <int> active-tab: 0;
     property <bool> show-advanced: false;
-    width: 560px;
-    height: 440px;
+    width: 600px;
+    height: 470px;
     close-policy: PopupClosePolicy.close-on-click-outside;
 
     Rectangle {
@@ -404,11 +404,14 @@ export component SettingsPopup inherits PopupWindow {
                         spacing: 4px;
                         alignment: start;
 
-                        for t[i] in ["Hesap", "Genel", "Oynatma", "Gizlilik", "Dil & Konum", "Hakkında"]: SettingsTabItem {
+                        for t[i] in ["Hesap", "Genel", "Oynatma", "Gizlilik", "Dil & Konum", "Hakkında", "Günlük"]: SettingsTabItem {
                             label: t;
                             active: root.active-tab == i;
                             clicked => {
                                 root.active-tab = i;
+                                if i == 6 {
+                                    App.refresh-logs();
+                                }
                             }
                         }
                     }
@@ -826,13 +829,13 @@ export component SettingsPopup inherits PopupWindow {
                                     spacing: 10px;
 
                                     ToggleRow {
-                                        label: "10-Bant Ekolayzer";
+                                        label: "15-Bant Ekolayzer";
                                         checked: App.eq-enabled;
                                         toggled => { App.toggle-eq(); }
                                     }
 
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: 5px;
                                         alignment: start;
                                         for p in [
                                             { label: "Düz", key: "flat" },
@@ -847,11 +850,17 @@ export component SettingsPopup inherits PopupWindow {
                                             enabled: App.eq-enabled;
                                             clicked => { App.select-eq-preset(p.key); }
                                         }
+
+                                        Chip {
+                                            text: "Sıfırla";
+                                            chip-height: 26px;
+                                            clicked => { App.reset-eq(); }
+                                        }
                                     }
 
-                                    // 10 compact interactive vertical EQ sliders (-12..+12 dB)
+                                    // 15 compact interactive vertical ISO EQ sliders (-12..+12 dB)
                                     Rectangle {
-                                        height: 124px;
+                                        height: 128px;
                                         border-radius: 12px;
                                         background: Theme.bg-rail;
                                         border-width: 1px;
@@ -859,13 +868,13 @@ export component SettingsPopup inherits PopupWindow {
                                         opacity: App.eq-enabled ? 1.0 : 0.45;
 
                                         HorizontalLayout {
-                                            padding-left: 8px;
-                                            padding-right: 8px;
+                                            padding-left: 6px;
+                                            padding-right: 6px;
                                             padding-top: 8px;
                                             padding-bottom: 6px;
-                                            spacing: 4px;
+                                            spacing: 2px;
 
-                                            for freq[i] in ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]: VerticalLayout {
+                                            for freq[i] in ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k"]: VerticalLayout {
                                                 horizontal-stretch: 1;
                                                 spacing: 4px;
                                                 property <float> db: i < App.eq-bands.length ? clamp(App.eq-bands[i], -12.0, 12.0) : 0.0;
@@ -873,7 +882,7 @@ export component SettingsPopup inherits PopupWindow {
 
                                                 Text {
                                                     text: (db > 0.4 ? "+" : "") + round(db);
-                                                    font-size: 9px;
+                                                    font-size: 8.5px;
                                                     color: Theme.ink-muted;
                                                     horizontal-alignment: center;
                                                 }
@@ -882,19 +891,19 @@ export component SettingsPopup inherits PopupWindow {
                                                     vertical-stretch: 1;
                                                     // Center 0dB hairline
                                                     Rectangle {
-                                                        x: 4px;
+                                                        x: 2px;
                                                         y: parent.height / 2;
-                                                        width: max(0px, parent.width - 8px);
+                                                        width: max(0px, parent.width - 4px);
                                                         height: 1px;
                                                         background: Theme.border-hover;
                                                     }
                                                     // Track rail
                                                     Rectangle {
-                                                        x: (parent.width - 4px) / 2;
+                                                        x: (parent.width - 3px) / 2;
                                                         y: 4px;
-                                                        width: 4px;
+                                                        width: 3px;
                                                         height: max(0px, parent.height - 8px);
-                                                        border-radius: 2px;
+                                                        border-radius: 1.5px;
                                                         background: Theme.border-hover;
                                                     }
                                                     // Active fill from center
@@ -902,21 +911,21 @@ export component SettingsPopup inherits PopupWindow {
                                                         property <length> track-h: max(0px, parent.height - 8px);
                                                         property <length> mid-y: 4px + track-h / 2;
                                                         property <length> val-y: 4px + track-h * norm;
-                                                        x: (parent.width - 4px) / 2;
+                                                        x: (parent.width - 3px) / 2;
                                                         y: min(mid-y, val-y);
-                                                        width: 4px;
+                                                        width: 3px;
                                                         height: abs(val-y - mid-y);
-                                                        border-radius: 2px;
+                                                        border-radius: 1.5px;
                                                         background: Theme.accent;
                                                     }
                                                     // Thumb
                                                     Rectangle {
                                                         property <length> track-h: max(0px, parent.height - 8px);
-                                                        x: (parent.width - 10px) / 2;
-                                                        y: 4px + track-h * norm - 5px;
-                                                        width: 10px;
-                                                        height: 10px;
-                                                        border-radius: 5px;
+                                                        x: (parent.width - 8px) / 2;
+                                                        y: 4px + track-h * norm - 4px;
+                                                        width: 8px;
+                                                        height: 8px;
+                                                        border-radius: 4px;
                                                         background: eq-ta.has-hover || eq-ta.pressed ? Theme.accent : Theme.ink-primary;
                                                     }
 
@@ -937,7 +946,7 @@ export component SettingsPopup inherits PopupWindow {
 
                                                 Text {
                                                     text: freq;
-                                                    font-size: 9.5px;
+                                                    font-size: 8.5px;
                                                     color: Theme.ink-secondary;
                                                     horizontal-alignment: center;
                                                 }
@@ -1105,6 +1114,84 @@ export component SettingsPopup inherits PopupWindow {
                                                 text: "Bağlantıyı kopyala";
                                                 chip-height: 28px;
                                                 clicked => { App.copy-update-url(); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Chip {
+                                        text: "Klavye kısayolları (?)";
+                                        chip-height: 32px;
+                                        clicked => {
+                                            root.close();
+                                            App.shortcuts-open = true;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---- TAB 6: GÜNLÜK
+                            if root.active-tab == 6: VerticalLayout {
+                                spacing: 12px;
+
+                                SettingsSection {
+                                    text: "GÜNLÜK";
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    Chip {
+                                        text: "Yenile";
+                                        chip-height: 28px;
+                                        clicked => { App.refresh-logs(); }
+                                    }
+
+                                    Chip {
+                                        text: "Kopyala";
+                                        chip-height: 28px;
+                                        clicked => { App.copy-logs(); }
+                                    }
+
+                                    Chip {
+                                        text: "Temizle";
+                                        chip-height: 28px;
+                                        clicked => { App.clear-logs(); }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 310px;
+                                    border-radius: 10px;
+                                    background: Theme.night ? #111111 : #18181b;
+                                    border-width: 1px;
+                                    border-color: Theme.border-hairline;
+                                    clip: true;
+
+                                    log-sv := ScrollView {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        content-width: self.visible-width;
+
+                                        VerticalLayout {
+                                            width: log-sv.visible-width;
+                                            padding: 10px;
+                                            alignment: start;
+
+                                            Text {
+                                                text: App.log-text != "" ? App.log-text : "Henüz kayıt yok.";
+                                                font-family: "monospace";
+                                                font-size: 11px;
+                                                color: App.log-text != "" ? #d4d4d8 : #71717a;
+                                                wrap: word-wrap;
                                             }
                                         }
                                     }
@@ -1326,4 +1413,166 @@ export component StatsPopup inherits PopupWindow {
         }
     }
 }
+
+component ShortcutRow inherits HorizontalLayout {
+    in property <string> keys;
+    in property <string> desc;
+    height: 32px;
+    spacing: 14px;
+    alignment: space-between;
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.desc;
+        font-size: 13px;
+        color: Theme.ink-primary;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Rectangle {
+        y: (parent.height - 24px) / 2;
+        height: 24px;
+        width: kt.preferred-width + 16px;
+        horizontal-stretch: 0;
+        border-radius: 6px;
+        background: Theme.bg-rail;
+        border-width: 1px;
+        border-color: Theme.border-hover;
+
+        kt := Text {
+            text: root.keys;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: Theme.accent;
+        }
+    }
+}
+
+export component ShortcutsPopup inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #00000066;
+
+    // Click outside to close
+    TouchArea {
+        clicked => {
+            App.shortcuts-open = false;
+        }
+    }
+
+    // Centered 500x380 Obsidian Studio modal
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 500px;
+        height: 380px;
+        border-radius: 16px;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.border-hover;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #00000060;
+        clip: true;
+
+        // Swallow clicks inside modal
+        TouchArea { }
+
+        VerticalLayout {
+            spacing: 0px;
+
+            // Header
+            Rectangle {
+                height: 48px;
+                background: Theme.bg-elevated;
+
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 12px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "Klavye Kısayolları";
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: Theme.ink-primary;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        y: (parent.height - 28px) / 2;
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 8px;
+                        background: kcta.has-hover ? Theme.hover : transparent;
+                        animate background { duration: 100ms; easing: ease-out; }
+
+                        Icon {
+                            commands: Icons.close;
+                            width: 14px;
+                            height: 14px;
+                            tint: kcta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+                        }
+
+                        kcta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                App.shortcuts-open = false;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    x: 0;
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border-hairline;
+                }
+            }
+
+            // Scrollable shortcuts list
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.bg-panel;
+
+                ksv := ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.visible-width;
+                    vertical-scrollbar-policy: always-off;
+
+                    VerticalLayout {
+                        width: ksv.visible-width;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 12px;
+                        padding-bottom: 14px;
+                        spacing: 4px;
+
+                        for row in [
+                            { keys: "Space", desc: "Oynat / Duraklat" },
+                            { keys: "← / →", desc: "5 saniye geri / ileri" },
+                            { keys: "Ctrl + ← / →", desc: "Önceki / Sonraki şarkı" },
+                            { keys: "↑ / ↓", desc: "Ses +%5 / -%5" },
+                            { keys: "M", desc: "Sesi kapat / aç" },
+                            { keys: "L", desc: "Beğen / Beğeniyi kaldır" },
+                            { keys: "Ctrl + K / Ctrl + F", desc: "Arama çubuğuna odaklan" },
+                            { keys: "Alt + ←", desc: "Geri git" },
+                            { keys: "F11", desc: "Tam Ekran Odak / Karaoke Modu" },
+                            { keys: "?", desc: "Klavye kısayolları" },
+                            { keys: "Esc", desc: "Açık pencereyi / Odak modunu kapat" },
+                        ]: ShortcutRow {
+                            keys: row.keys;
+                            desc: row.desc;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

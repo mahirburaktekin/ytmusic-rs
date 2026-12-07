@@ -65,6 +65,7 @@ struct Current {
     pending_pos: Option<Duration>,
     waveform_started: bool,
     waveform_cancel: Arc<AtomicBool>,
+    loaded_at: Instant,
 }
 
 impl Current {
@@ -362,6 +363,12 @@ impl Engine {
     ) {
         self.unload();
         self.emit(PlayerEvent::LoadStarted(load_id));
+        let loaded_at = Instant::now();
+        let source_kind = if is_remote(&url) { "remote" } else { "local" };
+        log::info!(
+            "load #{load_id}: {source_kind} content_length={:?} autoplay={autoplay}",
+            len
+        );
         self.track_norm = loudness_norm(loudness_db);
         self.update_gain();
         let media = if is_remote(&url) {
@@ -401,6 +408,7 @@ impl Engine {
             pending_pos: None,
             waveform_started: false,
             waveform_cancel: Arc::new(AtomicBool::new(false)),
+            loaded_at,
         };
         let itx = self.itx.clone();
         let dec_interrupt = cur.remote().map(|_| interrupt);
@@ -617,6 +625,11 @@ impl Engine {
         let Some(c) = &mut self.cur else { return };
         match ev {
             DecEvent::Ready { rate, channels, duration } => {
+                let elapsed_ms = c.loaded_at.elapsed().as_millis();
+                log::info!(
+                    "ready: {elapsed_ms} ms ({rate} Hz, {channels} ch, duration={:?})",
+                    duration
+                );
                 c.format = Some((rate, channels));
                 c.duration = duration;
                 c.shared.sample_rate.store(rate, Ordering::Relaxed);
@@ -1079,14 +1092,16 @@ mod tests {
         h.send(PlayerCommand::SetCrossfade(2));
         h.send(PlayerCommand::SetEq {
             enabled: true,
-            bands_db: [3.0, 2.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0],
+            bands_db: [
+                3.0, 2.5, 2.0, 1.5, 1.0, 0.5, 0.0, 0.0, 0.0, 0.5, 1.0, 2.0, 2.5, 3.0, 4.0,
+            ],
         });
         let _ = h.load(&path, true);
         let ev = h.until(T, |e| *e == PlayerEvent::Ended);
         assert!(ev.contains(&PlayerEvent::State(PlaybackState::Playing)));
         assert!(!ev.iter().any(|e| matches!(e, PlayerEvent::Error(_))));
         h.send(PlayerCommand::SetCrossfade(0));
-        h.send(PlayerCommand::SetEq { enabled: false, bands_db: [0.0; 10] });
+        h.send(PlayerCommand::SetEq { enabled: false, bands_db: [0.0; 15] });
         std::fs::remove_file(path).ok();
     }
 

@@ -14,11 +14,20 @@ impl Controller {
         self.np_tab_needs();
     }
 
-    /// Fetch lyrics / related for the visible tab, lazily.
+    /// Fetch lyrics / related for the visible tab (or Focus Mode), lazily.
     pub(super) fn np_tab_needs(&mut self) {
-        let tab = self.ui.upgrade().map(|u| u.global::<App>().get_np_tab()).unwrap_or(0);
+        let (tab, focus_open) = self
+            .ui
+            .upgrade()
+            .map(|u| {
+                let a = u.global::<App>();
+                (a.get_np_tab(), a.get_focus_open())
+            })
+            .unwrap_or((0, false));
+        let want_lyrics = tab == 1 || focus_open;
+        let want_related = tab == 2;
         let Some(id) = self.current_id().map(str::to_string) else { return };
-        if tab == 0 {
+        if !want_lyrics && !want_related {
             return;
         }
         if id.starts_with("file://") {
@@ -39,7 +48,7 @@ impl Controller {
             }
             return;
         };
-        if tab == 1 && self.lyrics_for.as_deref() != Some(id.as_str()) {
+        if want_lyrics && self.lyrics_for.as_deref() != Some(id.as_str()) {
             self.lyrics_for = Some(id.clone());
             match meta.lyrics {
                 Some(b) => {
@@ -49,7 +58,7 @@ impl Controller {
                 None => self.apply_lyrics(None),
             }
         }
-        if tab == 2 && self.related_for.as_deref() != Some(id.as_str()) {
+        if want_related && self.related_for.as_deref() != Some(id.as_str()) {
             self.related_for = Some(id.clone());
             match meta.related {
                 Some(b) => {

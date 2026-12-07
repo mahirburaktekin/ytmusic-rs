@@ -40,6 +40,7 @@ pub(super) const V_LIST: i32 = 5;
 pub(super) const V_SHELVES: i32 = 6;
 pub(super) const V_GRID: i32 = 7;
 pub(super) const V_INFO: i32 = 8;
+pub(super) const V_STATS: i32 = 9;
 
 // Sources (see global Src in ui/theme.slint)
 pub(super) const S_HOME_RECENT: i32 = 0;
@@ -134,6 +135,7 @@ pub(super) enum Route {
     Moods,
     Items { title: String, items: Vec<ShelfItem> },
     Local,
+    Stats,
 }
 
 #[derive(Debug)]
@@ -324,12 +326,17 @@ pub struct Controller {
     pub(super) sleep_timer_remaining: u32,
     pub(super) sleep_timer_mode: i32,
     pub(super) update_url: String,
+    pub(super) listen_stats: crate::stats::ListenStats,
+    pub(super) counted_current_play: bool,
+    pub(super) last_stat_pos_secs: Option<u64>,
+    pub(super) stats_dirty: bool,
 }
 
 impl Controller {
     fn new(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sender<PlayerCommand>) -> Self {
         let had_cookie = crate::config::load_cookie().is_some();
         let prefs = crate::config::load_prefs();
+        let listen_stats = crate::stats::ListenStats::load();
         let mut queue = Queue::new();
         queue.repeat = prefs.repeat;
         queue.set_shuffle(prefs.shuffle);
@@ -410,6 +417,10 @@ impl Controller {
             sleep_timer_remaining: 0,
             sleep_timer_mode: 0,
             update_url: String::new(),
+            listen_stats,
+            counted_current_play: false,
+            last_stat_pos_secs: None,
+            stats_dirty: false,
         }
     }
 
@@ -450,6 +461,9 @@ impl Controller {
     }
 
     pub(super) fn save_session(&self) {
+        if self.stats_dirty {
+            self.listen_stats.save();
+        }
         if !self.prefs.remember_session || self.queue.is_empty() {
             crate::config::save_session(None);
         } else {
@@ -477,7 +491,7 @@ impl Controller {
         let crossfade_secs = self.prefs.crossfade_secs;
         let eq_enabled = self.prefs.eq_enabled;
         let eq_preset = self.prefs.eq_preset.clone();
-        let eq_bands = self.prefs.eq_bands;
+        let eq_bands = playback::eq_bands_array(&self.prefs.eq_bands);
         let pause_search_history = self.prefs.pause_search_history;
         let shuffle = self.queue.is_shuffled();
         let repeat = match self.queue.repeat {
@@ -952,6 +966,10 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_move_queue_item(|from, to| dispatch(move |c| c.move_queue_item(from, to)));
     a.on_clear_queue(|| dispatch(|c| c.clear_queue()));
     a.on_want_art(|s, i| dispatch(move |c| c.want_art(s, i)));
+    a.on_play_stat_track(|id| dispatch(move |c| c.play_stat_track(id.into())));
+    a.on_open_stat_artist(|name| dispatch(move |c| c.open_stat_artist(name.into())));
+    a.on_clear_stats(|| dispatch(|c| c.clear_stats()));
+    a.on_ensure_lyrics(|| dispatch(|c| c.np_tab_needs()));
     a.on_toggle_night(|| dispatch(|c| c.toggle_night()));
     a.on_toggle_autoplay(|| dispatch(|c| c.toggle_autoplay()));
     a.on_toggle_loudness_norm(|| dispatch(|c| c.toggle_loudness_norm()));
@@ -963,11 +981,15 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_toggle_eq(|| dispatch(|c| c.toggle_eq()));
     a.on_select_eq_preset(|p| dispatch(move |c| c.select_eq_preset(p.into())));
     a.on_set_eq_band(|i, db| dispatch(move |c| c.set_eq_band(i, db)));
+    a.on_reset_eq(|| dispatch(|c| c.reset_eq()));
     a.on_set_sleep_timer(|m| dispatch(move |c| c.set_sleep_timer(m)));
     a.on_toggle_pause_search_history(|| dispatch(|c| c.toggle_pause_search_history()));
     a.on_clear_stream_cache(|| dispatch(|c| c.clear_stream_cache()));
     a.on_open_update_url(|| dispatch(|c| c.open_update_url()));
     a.on_copy_update_url(|| dispatch(|c| c.copy_update_url()));
+    a.on_refresh_logs(|| dispatch(|c| c.refresh_logs()));
+    a.on_copy_logs(|| dispatch(|c| c.copy_logs()));
+    a.on_clear_logs(|| dispatch(|c| c.clear_logs()));
     a.on_sign_in_google(|| dispatch(|c| c.sign_in_google()));
     a.on_cancel_sign_in(|| dispatch(|c| c.cancel_sign_in()));
     a.on_sign_in_browser(|b| dispatch(move |c| c.sign_in(Some(b.to_string()), None)));

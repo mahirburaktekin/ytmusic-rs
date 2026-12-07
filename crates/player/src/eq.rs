@@ -1,4 +1,4 @@
-//! Real-time 10-band peaking biquad equalizer (Audio EQ Cookbook).
+//! Real-time 15-band peaking biquad equalizer (Audio EQ Cookbook).
 //!
 //! Parameters are shared lock-free between the engine thread and the audio
 //! callback via [`EqState`]. [`EqProcessor`] owns per-channel biquad filter
@@ -10,12 +10,13 @@ use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// Number of ISO octave equalizer bands.
-pub const EQ_BANDS: usize = 10;
+/// Number of ISO 2/3-octave equalizer bands.
+pub const EQ_BANDS: usize = 15;
 
-/// Standard 10-band ISO center frequencies in Hz.
+/// Standard 15-band ISO center frequencies in Hz.
 pub const EQ_FREQS_HZ: [f32; EQ_BANDS] = [
-    32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+    25.0, 40.0, 63.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 6300.0,
+    10000.0, 16000.0,
 ];
 
 /// Minimum per-band gain in dB.
@@ -52,7 +53,7 @@ impl EqState {
         }
     }
 
-    /// Update the enabled flag and all 10 band gains (clamped to `-12.0..=12.0` dB).
+    /// Update the enabled flag and all 15 band gains (clamped to `-12.0..=12.0` dB).
     pub fn set(&self, enabled: bool, bands_db: [f32; EQ_BANDS]) {
         for (slot, db) in self.bands_db.iter().zip(bands_db) {
             let clamped = if db.is_finite() {
@@ -149,7 +150,7 @@ impl BiquadState {
     }
 }
 
-/// Per-source 10-band equalizer processor owned by [`crate::decoder::PcmSource`].
+/// Per-source 15-band equalizer processor owned by [`crate::decoder::PcmSource`].
 pub struct EqProcessor {
     state: Arc<EqState>,
     sample_rate: u32,
@@ -310,12 +311,12 @@ mod tests {
         let state = Arc::new(EqState::new());
         let mut proc = EqProcessor::new(state.clone(), rate);
 
-        // Baseline RMS of a 1 kHz sine wave (band index 5).
+        // Baseline RMS of a 1 kHz sine wave (band index 8).
         let flat_rms = sine_rms(&mut proc, 1000.0, rate, frames);
 
         // +6 dB boost at 1 kHz should roughly double amplitude (+6 dB => ~1.995x).
         let mut boost = [0.0; EQ_BANDS];
-        boost[5] = 6.0;
+        boost[8] = 6.0;
         state.set(true, boost);
         proc.reset();
         let boost_rms = sine_rms(&mut proc, 1000.0, rate, frames);
@@ -327,7 +328,7 @@ mod tests {
 
         // -6 dB cut at 1 kHz should roughly halve amplitude (-6 dB => ~0.501x).
         let mut cut = [0.0; EQ_BANDS];
-        cut[5] = -6.0;
+        cut[8] = -6.0;
         state.set(true, cut);
         proc.reset();
         let cut_rms = sine_rms(&mut proc, 1000.0, rate, frames);
@@ -337,16 +338,16 @@ mod tests {
             "expected ~-6 dB at 1 kHz, got {cut_db:.2} dB"
         );
 
-        // Boosting a distant band (64 Hz, index 1) should barely affect 1 kHz.
+        // Boosting a distant band (63 Hz, index 2) should barely affect 1 kHz.
         let mut distant = [0.0; EQ_BANDS];
-        distant[1] = 6.0;
+        distant[2] = 6.0;
         state.set(true, distant);
         proc.reset();
         let distant_rms = sine_rms(&mut proc, 1000.0, rate, frames);
         let distant_db = 20.0 * (distant_rms / flat_rms).log10();
         assert!(
             distant_db.abs() < 0.3,
-            "expected ~0 dB at 1 kHz when boosting 64 Hz, got {distant_db:.2} dB"
+            "expected ~0 dB at 1 kHz when boosting 63 Hz, got {distant_db:.2} dB"
         );
     }
 
@@ -354,7 +355,7 @@ mod tests {
     fn stereo_channels_are_independent() {
         let state = Arc::new(EqState::new());
         let mut bands = [0.0; EQ_BANDS];
-        bands[5] = 9.0;
+        bands[8] = 9.0;
         state.set(true, bands);
         let mut proc = EqProcessor::new(state, 48_000);
 
@@ -376,7 +377,8 @@ mod tests {
         state.set(
             true,
             [
-                24.0, -24.0, 12.0, -12.0, 12.0, -12.0, 12.0, -12.0, f32::NAN, 12.0,
+                24.0, -24.0, 12.0, -12.0, 12.0, -12.0, 12.0, -12.0, f32::NAN, 12.0, -12.0, 12.0,
+                -12.0, 12.0, -12.0,
             ],
         );
         let clamped = state.bands_db();

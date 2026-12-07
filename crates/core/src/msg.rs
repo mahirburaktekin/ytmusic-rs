@@ -128,8 +128,8 @@ pub enum PlayerCommand {
     SetVolume(f32),
     /// Enable or disable per-track loudness normalization.
     SetLoudnessNorm(bool),
-    /// Configure the 10-band equalizer (`bands_db` clamped to `-12.0..=12.0`).
-    SetEq { enabled: bool, bands_db: [f32; 10] },
+    /// Configure the 15-band equalizer (`bands_db` clamped to `-12.0..=12.0`).
+    SetEq { enabled: bool, bands_db: [f32; 15] },
     /// Set track transition fade duration in seconds (`0..=8`, `0` disables).
     SetCrossfade(u8),
     Shutdown,

@@ -7,7 +7,7 @@ use super::{
     Controller, Lib, Pending, Route, S_BANNER, S_GRID, S_HOME_ARTISTS, S_HOME_SHELVES,
     S_PAGE_SECTIONS, S_RELATED, S_SEARCH_ALBUMS, S_SEARCH_ARTISTS, S_SEARCH_PLAYLISTS,
     S_SEARCH_TOP, S_SHELVES, V_ALBUM, V_ARTIST, V_GRID, V_HOME, V_INFO, V_LIST, V_PLAYLIST,
-    V_SEARCH, V_SHELVES,
+    V_SEARCH, V_SHELVES, V_STATS,
 };
 
 impl Controller {
@@ -22,6 +22,7 @@ impl Controller {
             Route::Library(Lib::Liked) => (6, "Müziğim"),
             Route::Library(Lib::Playlists) => (7, "Müziğim"),
             Route::Local => (8, "Müziğim"),
+            Route::Stats => (9, "Müziğim"),
             _ => (-1, ""),
         }
     }
@@ -206,6 +207,11 @@ impl Controller {
                 }
                 self.set_label("Yerel dosyalar");
             }
+            Route::Stats => {
+                self.refresh_listen_stats_ui();
+                view(self, V_STATS);
+                self.set_label("İstatistikler");
+            }
         }
     }
 
@@ -219,6 +225,8 @@ impl Controller {
             5 => Route::Library(Lib::History),
             6 => Route::Library(Lib::Liked),
             7 => Route::Library(Lib::Playlists),
+            8 => Route::Local,
+            9 => Route::Stats,
             _ => Route::Local,
         };
         // sidebar entries start a fresh trail

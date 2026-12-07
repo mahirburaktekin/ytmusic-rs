@@ -5,13 +5,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use slint::{ComponentHandle, Image, ModelRc, SharedString, TimerMode, VecModel};
 use ytm_core::{
-    LikeStatus, PlaybackState, PlayerCommand, PlayerEvent, RepeatMode, Request, SearchFilter,
-    StreamInfo, StreamQuality, Track, WatchPlaylist,
+    ArtistRef, LikeStatus, PlaybackState, PlayerCommand, PlayerEvent, RepeatMode, Request,
+    SearchFilter, StreamInfo, StreamQuality, Track, WatchPlaylist,
 };
 
 use crate::convert::{clock, cover_index, duration_text};
 use crate::media_controls::{MediaAction, TrackMeta};
-use crate::App;
+use crate::{App, StatRow};
 
 use super::theme::{dominant_rgb, placeholder_wave, resample_wave};
 use super::{
@@ -26,6 +26,14 @@ pub(super) fn stream_quality(s: &str) -> StreamQuality {
         "normal" => StreamQuality::Normal,
         _ => StreamQuality::High,
     }
+}
+
+pub(super) fn eq_bands_array(bands: &[f32]) -> [f32; 15] {
+    let mut out = [0.0; 15];
+    for (dst, &src) in out.iter_mut().zip(bands.iter()) {
+        *dst = if src.is_finite() { src.clamp(-12.0, 12.0) } else { 0.0 };
+    }
+    out
 }
 
 impl Controller {
@@ -158,6 +166,8 @@ impl Controller {
         self.playing = false;
         self.restored_paused = true;
         self.restored_seek = Some(pos);
+        self.counted_current_play = false;
+        self.last_stat_pos_secs = None;
         self.last_secs = u64::MAX;
         self.last_bars = -1;
         self.last_progress = -1.0;
@@ -204,6 +214,7 @@ impl Controller {
     }
 
     pub(super) fn play_current(&mut self) {
+        self.flush_listen_stats();
         let Some(t) = self.queue.current().cloned() else {
             self.stop();
             return;
@@ -211,6 +222,8 @@ impl Controller {
         let id = t.video_id.clone();
         self.restored_paused = false;
         self.restored_seek = None;
+        self.counted_current_play = false;
+        self.last_stat_pos_secs = None;
         self.position = Duration::ZERO;
         self.duration = t.duration_secs.map(|s| Duration::from_secs(s as u64));
         self.last_secs = u64::MAX;
@@ -536,6 +549,8 @@ impl Controller {
     }
 
     pub(super) fn stop(&mut self) {
+        self.flush_listen_stats();
+        self.last_stat_pos_secs = None;
         self.want_play = None;
         self.active_load_id += 1;
         self.player(PlayerCommand::Stop);
@@ -637,6 +652,8 @@ impl Controller {
         self.player(if self.playing { PlayerCommand::Play } else { PlayerCommand::Pause });
         self.sync_media_playback(false);
         if !self.playing {
+            self.last_stat_pos_secs = None;
+            self.flush_listen_stats();
             self.save_session();
         }
     }
@@ -650,6 +667,7 @@ impl Controller {
             None => to,
         };
         self.position = to;
+        self.last_stat_pos_secs = Some(to.as_secs());
         if self.restored_paused {
             self.restored_seek = Some(to);
         } else {
@@ -756,7 +774,7 @@ impl Controller {
     pub(super) fn toggle_eq(&mut self) {
         self.prefs.eq_enabled = !self.prefs.eq_enabled;
         let enabled = self.prefs.eq_enabled;
-        let bands_db = self.prefs.eq_bands;
+        let bands_db = eq_bands_array(&self.prefs.eq_bands);
         self.save_prefs();
         self.player(PlayerCommand::SetEq { enabled, bands_db });
         self.with_app(|a| a.set_eq_enabled(enabled));
@@ -764,14 +782,22 @@ impl Controller {
 
     pub(super) fn select_eq_preset(&mut self, preset: String) {
         let bands = match preset.as_str() {
-            "bass" => [6.0, 5.0, 4.0, 2.0, 0.0, -1.0, 0.0, 1.0, 2.0, 2.0],
-            "vocal" => [-2.0, -1.0, 0.0, 2.0, 4.0, 4.5, 3.0, 1.0, 0.0, -1.0],
-            "rock" => [4.0, 3.0, 1.5, 0.0, -1.5, -0.5, 1.5, 3.0, 4.0, 4.5],
-            "electronic" => [5.0, 4.0, 1.5, 0.0, -1.5, 0.0, 1.5, 3.5, 4.5, 5.0],
-            _ => [0.0; 10],
+            "bass" => [
+                6.0, 5.5, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0, -1.0, -0.5, 0.0, 1.0, 1.5, 2.0, 2.0,
+            ],
+            "vocal" => [
+                -2.5, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.5, 4.0, 3.0, 1.5, 0.5, 0.0, -1.0,
+            ],
+            "rock" => [
+                4.5, 4.0, 3.0, 2.0, 1.0, 0.0, -1.0, -1.5, -0.5, 0.5, 1.5, 3.0, 3.5, 4.0, 4.5,
+            ],
+            "electronic" => [
+                5.5, 5.0, 4.0, 2.5, 1.0, 0.0, -1.0, -1.5, 0.0, 1.0, 2.0, 3.5, 4.0, 4.5, 5.0,
+            ],
+            _ => [0.0; 15],
         };
         self.prefs.eq_preset = preset.clone();
-        self.prefs.eq_bands = bands;
+        self.prefs.eq_bands = bands.to_vec();
         let enabled = self.prefs.eq_enabled;
         self.save_prefs();
         self.player(PlayerCommand::SetEq { enabled, bands_db: bands });
@@ -783,19 +809,36 @@ impl Controller {
     }
 
     pub(super) fn set_eq_band(&mut self, idx: i32, db: f32) {
-        if !(0..10).contains(&idx) {
+        if !(0..15).contains(&idx) {
             return;
         }
         let val = (db.clamp(-12.0, 12.0) * 2.0).round() / 2.0;
+        if self.prefs.eq_bands.len() < 15 {
+            self.prefs.eq_bands.resize(15, 0.0);
+        }
         self.prefs.eq_bands[idx as usize] = val;
         self.prefs.eq_preset = "custom".to_string();
         let enabled = self.prefs.eq_enabled;
-        let bands_db = self.prefs.eq_bands;
+        let bands_db = eq_bands_array(&self.prefs.eq_bands);
         self.save_prefs();
         self.player(PlayerCommand::SetEq { enabled, bands_db });
         let model = ModelRc::new(VecModel::from(bands_db.to_vec()));
         self.with_app(|a| {
             a.set_eq_preset("custom".into());
+            a.set_eq_bands(model);
+        });
+    }
+
+    pub(super) fn reset_eq(&mut self) {
+        let bands = [0.0; 15];
+        self.prefs.eq_preset = "flat".to_string();
+        self.prefs.eq_bands = bands.to_vec();
+        let enabled = self.prefs.eq_enabled;
+        self.save_prefs();
+        self.player(PlayerCommand::SetEq { enabled, bands_db: bands });
+        let model = ModelRc::new(VecModel::from(bands.to_vec()));
+        self.with_app(|a| {
+            a.set_eq_preset("flat".into());
             a.set_eq_bands(model);
         });
     }
@@ -1027,7 +1070,21 @@ impl Controller {
                             self.player(PlayerCommand::Seek(seek_pos));
                         }
                     }
+                    if !self.counted_current_play {
+                        if let Some(t) = self.current.clone() {
+                            self.listen_stats.record_play(&t);
+                            self.counted_current_play = true;
+                            self.stats_dirty = true;
+                            if matches!(self.route, Route::Stats) {
+                                self.refresh_listen_stats_ui();
+                            }
+                        }
+                    }
+                    self.last_stat_pos_secs = Some(self.position.as_secs());
                     self.maybe_trigger_after_load();
+                } else {
+                    self.last_stat_pos_secs = None;
+                    self.flush_listen_stats();
                 }
                 self.sync_media_playback(s == PlaybackState::Stopped);
                 let buffering = s == PlaybackState::Loading || self.want_play.is_some();
@@ -1040,6 +1097,24 @@ impl Controller {
                 self.position = position;
                 if duration.is_some() {
                     self.duration = duration;
+                }
+                if self.playing {
+                    let cur_secs = position.as_secs();
+                    if let Some(prev) = self.last_stat_pos_secs {
+                        if cur_secs > prev {
+                            let delta = cur_secs - prev;
+                            if delta <= 5 {
+                                if let Some(t) = self.current.clone() {
+                                    self.listen_stats.add_listen_secs(&t, delta);
+                                    self.stats_dirty = true;
+                                    if matches!(self.route, Route::Stats) {
+                                        self.refresh_listen_stats_ui();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    self.last_stat_pos_secs = Some(cur_secs);
                 }
                 self.update_position_ui();
             }
@@ -1168,5 +1243,96 @@ impl Controller {
                 a.set_lyric_line(line);
             }
         });
+    }
+
+    pub(super) fn flush_listen_stats(&mut self) {
+        if self.stats_dirty {
+            self.listen_stats.save();
+            self.stats_dirty = false;
+        }
+    }
+
+    pub(super) fn refresh_listen_stats_ui(&self) {
+        let total_time = crate::stats::format_duration(self.listen_stats.total_listen_secs);
+        let total_plays = self.listen_stats.total_plays.to_string();
+        let unique_artists = self.listen_stats.artists.len().to_string();
+
+        let top_tracks = self.listen_stats.top_tracks(10);
+        let max_track_plays = top_tracks.first().map(|t| t.play_count).unwrap_or(1).max(1) as f32;
+        let track_rows: Vec<StatRow> = top_tracks
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| StatRow {
+                rank: (i + 1) as i32,
+                id: t.video_id.into(),
+                title: t.title.into(),
+                subtitle: t.artist.into(),
+                count_text: format!("{} dinleme", t.play_count).into(),
+                ratio: (t.play_count as f32 / max_track_plays).clamp(0.0, 1.0),
+            })
+            .collect();
+
+        let top_artists = self.listen_stats.top_artists(10);
+        let max_artist_plays = top_artists.first().map(|a| a.play_count).unwrap_or(1).max(1) as f32;
+        let artist_rows: Vec<StatRow> = top_artists
+            .into_iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let dur = crate::stats::format_duration(a.listen_secs);
+                let count_text = if a.listen_secs > 0 {
+                    format!("{} dinleme · {dur}", a.play_count)
+                } else {
+                    format!("{} dinleme", a.play_count)
+                };
+                StatRow {
+                    rank: (i + 1) as i32,
+                    id: a.name.clone().into(),
+                    title: a.name.into(),
+                    subtitle: SharedString::new(),
+                    count_text: count_text.into(),
+                    ratio: (a.play_count as f32 / max_artist_plays).clamp(0.0, 1.0),
+                }
+            })
+            .collect();
+
+        let tracks_model = ModelRc::new(VecModel::from(track_rows));
+        let artists_model = ModelRc::new(VecModel::from(artist_rows));
+        self.with_app(|a| {
+            a.set_stats_total_time(total_time.into());
+            a.set_stats_total_plays(total_plays.into());
+            a.set_stats_unique_artists(unique_artists.into());
+            a.set_stats_top_tracks(tracks_model);
+            a.set_stats_top_artists(artists_model);
+        });
+    }
+
+    pub(super) fn play_stat_track(&mut self, video_id: String) {
+        let Some(stat) = self.listen_stats.tracks.get(&video_id).cloned() else { return };
+        let artists = if stat.artist.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![ArtistRef { name: stat.artist, id: None }]
+        };
+        let track = Track {
+            video_id: stat.video_id,
+            title: stat.title,
+            artists,
+            ..Default::default()
+        };
+        self.play_single(track);
+    }
+
+    pub(super) fn open_stat_artist(&mut self, name: String) {
+        if !name.trim().is_empty() {
+            self.search_with_filter(name, SearchFilter::Artists);
+        }
+    }
+
+    pub(super) fn clear_stats(&mut self) {
+        self.listen_stats.clear();
+        self.listen_stats.save();
+        self.stats_dirty = false;
+        self.refresh_listen_stats_ui();
+        self.toast("Dinleme istatistikleri sıfırlandı");
     }
 }

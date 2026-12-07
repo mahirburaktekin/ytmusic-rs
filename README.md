@@ -1,73 +1,175 @@
+<div align="center">
+
+<img src="app/assets/icon.png" alt="ytmusic-rs logo" width="84" height="84" />
+
 # ytmusic-rs
 
-Rust ve Slint ile yazılmış, az kaynak tüketen bir YouTube Music masaüstü istemcisi.
+**%100 Saf Rust + Slint GPU ile yazılmış, ultra hafif ve yüksek akıcılıklı YouTube Music masaüstü istemcisi.**
 
-![Ana ekran](app/screenshots/home.png)
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Slint](https://img.shields.io/badge/UI-Slint%201.19%20OpenGL-2379F4?style=flat-square)](https://slint.dev/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-555555?style=flat-square)](#kurulum--çalıştırma)
+[![License: MIT](https://img.shields.io/badge/Lisans-MIT-2ea44f?style=flat-square)](Cargo.toml)
 
-## Yapı
+Electron yok. Chromium yok. WebView2 yok. Boşta **~50 MB RAM** ile 144Hz akıcılığında müzik deneyimi.
 
-| Klasör | Ne yapar |
+[Özellikler](#-özellikler-özeti) · [Kurulum](#-kurulum--çalıştırma) · [Kısayollar](#️-klavye-kısayolları) · [Mimari](#️-mimari) · [Yapılandırma](#️-ortam-değişkenleri--yapılandırma) · [Tam Özellik Listesi](FEATURES.md)
+
+</div>
+
+---
+
+## ✨ Neden `ytmusic-rs`?
+
+- **🪶 ~50 MB RAM — Sıfır Tarayıcı Yükü:** Electron, Chromium veya WebView2 yerine tamamen saf Rust ses motoru (`symphonia` + `rodio`) ve Slint OpenGL GPU çizicisiyle çalışır. Arayüz iş parçacığı hiçbir zaman bloklanmaz.
+- **🎨 144Hz Obsidian Studio & Warm Paper Arayüz:** Koyu (*Obsidian Studio*) ve açık (*Warm Paper*) tema seçenekleriyle gelir. Çalan şarkının albüm kapağındaki baskın renge göre imza rengi ve arka plan ambiyansı yumuşak geçişle dinamik olarak uyarlanır.
+- **⚡ Hızlı Akış & Akıllı Ön-Yükleme:** **Hover-to-Prefetch** (imleç şarkının üzerindeyken bağlantıyı önceden çözme), **2'li sıcak `yt-dlp` işçi havuzu** ve **8 işçili + disk önbellekli kapak yükleme** ile bekleme sürelerini en aza indirir.
+- **🔐 Engelsiz "Google ile Giriş Yap":** 2 aşamalı sıfır algılamalı tarayıcı oturumuyla tek tıkla güvenli giriş ve arka planda **otomatik çerez yenileme**. Parolanız hiçbir zaman uygulama tarafından görülmez veya saklanmaz.
+- **🎚️ Stüdyo Düzeyinde Ses & Masaüstü Entegrasyonu:** **15-bant Biquad DSP Ekolayzer** (hazır profiller + tek tıkla sıfırlama), **Crossfade**, gerçek **Ses Kalitesi** seçimi, **Loudness normalizasyonu**, **Windows SMTC** (medya tuşları ve ses kartı), **Sistem Tepsisi**, **Çevrimdışı `.m4a` indirme & Yerel Dosyalar**, **Tam Ekran Karaoke / Odak Modu (`F11`)**, **Yerel Dinleme İstatistikleri**, **Uyku Zamanlayıcısı**, **Canlı Uygulama İçi Günlük (Log)** ve **Otomatik Güncelleme** kontrolü.
+
+<table>
+  <tr>
+    <td><img src="app/screenshots/home-dark.png" alt="Obsidian Studio (Koyu Tema)" /></td>
+    <td><img src="app/screenshots/home.png" alt="Warm Paper (Açık Tema)" /></td>
+  </tr>
+  <tr>
+    <td align="center"><em>Obsidian Studio — Dinamik kapak ambiyansı</em></td>
+    <td align="center"><em>Warm Paper — Ferah açık tema</em></td>
+  </tr>
+</table>
+
+---
+
+## 🎯 Özellikler Özeti
+
+| Alan | Öne Çıkanlar |
 | --- | --- |
-| `crates/core` | Ortak tipler (şarkı, albüm, sanatçı, liste), çalma sırası mantığı, iş parçacıkları arası mesajlar |
-| `crates/api` | YouTube Music InnerTube istemcisi: ana sayfa, arama, albüm, sanatçı, liste, sözler, radyo, kitaplık, beğenme, tek tıkla Google girişi. Ses adresi öncelikle doğrudan InnerTube ile çözülür, gerekirse `yt-dlp` yedeğine düşer |
-| `crates/player` | Ses motoru: parça parça indirirken çalma, sarma, ses normalizasyonu (loudness), önbellek ilerlemesi, önceden yükleme, ses dalgası (symphonia + rodio) |
-| `app` | Slint arayüzü ("Beyaz Kart" tasarımı, Poppins), modüler oynatma denetleyicisi, küçük resim önbelleği |
+| **Keşif & Arama** | Ana sayfa akışı, ruh hali/tür çipleri, sonsuz kaydırma, ülkeye göre Keşfet listeleri (`Global`, `TR`, `US`, `GB`, `DE`), anlık arama önerileri, kategorize filtreler ve yerel arama geçmişi |
+| **Ses Motoru & DSP** | **15-bant Biquad DSP Ekolayzer** (profiller + sıfırlama), **Crossfade** (2s–8s), gerçek ses kalitesi seçimi (Düşük / Normal / Yüksek), Loudness normalizasyonu, dalga formu ve önbellek ilerleme çubuğu |
+| **Odak Modu & Sözler** | **`F11` Tam Ekran Karaoke / Odak Modu**, zaman senkronlu şarkı sözleri (otomatik kaydırma & tıklayıp sarma), açılır sağ panelde Sıra / Sözler / İlgili sekmeleri |
+| **Kitaplık & Çevrimdışı** | Beğenilen şarkılar, geçmiş, çalma listesi oluşturma/düzenleme/silme, tek tıkla **`.m4a` çevrimdışı indirme** ve **Yerel Dosyalar** (`mp3`, `m4a`, `flac`, `wav`, `ogg`, `opus`) |
+| **Masaüstü & Verimlilik** | **Windows SMTC** medya tuşları ve sistem ses kartı, **Sistem Tepsisi** (arka planda çalma), **Yerel Dinleme İstatistikleri**, **Uyku Zamanlayıcısı**, **Canlı Uygulama İçi Günlük (Log)**, klavye kısayolları rehberi (`?`) ve GitHub Releases **Otomatik Güncelleme** denetleyici |
 
-Arayüz iş parçacığı hiç bloklanmaz. Ağ istekleri 4 işçi iş parçacığında, ses ayrı bir iş parçacığında, resim çözme de ayrı iş parçacıklarında çalışır. Hepsi birbirine kanallarla bağlıdır.
+Tüm özelliklerin ayrıntılı durum listesi için [FEATURES.md](FEATURES.md) dosyasına göz atabilirsiniz.
 
-## Öne çıkan oynatma iyileştirmeleri
+---
 
-- **Hızlı başlangıç:** Ses bağlantıları doğrudan InnerTube üzerinden çözülür (gerekirse `yt-dlp` yedeği devreye girer) ve sonraki şarkının önceden yüklenmesi mevcut şarkı çalmaya başladıktan veya %25 önbelleğe alındıktan sonra başlar; böylece şarkı başlangıcı bant genişliği için yarışmaz.
-- **Kesintisiz geçiş ve kurtarma:** Şarkı değiştirirken eski indirme anında iptal edilir, süresi dolmuş önbellek bağlantıları otomatik olarak bir kez yenilenir, ses seviyesi normalizasyonu (`loudness_db`) uygulanır ve ses/sessiz ayarları oturumlar arasında saklanır.
-- **İlerleme ve önbellek:** Dalga formu çubuğu hem çalma konumunu hem de indirme/önbellek ilerlemesini gösterir.
+## 🚀 Kurulum & Çalıştırma
 
-## Gereksinimler
+### Windows (Hazır Sürüm)
 
-- Rust 1.85 veya üstü
-- Yedek ses çözümü ve tarayıcı çerez aktarımı için PATH'te [`yt-dlp`](https://github.com/yt-dlp/yt-dlp)
-- Linux'ta: `libasound2-dev`, `libxkbcommon-dev`, `libfontconfig1-dev`
+1. [GitHub Releases](https://github.com/mahirburaktekin/ytmusic-rs/releases) sayfasından en güncel Windows paketini (`.zip`) indirin.
+2. Arşivi bir klasöre çıkarın ve `ytmusic-rs.exe` dosyasını çalıştırın.
+3. Yedek akış çözümü ve çevrimdışı `.m4a` indirme özellikleri için [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) uygulamasının `PATH` üzerinde bulunması önerilir (veya `YTM_YT_DLP` ile yolunu belirtebilirsiniz).
 
-## Çalıştırma
+### Kaynak Koddan Derleme (Windows / Linux / macOS)
+
+**Gereksinimler:**
+- **Rust 1.85** veya üstü
+- İsteğe bağlı (yedek ses çözümü ve `.m4a` indirme için): `PATH` üzerinde [`yt-dlp`](https://github.com/yt-dlp/yt-dlp)
+- **Linux** sistem bağımlılıkları:
+  ```sh
+  sudo apt-get install libasound2-dev libxkbcommon-dev libfontconfig1-dev
+  ```
+
+**Derleme ve çalıştırma:**
 
 ```sh
-cargo run --release                     # gerçek YouTube Music
-YTM_BACKEND=mock cargo run --release    # internetsiz, sahte verilerle
-SLINT_BACKEND=winit-software cargo run  # OpenGL yoksa yazılım çizici
+git clone https://github.com/mahirburaktekin/ytmusic-rs.git
+cd ytmusic-rs
+cargo run --release
 ```
 
-### Google hesabıyla giriş
-
-Sağ üstteki ayarlar simgesine ya da profil resmine tıkla (veya giriş gerektiren Kitaplık sekmelerindeki **Google ile giriş yap** düğmesini kullan):
-
-- **Google ile giriş yap (önerilen):** Tek tıkla ayrı bir tarayıcı penceresinde `music.youtube.com` oturum açma ekranını açar. Google hesabınla giriş yaptığında oturum otomatik olarak alınır, pencere kapanır ve kitaplığın yüklenir. İstersen işlem sürerken **İptal** ile pencereyi kapatabilirsin.
-- **Tarayıcıdan aktar:** Firefox, Chrome, Edge ya da Brave'de açık olan `music.youtube.com` oturumunun çerezlerini `yt-dlp` ile okur.
-- **Elle:** Tarayıcının geliştirici araçlarından `music.youtube.com` isteğinin `Cookie` başlığını kopyalayıp yapıştır.
-
-Şifren hiçbir yere gitmez ve saklanmaz. Sadece oturum çerezi `%APPDATA%\ytmusic-rs\cookie.txt` dosyasında tutulur (Linux/macOS'ta `~/.config/ytmusic-rs/`). "Çıkış yap" bu dosyayı siler.
-
-Koyu tema da aynı ayarlar penceresinden açılır. Pencerenin arka planı, çalan şarkının kapağındaki baskın rengin soluk bir tonuna yumuşak bir geçişle döner.
-
-![Koyu tema](app/screenshots/home-dark.png)
-
-### İsteğe bağlı ayarlar
-
-- `YTM_COOKIE` ya da `~/.config/ytmusic-rs/cookie.txt`: Oturum açılmış bir `music.youtube.com` sekmesinin `Cookie` başlığı. Kitaplık, beğenme ve çalma listesi düzenleme bununla açılır.
-- `YTM_LANG` ve `YTM_REGION`: Dil ve bölge (varsayılan `tr` / `TR`).
-- `YTM_YT_DLP`: `yt-dlp` PATH'te değilse yolu.
-
-## Test
+Diğer çalışma modları:
 
 ```sh
+# İnternet bağlantısı olmadan örnek verilerle test etmek için:
+YTM_BACKEND=mock cargo run --release
+
+# OpenGL desteği olmayan ortamlarda yazılım çizicisiyle çalıştırmak için:
+SLINT_BACKEND=winit-software cargo run --release
+```
+
+### Google Hesabıyla Giriş
+
+Ayarlar penceresinden veya Kitaplık ekranındaki **Google ile giriş yap** düğmesinden oturum açabilirsiniz:
+
+1. **Google ile giriş yap (Önerilen):** 2 aşamalı sıfır algılamalı izole tarayıcı penceresinde `music.youtube.com` oturum ekranı açılır. Giriş tamamlandığında oturum çerezi otomatik olarak alınır, pencere kapanır ve çerezler arka planda otomatik yenilenir.
+2. **Elle çerez yapıştırma:** İsterseniz tarayıcı geliştirici araçlarından aldığınız `Cookie` başlığını doğrudan Ayarlar üzerinden girebilirsiniz.
+
+> [!NOTE]
+> Şifreniz hiçbir yere gönderilmez ve kaydedilmez. Yalnızca oturum çerezi yerel yapılandırma dizininizde (`cookie.txt`) saklanır; **Çıkış yap** dediğinizde dosya silinir.
+
+---
+
+## ⌨️ Klavye Kısayolları
+
+Uygulama içindeyken `?` tuşuna basarak kısayol rehberini istediğiniz zaman açabilirsiniz.
+
+| Kısayol | İşlev |
+| --- | --- |
+| `Space` | Çal / Duraklat |
+| `←` / `→` | 5 saniye geri / ileri sar |
+| `Ctrl` + `←` / `→` | Önceki / Sonraki şarkı |
+| `↑` / `↓` | Sesi %5 artır / azalt |
+| `M` | Sesi kapat / aç (Sessiz) |
+| `L` | Çalan şarkıyı beğen / beğeniyi kaldır |
+| `Ctrl` + `K` *(veya `Ctrl` + `F`)* | Arama çubuğuna odaklan |
+| `Alt` + `←` | Önceki sayfaya dön |
+| `F11` | Tam Ekran Karaoke / Odak Modu aç/kapat |
+| `?` | Klavye kısayolları penceresini aç/kapat |
+| `Esc` | Açık pencereyi / Odak Modunu kapat |
+
+---
+
+## 🏗️ Mimari
+
+Proje dört ayrı Cargo crate'inden oluşan modüler bir çalışma alanı olarak tasarlanmıştır:
+
+| Crate | Klasör | Sorumluluk |
+| --- | --- | --- |
+| **`ytm-core`** | `crates/core` | Ortak veri modelleri (şarkı, albüm, sanatçı, çalma listesi, sözler), çalma sırası mantığı ve iş parçacıkları arası mesaj protokolü |
+| **`ytm-api`** | `crates/api` | YouTube Music InnerTube istemcisi (ana sayfa, keşfet, arama, kitaplık, sözler, radyo, beğenme), 2 aşamalı sıfır algılamalı Google oturum açma ve 2'li sıcak `yt-dlp` yedek akış çözücü havuzu |
+| **`ytm-player`** | `crates/player` | Saf Rust ses motoru (`symphonia` + `rodio`): akış sırasında önbellekleme, sarma, Crossfade, 15-bant Biquad DSP Ekolayzer, Loudness normalizasyonu ve dalga formu üretimi |
+| **`ytmusic-rs`** | `app` | Slint GPU arayüzü (Obsidian Studio & Warm Paper, Odak Modu), modüler oynatma/gezinme denetleyicisi, 8 işçili disk önbellekli kapak yöneticisi, yerel dosyalar, `.m4a` indirici, dinleme istatistikleri, Windows SMTC ve sistem tepsisi |
+
+Arayüz iş parçacığı yalnızca çizim ve kullanıcı etkileşimleriyle ilgilenir; ağ istekleri, kapak çözme, ses kod çözme ve ön-yükleme görevleri bağımsız işçi iş parçacıklarında kanallar üzerinden asenkron çalışır.
+
+---
+
+## ⚙️ Ortam Değişkenleri & Yapılandırma
+
+Tüm kullanıcı tercihleri, çalma oturumu, yerel dinleme istatistikleri (`stats.json`) ve oturum çerezi (`cookie.txt`) aşağıdaki dizinde saklanır:
+
+- **Windows:** `%APPDATA%\ytmusic-rs`
+- **Linux / macOS:** `~/.config/ytmusic-rs`
+
+| Değişken | Varsayılan | Açıklama |
+| --- | --- | --- |
+| `YTM_COOKIE` | *(yok)* | `music.youtube.com` ham `Cookie` başlığı (`cookie.txt` dosyasını geçersiz kılar) |
+| `YTM_LANG` | `tr` | InnerTube arayüz ve içerik dili |
+| `YTM_REGION` | `TR` | İçerik ve Keşfet listeleri için bölge kodu |
+| `YTM_DEBUG` | *(kapalı)* | `1` olarak ayarlandığında ayrıntılı hata ayıklama günlüklerini etkinleştirir |
+| `YTM_YT_DLP` | `yt-dlp` | `yt-dlp` ikili dosyası `PATH` içinde değilse özel dosya yolu |
+| `YTM_BACKEND` | `real` | `mock` olarak ayarlandığında internetsiz sahte veri moduyla çalışır |
+| `SLINT_BACKEND` | *(otomatik)* | `winit-software` ile OpenGL yerine yazılım çizicisine geçilebilir |
+
+---
+
+## 🧪 Testler
+
+```sh
+# Birim ve ayrıştırıcı testleri (çevrimdışı)
 cargo test --workspace
-cargo test -p ytm-api --test live -- --ignored   # gerçek YouTube'a bağlanır
+
+# Gerçek YouTube Music uç noktalarıyla canlı entegrasyon testleri
+cargo test -p ytm-api --test live -- --ignored
 ```
 
-## Durum
+---
 
-- Özelliklerin tam listesi: [FEATURES.md](FEATURES.md)
-- Tasarım kaynağı: [docs/design/beyaz-kart.dc.html](docs/design/beyaz-kart.dc.html)
-- Sohbet özeti: [SOHBET_OZETI.md](SOHBET_OZETI.md)
+## 📄 Lisans & Yasal Not
 
-## Not
+Bu proje [MIT Lisansı](Cargo.toml) altında açık kaynak olarak sunulmaktadır.
 
-Bu proje YouTube'un resmi olmayan iç API'sini kullanır. Bu, YouTube'un kullanım şartlarına aykırı sayılabilir. Kişisel kullanım içindir.
+`ytmusic-rs`, YouTube Music'in resmi olmayan iç (InnerTube) API'sini kullanır ve Google veya YouTube ile herhangi bir bağlantısı yoktur. Kişisel kullanım amaçlıdır.

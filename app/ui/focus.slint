@@ -1,0 +1,566 @@
+// Full-window Karaoke / Focus Mode overlay: atmospheric cover-tinted backdrop,
+// large album art + transport controls on the left, expressive synced lyrics on the right.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, App, Icon, Icons, IconButton, Cover } from "theme.slint";
+
+component FocusScrubber inherits Rectangle {
+    property <float> drag: -1;
+    property <bool> dragging: drag >= 0;
+    property <bool> active: ta.has-hover || dragging;
+    property <float> visual-progress: max(0.0, min(1.0, dragging ? drag : App.progress));
+    property <float> buf-progress: max(0.0, min(1.0, App.buffered));
+    property <length> track-h: active ? 6px : 4px;
+    animate track-h { duration: 100ms; easing: ease-out; }
+    height: 22px;
+
+    track := Rectangle {
+        x: 0;
+        y: (parent.height - root.track-h) / 2;
+        width: parent.width;
+        height: root.track-h;
+        border-radius: root.track-h / 2;
+        background: Theme.border-hover;
+        clip: true;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * root.buf-progress;
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: Theme.ink-secondary.with-alpha(0.38);
+        }
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * root.visual-progress;
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: Theme.accent;
+            animate background { duration: 450ms; easing: ease-in-out; }
+        }
+    }
+
+    Rectangle {
+        x: max(0px, min(parent.width - 13px, parent.width * root.visual-progress - 6.5px));
+        y: (parent.height - 13px) / 2;
+        width: 13px;
+        height: 13px;
+        border-radius: 6.5px;
+        background: Theme.ink;
+        border-width: 1px;
+        border-color: Theme.night ? #00000044 : #00000024;
+        drop-shadow-blur: 6px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000044;
+        opacity: root.active ? 1.0 : 0.0;
+        animate opacity { duration: 110ms; easing: ease-out; }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.drag = max(0.0, min(1.0, self.mouse-x / max(1px, self.width)));
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.drag >= 0 {
+                App.seek(root.drag);
+                root.drag = -1;
+            } else if e.kind == PointerEventKind.cancel {
+                root.drag = -1;
+            }
+        }
+        moved => {
+            if root.drag >= 0 {
+                root.drag = max(0.0, min(1.0, self.mouse-x / max(1px, self.width)));
+            }
+        }
+    }
+}
+
+component FocusLyricsView inherits VerticalLayout {
+    property <int> active-line: App.lyric-line;
+    changed active-line => {
+        if self.active-line >= 0 && lyr.content-height > lyr.visible-height {
+            lyr.content-y = max(
+                lyr.visible-height - lyr.content-height,
+                min(0px, -(self.active-line * 54px) + lyr.visible-height * 0.36),
+            );
+        }
+    }
+
+    lyr := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+        VerticalLayout {
+            width: lyr.visible-width;
+            spacing: 10px;
+            padding-top: 24px;
+            padding-bottom: 48px;
+            padding-right: 12px;
+
+            for l[i] in App.lyrics: Rectangle {
+                property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
+                min-height: is-active ? 54px : 38px;
+                border-radius: 14px;
+                background: is-active ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) : (App.lyrics-synced && lta.has-hover ? Theme.hover : transparent);
+                border-width: is-active ? 1px : 0px;
+                border-color: Theme.accent.with-alpha(0.34);
+                animate background { duration: 200ms; easing: ease-out; }
+
+                lta := TouchArea {
+                    mouse-cursor: App.lyrics-synced ? pointer : default;
+                    clicked => {
+                        if App.lyrics-synced {
+                            App.seek-lyric(i);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: is-active ? 10px : 5px;
+                    padding-bottom: is-active ? 10px : 5px;
+                    Text {
+                        text: l;
+                        wrap: word-wrap;
+                        font-size: is-active ? 26px : 18px;
+                        font-weight: is-active ? 700 : 500;
+                        color: App.lyric-line < 0 ? Theme.ink-primary : (is-active ? Theme.ink : (lta.has-hover ? Theme.ink-secondary : Theme.ink-muted));
+                        animate color { duration: 200ms; easing: ease-out; }
+                    }
+                }
+            }
+
+            if App.lyrics-source != "": Text {
+                text: App.lyrics-source;
+                font-size: 12px;
+                color: Theme.ink-muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component FocusOverlay inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.bg-base;
+    clip: true;
+
+    // Swallow clicks behind the overlay
+    TouchArea { }
+
+    // Atmospheric tint wash
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        property <color> wash-top: App.tint.with-alpha(Theme.night ? 0.56 : 0.36);
+        animate wash-top { duration: 550ms; easing: ease-in-out; }
+        background: @linear-gradient(155deg, self.wash-top 0%, Theme.bg-base 66%, Theme.bg-rail 100%);
+    }
+
+    // Soft radial accent glow behind the album stage
+    Rectangle {
+        x: -parent.width * 0.08;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * 0.58;
+        height: self.width;
+        property <color> glow: Theme.accent.with-alpha(Theme.night ? 0.14 : 0.10);
+        animate glow { duration: 550ms; easing: ease-in-out; }
+        background: @radial-gradient(circle, self.glow 0%, transparent 68%);
+    }
+
+    VerticalLayout {
+        width: parent.width;
+        height: parent.height;
+        spacing: 0px;
+
+        // Top bar: subtle kicker on left + Esc / close on right
+        HorizontalLayout {
+            height: 56px;
+            padding-left: 36px;
+            padding-right: 28px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                Rectangle {
+                    y: (parent.height - 7px) / 2;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: Theme.accent;
+                }
+
+                Text {
+                    text: "ODAK MODU";
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 1.8px;
+                    color: Theme.ink-muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+
+                Rectangle {
+                    y: (parent.height - 26px) / 2;
+                    height: 26px;
+                    width: esc-txt.preferred-width + 18px;
+                    border-radius: 7px;
+                    background: Theme.bg-elevated.with-alpha(0.75);
+                    border-width: 1px;
+                    border-color: Theme.border-hairline;
+                    esc-txt := Text {
+                        text: "Esc";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: Theme.ink-muted;
+                    }
+                }
+
+                IconButton {
+                    y: (parent.height - 34px) / 2;
+                    width: 34px;
+                    height: 34px;
+                    icon: Icons.close;
+                    icon-size: 16px;
+                    tint: Theme.ink-primary;
+                    clicked => {
+                        App.focus-open = false;
+                    }
+                }
+            }
+        }
+
+        // Main 2-column centered stage
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: 40px;
+            padding-right: 40px;
+            padding-top: 12px;
+            padding-bottom: 36px;
+            spacing: 48px;
+
+            // Left column (~360px, vertically centered): cover + metadata + actions + scrubber + transport
+            VerticalLayout {
+                width: 360px;
+                horizontal-stretch: 0;
+                alignment: center;
+                spacing: 18px;
+
+                // Large crisp 300x300 cover with soft static drop shadow
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 300px;
+                        height: 300px;
+                        border-radius: 22px;
+                        background: transparent;
+                        drop-shadow-blur: 36px;
+                        drop-shadow-offset-y: 16px;
+                        drop-shadow-color: Theme.night ? #00000070 : #11121528;
+
+                        Cover {
+                            width: 300px;
+                            height: 300px;
+                            radius: 22px;
+                            cover: App.np-cover;
+                            art: App.np-art;
+                            has-art: App.np-has-art;
+                        }
+                    }
+                }
+
+                // Track title + artist + compact like/dislike
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+
+                        Rectangle {
+                            height: 32px;
+                            f-title := Text {
+                                width: parent.width;
+                                height: parent.height;
+                                text: App.has-track ? App.np-title : "Çalan bir şey yok";
+                                font-size: 24px;
+                                font-weight: 700;
+                                color: App.has-track && f-title-ta.has-hover ? Theme.accent : Theme.ink-primary;
+                                animate color { duration: 100ms; easing: ease-out; }
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+
+                            f-title-ta := TouchArea {
+                                mouse-cursor: App.has-track ? pointer : default;
+                                clicked => {
+                                    if App.has-track {
+                                        App.focus-open = false;
+                                        App.open-current-album();
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 22px;
+                            Text {
+                                width: parent.width;
+                                height: parent.height;
+                                text: App.has-track ? App.np-artist : "";
+                                font-size: 15px;
+                                font-weight: 400;
+                                color: App.has-track && f-artist-ta.has-hover ? Theme.ink : Theme.ink-secondary;
+                                animate color { duration: 100ms; easing: ease-out; }
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+
+                            f-artist-ta := TouchArea {
+                                mouse-cursor: App.has-track ? pointer : default;
+                                clicked => {
+                                    if App.has-track {
+                                        App.focus-open = false;
+                                        App.open-current-artist();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if App.has-track: HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+
+                        IconButton {
+                            y: (parent.height - 34px) / 2;
+                            width: 34px;
+                            height: 34px;
+                            icon: Icons.heart;
+                            icon-size: 18px;
+                            filled: App.np-liked;
+                            tint: App.np-liked ? Theme.accent : Theme.ink-secondary;
+                            clicked => {
+                                App.toggle-like();
+                            }
+                        }
+
+                        IconButton {
+                            y: (parent.height - 34px) / 2;
+                            width: 34px;
+                            height: 34px;
+                            icon: Icons.thumbs-down;
+                            icon-size: 17px;
+                            filled: App.np-disliked;
+                            tint: App.np-disliked ? Theme.accent : Theme.ink-secondary;
+                            clicked => {
+                                App.toggle-dislike();
+                            }
+                        }
+                    }
+                }
+
+                // Wide progress scrubber + timestamps
+                VerticalLayout {
+                    spacing: 4px;
+
+                    FocusScrubber {
+                        width: 100%;
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: App.time-text;
+                            font-size: 11.5px;
+                            color: Theme.ink-muted;
+                        }
+                        Text {
+                            text: App.duration-text != "" ? App.duration-text : "--:--";
+                            font-size: 11.5px;
+                            color: Theme.ink-muted;
+                        }
+                    }
+                }
+
+                // Sculptural transport row
+                HorizontalLayout {
+                    height: 54px;
+                    alignment: center;
+                    spacing: 14px;
+
+                    IconButton {
+                        y: (parent.height - 34px) / 2;
+                        width: 34px;
+                        height: 34px;
+                        icon: Icons.shuffle;
+                        icon-size: 17px;
+                        tint: App.shuffle ? Theme.accent : Theme.ink-secondary;
+                        clicked => {
+                            App.toggle-shuffle();
+                        }
+                    }
+
+                    IconButton {
+                        y: (parent.height - 38px) / 2;
+                        width: 38px;
+                        height: 38px;
+                        icon: Icons.prev;
+                        icon-size: 18px;
+                        filled: true;
+                        tint: Theme.ink-primary;
+                        clicked => {
+                            App.previous();
+                        }
+                    }
+
+                    // 52px circular accent Play/Pause button
+                    Rectangle {
+                        y: (parent.height - 52px) / 2;
+                        width: 52px;
+                        height: 52px;
+                        border-radius: 26px;
+                        clip: true;
+                        opacity: App.buffering ? 0.78 : 1.0;
+                        background: Theme.accent;
+                        animate background { duration: 450ms; easing: ease-in-out; }
+                        animate opacity { duration: 150ms; easing: ease-out; }
+
+                        Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            background: fpta.pressed ? #00000028 : (fpta.has-hover ? #ffffff20 : transparent);
+                            animate background { duration: 80ms; easing: ease-out; }
+                        }
+
+                        if !App.buffering: Icon {
+                            commands: App.playing ? Icons.pause : Icons.play;
+                            filled: true;
+                            tint: Theme.accent-ink;
+                            width: 21px;
+                            height: 21px;
+                        }
+
+                        if App.buffering: HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Rectangle {
+                                y: (parent.height - 5px) / 2;
+                                width: 5px;
+                                height: 5px;
+                                border-radius: 2.5px;
+                                background: Theme.accent-ink;
+                                opacity: 0.45;
+                            }
+                            Rectangle {
+                                y: (parent.height - 5px) / 2;
+                                width: 5px;
+                                height: 5px;
+                                border-radius: 2.5px;
+                                background: Theme.accent-ink;
+                                opacity: 0.75;
+                            }
+                            Rectangle {
+                                y: (parent.height - 5px) / 2;
+                                width: 5px;
+                                height: 5px;
+                                border-radius: 2.5px;
+                                background: Theme.accent-ink;
+                            }
+                        }
+
+                        fpta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                App.play-pause();
+                            }
+                        }
+                    }
+
+                    IconButton {
+                        y: (parent.height - 38px) / 2;
+                        width: 38px;
+                        height: 38px;
+                        icon: Icons.next;
+                        icon-size: 18px;
+                        filled: true;
+                        tint: Theme.ink-primary;
+                        clicked => {
+                            App.next();
+                        }
+                    }
+
+                    IconButton {
+                        y: (parent.height - 34px) / 2;
+                        width: 34px;
+                        height: 34px;
+                        icon: Icons.repeat;
+                        icon-size: 17px;
+                        tint: App.repeat != 0 ? Theme.accent : Theme.ink-secondary;
+                        clicked => {
+                            App.cycle-repeat();
+                        }
+                        if App.repeat == 2: Text {
+                            x: parent.width - 10px;
+                            y: 3px;
+                            text: "1";
+                            font-size: 9px;
+                            font-weight: 700;
+                            color: Theme.accent;
+                        }
+                    }
+                }
+            }
+
+            // Right column: expressive large karaoke lyrics
+            Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+
+                if App.lyrics.length > 0: FocusLyricsView {
+                    width: parent.width;
+                    height: parent.height;
+                }
+
+                if App.lyrics.length == 0: VerticalLayout {
+                    width: parent.width;
+                    height: parent.height;
+                    alignment: center;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Icon {
+                            commands: Icons.music;
+                            width: 36px;
+                            height: 36px;
+                            tint: Theme.ink-muted.with-alpha(0.65);
+                        }
+                    }
+
+                    Text {
+                        text: App.lyrics-note != "" ? App.lyrics-note : "Bu şarkı için söz bulunamadı.";
+                        font-size: 16px;
+                        font-weight: 500;
+                        color: Theme.ink-muted;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

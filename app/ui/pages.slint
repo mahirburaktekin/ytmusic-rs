@@ -1,6 +1,6 @@
 // Album, playlist, artist, library list, grid, shelves and info pages.
 import { ScrollView, ListView, LineEdit } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader, StatRow } from "theme.slint";
 
 component Header inherits Rectangle {
     in property <PageHeader> page;
@@ -10,7 +10,7 @@ component Header inherits Rectangle {
     changed page-title => {
         root.renaming = false;
     }
-    height: root.renaming ? 220px : 204px;
+    min-height: root.renaming ? 236px : 204px;
     border-radius: 18px;
     border-width: 1px;
     border-color: Theme.border-hairline;
@@ -491,3 +491,288 @@ export component InfoView inherits VerticalLayout {
         wrap: word-wrap;
     }
 }
+
+component StatsSummaryCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> accented;
+    horizontal-stretch: 1;
+    height: 92px;
+    border-radius: 14px;
+    background: root.accented ? @linear-gradient(135deg, Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) 0%, Theme.bg-panel 75%) : Theme.bg-panel;
+    border-width: 1px;
+    border-color: root.accented ? Theme.accent.with-alpha(0.32) : Theme.border-hairline;
+
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 6px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.1px;
+            color: root.accented ? Theme.accent : Theme.ink-muted;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.value;
+            font-size: 26px;
+            font-weight: 700;
+            color: Theme.ink-primary;
+            overflow: elide;
+        }
+    }
+}
+
+component StatBarRow inherits Rectangle {
+    in property <StatRow> item;
+    callback clicked();
+    height: 58px;
+    border-radius: 12px;
+    background: ta.has-hover ? Theme.hover : Theme.bg-panel;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.border-hover : Theme.border-hairline;
+    animate background, border-color { duration: 100ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 14px;
+
+        Text {
+            width: 32px;
+            horizontal-stretch: 0;
+            text: "#" + root.item.rank;
+            font-size: 14px;
+            font-weight: 700;
+            color: root.item.rank <= 3 ? Theme.accent : Theme.ink-muted;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+
+                    Text {
+                        text: root.item.title;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        color: ta.has-hover ? Theme.accent : Theme.ink-primary;
+                        animate color { duration: 100ms; easing: ease-out; }
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    if root.item.subtitle != "": Text {
+                        text: "· " + root.item.subtitle;
+                        font-size: 12.5px;
+                        color: Theme.ink-secondary;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    horizontal-stretch: 0;
+                    text: root.item.count-text;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: Theme.ink-muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Proportional accent bar
+            Rectangle {
+                height: 5px;
+                border-radius: 2.5px;
+                background: Theme.border-hairline;
+                clip: true;
+
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width * max(0.03, min(1.0, root.item.ratio));
+                    height: parent.height;
+                    border-radius: 2.5px;
+                    background: Theme.accent;
+                }
+            }
+        }
+    }
+}
+
+/// Local listening statistics ("Özet / Wrapped") page.
+export component StatsView inherits Rectangle {
+    sv := ScrollView {
+        width: root.width;
+        height: root.height;
+        content-width: self.visible-width;
+
+        VerticalLayout {
+            width: sv.visible-width;
+            spacing: 22px;
+            padding-bottom: 24px;
+
+            // Header row
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: space-between;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 3px;
+                    Text {
+                        text: "Dinleme İstatistikleri";
+                        font-size: 26px;
+                        font-weight: 700;
+                        color: Theme.ink-primary;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: "Bu cihazdaki yerel dinleme özetin";
+                        font-size: 13px;
+                        color: Theme.ink-secondary;
+                    }
+                }
+
+                if App.stats-total-plays != "0": PillButton {
+                    y: (parent.height - self.height) / 2;
+                    text: "Sıfırla";
+                    icon: Icons.trash;
+                    clicked => {
+                        App.clear-stats();
+                    }
+                }
+            }
+
+            // Empty state
+            if App.stats-total-plays == "0": Rectangle {
+                height: 260px;
+                border-radius: 16px;
+                background: Theme.bg-panel;
+                border-width: 1px;
+                border-color: Theme.border-hairline;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    padding: 24px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Icon {
+                            commands: Icons.chart;
+                            width: 38px;
+                            height: 38px;
+                            tint: Theme.ink-muted;
+                        }
+                    }
+
+                    Text {
+                        text: "Henüz dinleme istatistiği yok";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Theme.ink-primary;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Şarkı dinledikçe toplam süren, en çok dinlediğin parçalar ve sanatçılar burada görünecek.";
+                        font-size: 13px;
+                        color: Theme.ink-secondary;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Summary cards
+            if App.stats-total-plays != "0": HorizontalLayout {
+                spacing: 14px;
+
+                StatsSummaryCard {
+                    label: "TOPLAM SÜRE";
+                    value: App.stats-total-time;
+                    accented: true;
+                }
+
+                StatsSummaryCard {
+                    label: "DİNLENEN ŞARKI";
+                    value: App.stats-total-plays;
+                }
+
+                StatsSummaryCard {
+                    label: "FARKLI SANATÇI";
+                    value: App.stats-unique-artists;
+                }
+            }
+
+            // Top 10 tracks
+            if App.stats-top-tracks.length > 0: VerticalLayout {
+                spacing: 10px;
+
+                SectionHeader {
+                    title: "En Çok Dinlenen Şarkılar";
+                    link: false;
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    for row in App.stats-top-tracks: StatBarRow {
+                        item: row;
+                        clicked => {
+                            App.play-stat-track(row.id);
+                        }
+                    }
+                }
+            }
+
+            // Top 10 artists
+            if App.stats-top-artists.length > 0: VerticalLayout {
+                spacing: 10px;
+
+                SectionHeader {
+                    title: "En Çok Dinlenen Sanatçılar";
+                    link: false;
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    for row in App.stats-top-artists: StatBarRow {
+                        item: row;
+                        clicked => {
+                            App.open-stat-artist(row.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

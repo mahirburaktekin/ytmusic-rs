@@ -11,10 +11,11 @@ import { Sidebar } from "sidebar.slint";
 import { TopBar } from "topbar.slint";
 import { HomeView } from "home.slint";
 import { SearchView } from "search.slint";
-import { CollectionView, ArtistView, TrackListView, GridView, ShelvesView, InfoView } from "pages.slint";
+import { CollectionView, ArtistView, TrackListView, GridView, ShelvesView, InfoView, StatsView } from "pages.slint";
 import { NowPlaying } from "now_playing.slint";
 import { PlayerBar } from "player_bar.slint";
-import { TitleBar, ResizeEdges, SettingsPopup, PlaylistPickerPopup, StatsPopup } from "chrome.slint";
+import { FocusOverlay } from "focus.slint";
+import { TitleBar, ResizeEdges, SettingsPopup, PlaylistPickerPopup, StatsPopup, ShortcutsPopup } from "chrome.slint";
 
 export { Theme, App, Src }
 
@@ -88,9 +89,16 @@ export component AppWindow inherits Window {
     property <int> settings-tick: App.settings-tick;
     property <int> picker-tick: App.picker-tick;
     property <int> stats-tick: App.stats-tick;
+    property <bool> focus-open: App.focus-open;
 
     changed view => {
         if view != 1 {
+            keys.focus();
+        }
+    }
+    changed focus-open => {
+        if focus-open {
+            App.ensure-lyrics();
             keys.focus();
         }
     }
@@ -121,6 +129,12 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height - root.top;
         key-pressed(event) => {
+            if event.text == Key.F11 {
+                if App.has-track || App.focus-open {
+                    App.focus-open = !App.focus-open;
+                }
+                return accept;
+            }
             if event.modifiers.control && (event.text == "f" || event.text == "F" || event.text == "k" || event.text == "K") {
                 App.open-search();
                 return accept;
@@ -166,8 +180,20 @@ export component AppWindow inherits Window {
                     App.toggle-like();
                     return accept;
                 }
+                if event.text == "?" {
+                    App.shortcuts-open = !App.shortcuts-open;
+                    return accept;
+                }
             }
             if event.text == Key.Escape {
+                if App.shortcuts-open {
+                    App.shortcuts-open = false;
+                    return accept;
+                }
+                if App.focus-open {
+                    App.focus-open = false;
+                    return accept;
+                }
                 self.focus();
                 return accept;
             }
@@ -253,6 +279,10 @@ export component AppWindow inherits Window {
                                 width: content.width;
                                 height: content.height;
                             }
+                            if App.view == 9: StatsView {
+                                width: content.width;
+                                height: content.height;
+                            }
                             if App.loading: Rectangle {
                                 x: (parent.width - self.width) / 2;
                                 y: 8px;
@@ -289,6 +319,11 @@ export component AppWindow inherits Window {
             }
         }
 
+        if App.focus-open: FocusOverlay {
+            width: parent.width;
+            height: parent.height;
+        }
+
         if App.toast != "": Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height - root.bar-h - 54px;
@@ -307,6 +342,11 @@ export component AppWindow inherits Window {
                 font-weight: 500;
                 color: Theme.ink-primary;
             }
+        }
+
+        if App.shortcuts-open: ShortcutsPopup {
+            width: parent.width;
+            height: parent.height;
         }
 
         menu := MenuPopup {

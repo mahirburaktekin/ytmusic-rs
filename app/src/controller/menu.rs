@@ -367,6 +367,30 @@ impl Controller {
             self.toast("Pano aracı bulunamadı");
         }
     }
+
+    pub(super) fn refresh_logs(&self) {
+        let text = crate::config::recent_logs();
+        self.with_app(|a| a.set_log_text(text.into()));
+    }
+
+    pub(super) fn copy_logs(&mut self) {
+        let text = crate::config::recent_logs();
+        if text.is_empty() {
+            self.toast("Kopyalanacak kayıt yok");
+            return;
+        }
+        if copy_to_clipboard(&text) {
+            self.toast("Günlük kopyalandı");
+        } else {
+            self.toast("Pano aracı bulunamadı");
+        }
+    }
+
+    pub(super) fn clear_logs(&mut self) {
+        crate::config::clear_logs();
+        self.with_app(|a| a.set_log_text(slint::SharedString::new()));
+        self.toast("Günlük temizlendi");
+    }
 }
 
 fn open_external_url(url: &str) -> bool {

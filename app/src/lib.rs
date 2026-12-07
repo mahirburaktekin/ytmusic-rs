@@ -15,6 +15,7 @@ mod local;
 mod media_controls;
 pub mod mock;
 pub mod real;
+mod stats;
 mod thumbs;
 mod tray;
 mod updater;

@@ -87,7 +87,7 @@ pub struct Prefs {
     pub minimize_to_tray: bool,
     pub crossfade_secs: u8,
     pub eq_enabled: bool,
-    pub eq_bands: [f32; 10],
+    pub eq_bands: Vec<f32>,
     pub eq_preset: String,
     pub local_dir: Option<String>,
 }
@@ -108,7 +108,7 @@ impl Default for Prefs {
             minimize_to_tray: false,
             crossfade_secs: 0,
             eq_enabled: false,
-            eq_bands: [0.0; 10],
+            eq_bands: vec![0.0; 15],
             eq_preset: "flat".to_owned(),
             local_dir: None,
         }
@@ -116,9 +116,11 @@ impl Default for Prefs {
 }
 
 pub fn load_prefs() -> Prefs {
-    read("prefs.json")
+    let mut prefs = read("prefs.json")
         .and_then(|s| serde_json::from_str::<Prefs>(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    prefs.eq_bands.resize(15, 0.0);
+    prefs
 }
 
 pub fn save_prefs(prefs: &Prefs) {
@@ -208,8 +210,47 @@ pub fn save_muted(muted: bool) {
     write("muted", Some(if muted { "1" } else { "0" }));
 }
 
-/// Minimal logger: warnings and errors (debug with `YTM_DEBUG=1`) go to
-/// `ytmusic-rs.log` in the config directory, and to stderr.
+const LOG_BUFFER_CAP: usize = 300;
+static LOG_BUFFER: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<String>>> =
+    std::sync::OnceLock::new();
+static LOG_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn log_buffer() -> &'static std::sync::Mutex<std::collections::VecDeque<String>> {
+    LOG_BUFFER.get_or_init(|| {
+        std::sync::Mutex::new(std::collections::VecDeque::with_capacity(LOG_BUFFER_CAP))
+    })
+}
+
+fn log_start() -> std::time::Instant {
+    *LOG_START.get_or_init(std::time::Instant::now)
+}
+
+fn push_log_line(entry: String) {
+    if let Ok(mut buf) = log_buffer().lock() {
+        if buf.len() >= LOG_BUFFER_CAP {
+            buf.pop_front();
+        }
+        buf.push_back(entry);
+    }
+}
+
+/// Recent in-memory log lines (up to 300), joined by `\n`.
+pub fn recent_logs() -> String {
+    log_buffer()
+        .lock()
+        .map(|buf| buf.iter().cloned().collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default()
+}
+
+/// Clear the in-memory log ring buffer.
+pub fn clear_logs() {
+    if let Ok(mut buf) = log_buffer().lock() {
+        buf.clear();
+    }
+}
+
+/// Minimal logger: info/warnings/errors (debug with `YTM_DEBUG=1`) go to the
+/// in-memory ring buffer, `ytmusic-rs.log` in the config directory, and stderr.
 struct FileLog {
     file: Option<std::sync::Mutex<std::fs::File>>,
     level: log::LevelFilter,
@@ -223,7 +264,12 @@ impl log::Log for FileLog {
         if !self.enabled(r.metadata()) || !r.target().starts_with("ytm") {
             return;
         }
-        let line = format!("[{}] {}: {}\n", r.level(), r.target(), r.args());
+        let elapsed = log_start().elapsed().as_secs();
+        let mins = elapsed / 60;
+        let secs = elapsed % 60;
+        let entry = format!("[{mins:02}:{secs:02}] [{}] {}: {}", r.level(), r.target(), r.args());
+        push_log_line(entry.clone());
+        let line = format!("{entry}\n");
         eprint!("{line}");
         if let Some(f) = &self.file {
             if let Ok(mut f) = f.lock() {
@@ -244,6 +290,7 @@ impl log::Log for FileLog {
 }
 
 pub fn init_log() {
+    let _ = log_start();
     let level = if std::env::var_os("YTM_DEBUG").is_some() {
         log::LevelFilter::Debug
     } else {
@@ -280,7 +327,7 @@ mod tests {
         assert!(!prefs.minimize_to_tray);
         assert_eq!(prefs.crossfade_secs, 0);
         assert!(!prefs.eq_enabled);
-        assert_eq!(prefs.eq_bands, [0.0; 10]);
+        assert_eq!(prefs.eq_bands, vec![0.0; 15]);
         assert_eq!(prefs.eq_preset, "flat");
         assert_eq!(prefs.local_dir, None);
     }
@@ -301,7 +348,9 @@ mod tests {
             minimize_to_tray: true,
             crossfade_secs: 5,
             eq_enabled: true,
-            eq_bands: [3.0, 2.0, 1.0, 0.0, -1.0, -1.5, 0.5, 1.5, 2.5, 3.5],
+            eq_bands: vec![
+                3.0, 2.5, 2.0, 1.5, 1.0, 0.0, -1.0, -1.5, -0.5, 0.5, 1.5, 2.0, 2.5, 3.0, 3.5,
+            ],
             eq_preset: "rock".to_owned(),
             local_dir: Some("/music/offline".to_owned()),
         };
@@ -311,6 +360,17 @@ mod tests {
 
         let from_empty: Prefs = serde_json::from_str("{}").expect("deserialize empty Prefs");
         assert_eq!(from_empty, Prefs::default());
+
+        // Legacy 10-band prefs.json deserializes cleanly and normalizes to 15 bands.
+        let mut legacy: Prefs = serde_json::from_str(
+            r#"{"eq_enabled": true, "eq_bands": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}"#,
+        )
+        .expect("legacy 10-band Prefs");
+        legacy.eq_bands.resize(15, 0.0);
+        assert_eq!(legacy.eq_bands.len(), 15);
+        assert_eq!(legacy.eq_bands[0], 1.0);
+        assert_eq!(legacy.eq_bands[9], 10.0);
+        assert_eq!(legacy.eq_bands[14], 0.0);
 
         let partial: Prefs =
             serde_json::from_str(r#"{"autoplay": false, "repeat": "One"}"#).expect("partial Prefs");
@@ -327,7 +387,7 @@ mod tests {
         assert!(!partial.minimize_to_tray);
         assert_eq!(partial.crossfade_secs, 0);
         assert!(!partial.eq_enabled);
-        assert_eq!(partial.eq_bands, [0.0; 10]);
+        assert_eq!(partial.eq_bands, vec![0.0; 15]);
         assert_eq!(partial.eq_preset, "flat");
         assert_eq!(partial.local_dir, None);
     }

@@ -476,6 +476,35 @@ export component PlayerBar inherits Rectangle {
                 }
             }
 
+            // Compact Focus / Karaoke Mode button
+            Rectangle {
+                y: (parent.height - 34px) / 2;
+                width: 34px;
+                height: 34px;
+                border-radius: 10px;
+                opacity: App.has-track ? 1.0 : 0.38;
+                background: App.focus-open ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) : (App.has-track && fcta.has-hover ? Theme.hover : transparent);
+                border-width: 1px;
+                border-color: App.focus-open ? Theme.accent.with-alpha(0.35) : transparent;
+                animate background, border-color { duration: 120ms; easing: ease-out; }
+
+                Icon {
+                    commands: App.focus-open ? Icons.minimize : Icons.maximize;
+                    tint: App.focus-open ? Theme.accent : (App.has-track && fcta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+                    width: 16px;
+                    height: 16px;
+                }
+
+                fcta := TouchArea {
+                    mouse-cursor: App.has-track ? pointer : default;
+                    clicked => {
+                        if App.has-track {
+                            App.focus-open = !App.focus-open;
+                        }
+                    }
+                }
+            }
+
             // 1-click Right Panel Toggle button
             Rectangle {
                 y: (parent.height - 34px) / 2;

@@ -564,6 +564,9 @@ impl YtMusic {
 
     /// Set the preferred audio stream quality and clear cached stream urls.
     pub fn set_quality(&self, q: StreamQuality) {
+        if crate::player::current_quality() == q {
+            return;
+        }
         crate::player::set_quality(q);
         self.streams.clear_cache();
     }
