@@ -1,23 +1,26 @@
 //! Chunked HTTP Range downloader that fills a [`SharedBuffer`].
 //!
 //! googlevideo throttles or rejects large single requests, so the file is
-//! fetched in ~1 MiB `Range` requests. Between 64 KiB pieces the downloader
-//! checks whether a reader is blocked on a byte this request will not
-//! deliver (e.g. symphonia seeking to a `moov` atom at the end); if so it
-//! drops the request and fetches that region first.
+//! fetched in `Range` requests: an initial 256 KiB chunk for fast playback
+//! start, followed by 2 MiB chunks to minimize request count. Between reads
+//! the downloader checks whether a reader is blocked on a byte this request
+//! will not deliver (e.g. symphonia seeking to a `moov` atom at the end); if
+//! so it drops the request and fetches that region first.
 
 use std::io::Read;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use crate::buffer::SharedBuffer;
+use crate::buffer::{SharedBuffer, MAX_BUFFER_LEN};
 
-/// Bytes per Range request.
-pub const CHUNK: u64 = 1024 * 1024;
-/// Bytes per read from the socket (and granularity of reader wake-ups).
-const PIECE: usize = 64 * 1024;
-const MAX_RETRIES: u32 = 4;
+/// Size of the very first Range request at offset 0 for fast startup.
+pub const INITIAL_CHUNK: u64 = 256 * 1024;
+/// Bytes per subsequent Range request.
+pub const CHUNK: u64 = 2 * 1024 * 1024;
+/// Bytes per socket read (and granularity of reader wake-ups / abort checks).
+const PIECE: usize = 16 * 1024;
+const MAX_RETRIES: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DownloadEvent {
@@ -33,11 +36,13 @@ pub enum DownloadEvent {
 pub fn make_agent(user_agent: &str, use_env_proxy: bool) -> ureq::Agent {
     let mut b = ureq::Agent::config_builder()
         .user_agent(user_agent)
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(15)))
-        .timeout_per_read(Some(Duration::from_secs(20)))
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_recv_response(Some(Duration::from_secs(8)))
+        .timeout_per_read(Some(Duration::from_secs(10)))
         .http_status_as_error(true);
-    if !use_env_proxy {
+    if use_env_proxy {
+        b = b.ip_family(ureq::config::IpFamily::Ipv4Only);
+    } else {
         b = b.proxy(None);
     }
     b.build().into()
@@ -48,12 +53,13 @@ pub fn make_agent(user_agent: &str, use_env_proxy: bool) -> ureq::Agent {
 pub fn spawn(
     agent: ureq::Agent,
     url: String,
+    user_agent: Option<String>,
     buf: Arc<SharedBuffer>,
     on_event: impl Fn(DownloadEvent) + Send + 'static,
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
         .name("ytm-download".into())
-        .spawn(move || run(&agent, &url, &buf, &on_event))
+        .spawn(move || run(&agent, &url, user_agent.as_deref(), &buf, &on_event))
         .expect("spawn download thread")
 }
 
@@ -64,16 +70,24 @@ enum FetchErr {
     Fatal(String),
 }
 
-fn run(agent: &ureq::Agent, url: &str, buf: &SharedBuffer, on_event: &dyn Fn(DownloadEvent)) {
+fn run(
+    agent: &ureq::Agent,
+    url: &str,
+    user_agent: Option<&str>,
+    buf: &SharedBuffer,
+    on_event: &dyn Fn(DownloadEvent),
+) {
     let mut failures = 0u32;
     let mut last_reported = -1.0f32;
+    let mut first = true;
     loop {
         if buf.is_cancelled() {
             return;
         }
+        let max_chunk = if first && !buf.contains(0) { INITIAL_CHUNK } else { CHUNK };
         let (start, end) = match buf.content_len() {
-            None => (0, CHUNK),
-            Some(_) => match buf.next_request(CHUNK) {
+            None => (0, INITIAL_CHUNK),
+            Some(_) => match buf.next_request(max_chunk) {
                 Some(r) => r,
                 None => {
                     on_event(DownloadEvent::Progress(1.0));
@@ -82,14 +96,21 @@ fn run(agent: &ureq::Agent, url: &str, buf: &SharedBuffer, on_event: &dyn Fn(Dow
                 }
             },
         };
-        match fetch(agent, url, buf, start, end, &mut |f| {
+        match fetch(agent, url, user_agent, buf, start, end, &mut |f| {
             if f - last_reported >= 0.01 {
                 last_reported = f;
                 on_event(DownloadEvent::Progress(f));
             }
         }) {
-            Ok(()) => failures = 0,
-            Err(FetchErr::Aborted) => {}
+            Ok(()) => {
+                failures = 0;
+                first = false;
+            }
+            Err(FetchErr::Aborted) => {
+                if buf.contains(0) {
+                    first = false;
+                }
+            }
             Err(FetchErr::Retry(msg)) => {
                 failures += 1;
                 log::warn!("download {start}-{end} failed ({failures}): {msg}");
@@ -97,8 +118,8 @@ fn run(agent: &ureq::Agent, url: &str, buf: &SharedBuffer, on_event: &dyn Fn(Dow
                     fail(buf, on_event, msg);
                     return;
                 }
-                // Interruptible back-off.
-                buf.wait_for_want(Duration::from_millis(250 << failures));
+                // Cancel-only back-off (ignores `wanted` so we never spin at 0 ms).
+                buf.wait_cancel(Duration::from_millis(300 << failures));
             }
             Err(FetchErr::Fatal(msg)) => {
                 fail(buf, on_event, msg);
@@ -129,20 +150,23 @@ pub fn parse_content_range(v: &str) -> Option<(u64, Option<u64>)> {
 fn fetch(
     agent: &ureq::Agent,
     url: &str,
+    user_agent: Option<&str>,
     buf: &SharedBuffer,
     start: u64,
     end: u64,
     progress: &mut dyn FnMut(f32),
 ) -> Result<(), FetchErr> {
-    let resp = agent
+    let mut req = agent
         .get(url)
-        .header("Range", format!("bytes={}-{}", start, end - 1))
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::StatusCode(c) if c == 429 || c >= 500 => FetchErr::Retry(format!("HTTP {c}")),
-            ureq::Error::StatusCode(c) => FetchErr::Fatal(format!("HTTP {c}")),
-            e => FetchErr::Retry(e.to_string()),
-        })?;
+        .header("Range", format!("bytes={}-{}", start, end - 1));
+    if let Some(ua) = user_agent {
+        req = req.header("User-Agent", ua);
+    }
+    let resp = req.call().map_err(|e| match e {
+        ureq::Error::StatusCode(c) if c == 429 || c >= 500 => FetchErr::Retry(format!("HTTP {c}")),
+        ureq::Error::StatusCode(c) => FetchErr::Fatal(format!("HTTP {c}")),
+        e => FetchErr::Retry(e.to_string()),
+    })?;
     let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let partial = resp.status().as_u16() == 206;
     let (mut offset, total) = if partial {
@@ -156,20 +180,32 @@ fn fetch(
     };
     if buf.content_len().is_none() {
         match total {
-            Some(t) => buf.set_len(t),
+            Some(t) => {
+                if t > MAX_BUFFER_LEN {
+                    return Err(FetchErr::Fatal(format!("content length too large: {t} bytes")));
+                }
+                buf.set_len(t);
+            }
             None => return read_unknown_length(resp, buf),
         }
     }
     let mut reader = resp.into_body().into_reader();
     let mut piece = vec![0u8; PIECE];
     let req_end = if partial { end } else { u64::MAX };
+    let mut written = 0u64;
     loop {
-        let n = read_full(&mut reader, &mut piece).map_err(|e| FetchErr::Retry(e.to_string()))?;
-        if n == 0 {
-            break;
+        if buf.is_cancelled() {
+            return Err(FetchErr::Aborted);
         }
+        let n = match reader.read(&mut piece) {
+            Ok(0) => break,
+            Ok(k) => k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(FetchErr::Retry(e.to_string())),
+        };
         buf.write_at(offset, &piece[..n]);
         offset += n as u64;
+        written += n as u64;
         progress(buf.fraction());
         if buf.is_cancelled() {
             return Err(FetchErr::Aborted);
@@ -182,36 +218,43 @@ fn fetch(
                 }
             }
         }
-        if n < piece.len() {
-            break;
-        }
+    }
+    if buf.is_cancelled() {
+        return Err(FetchErr::Aborted);
+    }
+    // Guard against empty or mismatched 206 responses causing an infinite loop.
+    if !buf.is_complete() && (written == 0 || !buf.contains(start)) {
+        return Err(FetchErr::Retry("no progress".into()));
     }
     Ok(())
 }
 
 /// Fallback for a 200 response without Content-Length.
 fn read_unknown_length(resp: ureq::http::Response<ureq::Body>, buf: &SharedBuffer) -> Result<(), FetchErr> {
+    let mut reader = resp.into_body().into_reader();
     let mut all = Vec::new();
-    resp.into_body()
-        .into_reader()
-        .read_to_end(&mut all)
-        .map_err(|e| FetchErr::Retry(e.to_string()))?;
+    let mut piece = vec![0u8; PIECE];
+    loop {
+        if buf.is_cancelled() {
+            return Err(FetchErr::Aborted);
+        }
+        let n = match reader.read(&mut piece) {
+            Ok(0) => break,
+            Ok(k) => k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(FetchErr::Retry(e.to_string())),
+        };
+        if (all.len() + n) as u64 > MAX_BUFFER_LEN {
+            return Err(FetchErr::Fatal(format!("content length exceeds limit ({MAX_BUFFER_LEN} bytes)")));
+        }
+        all.extend_from_slice(&piece[..n]);
+    }
+    if buf.is_cancelled() {
+        return Err(FetchErr::Aborted);
+    }
     buf.set_len(all.len() as u64);
     buf.write_at(0, &all);
     Ok(())
-}
-
-fn read_full(r: &mut impl Read, out: &mut [u8]) -> std::io::Result<usize> {
-    let mut n = 0;
-    while n < out.len() {
-        match r.read(&mut out[n..]) {
-            Ok(0) => break,
-            Ok(k) => n += k,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(n)
 }
 
 #[cfg(test)]
@@ -283,14 +326,16 @@ pub(crate) mod tests {
 
     #[test]
     fn downloads_in_chunks_and_jumps_to_tail() {
-        let data: Vec<u8> = (0..3_500_000u32).map(|i| (i % 253) as u8).collect();
+        let data: Vec<u8> = (0..7_500_000u32).map(|i| (i % 253) as u8).collect();
         let (url, log) = serve(data.clone(), None);
         let buf = SharedBuffer::new(None);
         let events = Arc::new(Mutex::new(Vec::new()));
         let ev2 = events.clone();
-        let h = spawn(make_agent("test", false), url, buf.clone(), move |e| ev2.lock().unwrap().push(e));
+        let h = spawn(make_agent("test", false), url, None, buf.clone(), move |e| {
+            ev2.lock().unwrap().push(e);
+        });
         let mut r = BufferReader::new(buf.clone(), Default::default()).unwrap();
-        assert_eq!(buf.content_len(), Some(3_500_000));
+        assert_eq!(buf.content_len(), Some(7_500_000));
         r.seek(SeekFrom::End(-10)).unwrap();
         let mut tail = [0u8; 10];
         r.read_exact(&mut tail).unwrap();
@@ -302,14 +347,14 @@ pub(crate) mod tests {
         r.read_to_end(&mut all).unwrap();
         assert_eq!(all, data);
         let log = log.lock().unwrap();
-        assert_eq!(log[0], "0-1048575");
+        assert_eq!(log[0], format!("0-{}", INITIAL_CHUNK - 1));
         // No request larger than one chunk.
         for r in log.iter() {
             let (a, b) = r.split_once('-').unwrap();
             assert!(b.parse::<u64>().unwrap() - a.parse::<u64>().unwrap() < CHUNK);
         }
         // The tail was requested before the file finished sequentially.
-        let tail_at = log.iter().position(|r| r.starts_with("3499990-")).expect("tail range");
+        let tail_at = log.iter().position(|r| r.starts_with("7499990-")).expect("tail range");
         assert!(tail_at <= 2, "{log:?}");
         let ev = events.lock().unwrap();
         assert_eq!(ev.last(), Some(&DownloadEvent::Done));
@@ -321,11 +366,98 @@ pub(crate) mod tests {
         let buf = SharedBuffer::new(Some(10));
         let events = Arc::new(Mutex::new(Vec::new()));
         let ev2 = events.clone();
-        spawn(make_agent("test", false), url, buf.clone(), move |e| ev2.lock().unwrap().push(e))
-            .join()
-            .unwrap();
+        spawn(make_agent("test", false), url, None, buf.clone(), move |e| {
+            ev2.lock().unwrap().push(e);
+        })
+        .join()
+        .unwrap();
         assert_eq!(events.lock().unwrap().as_slice(), &[DownloadEvent::Error("HTTP 403".into())]);
         let mut r = BufferReader::new(buf, Default::default()).unwrap();
         assert!(r.read(&mut [0; 4]).is_err());
+    }
+
+    #[test]
+    fn per_download_user_agent_is_sent() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let seen_ua = Arc::new(Mutex::new(None::<String>));
+        let seen_ua2 = seen_ua.clone();
+        thread::spawn(move || {
+            if let Ok((mut s, _)) = l.accept() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                let _ = r.read_line(&mut line);
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':') {
+                        if k.eq_ignore_ascii_case("user-agent") {
+                            *seen_ua2.lock().unwrap() = Some(v.trim().to_string());
+                        }
+                    }
+                }
+                let body = b"hello";
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 206 Partial\r\nContent-Length: {}\r\nContent-Range: bytes 0-4/5\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(body);
+            }
+        });
+        let buf = SharedBuffer::new(None);
+        spawn(
+            make_agent("default-ua", false),
+            format!("http://{addr}/audio"),
+            Some("custom-android-vr-ua".into()),
+            buf.clone(),
+            |_| {},
+        )
+        .join()
+        .unwrap();
+        assert!(buf.is_complete());
+        assert_eq!(seen_ua.lock().unwrap().as_deref(), Some("custom-android-vr-ua"));
+    }
+
+    #[test]
+    fn empty_206_does_not_infinite_loop() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        thread::spawn(move || {
+            for s in l.incoming().take(5) {
+                let Ok(mut s) = s else { continue };
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) == 0 {
+                    continue;
+                }
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                // 206 with 0-byte body for a 100-byte file -> must trigger no-progress retry & fail.
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 206 Partial\r\nContent-Length: 0\r\nContent-Range: bytes 0-99/100\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        let buf = SharedBuffer::new(Some(100));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let ev2 = events.clone();
+        spawn(
+            make_agent("test", false),
+            format!("http://{addr}/audio"),
+            None,
+            buf.clone(),
+            move |e| ev2.lock().unwrap().push(e),
+        )
+        .join()
+        .unwrap();
+        assert_eq!(events.lock().unwrap().as_slice(), &[DownloadEvent::Error("no progress".into())]);
     }
 }

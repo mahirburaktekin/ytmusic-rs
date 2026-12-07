@@ -267,6 +267,9 @@ pub struct StreamInfo {
     /// Unix seconds after which the url stops working.
     pub expires_at: Option<u64>,
     pub loudness_db: Option<f32>,
+    /// User-Agent that resolved this stream (googlevideo enforces UA consistency).
+    #[serde(default)]
+    pub user_agent: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

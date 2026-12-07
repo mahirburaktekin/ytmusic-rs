@@ -1,5 +1,9 @@
 //! The public [`YtMusic`] client: one method per page / action.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 use serde_json::{json, Value};
 use ytm_core::*;
 
@@ -16,6 +20,8 @@ const MAX_LIBRARY_PAGES: usize = 20;
 pub struct YtMusic {
     http: Http,
     streams: StreamResolver,
+    auth_dir: Option<PathBuf>,
+    auth_cancel: Arc<AtomicBool>,
 }
 
 impl YtMusic {
@@ -25,13 +31,32 @@ impl YtMusic {
         Ok(YtMusic {
             http: Http::new(cfg)?,
             streams,
+            auth_dir: None,
+            auth_cancel: Arc::new(AtomicBool::new(false)),
         })
     }
 
     /// Persist resolved stream urls in `path` between runs.
-    pub fn with_stream_cache(mut self, path: std::path::PathBuf) -> Self {
+    pub fn with_stream_cache(mut self, path: PathBuf) -> Self {
         self.streams = self.streams.with_disk_cache(path);
         self
+    }
+
+    /// Atomically persist rotated session cookies back to `path`.
+    pub fn with_cookie_file(mut self, path: PathBuf) -> Self {
+        self.http = self.http.with_cookie_file(path);
+        self
+    }
+
+    /// Directory for temporary auth profiles / browser cookie jars.
+    pub fn with_auth_dir(mut self, dir: PathBuf) -> Self {
+        self.auth_dir = Some(dir);
+        self
+    }
+
+    /// Cancel any in-progress interactive Google sign-in flow.
+    pub fn cancel_sign_in(&self) {
+        self.auth_cancel.store(true, Ordering::SeqCst);
     }
 
     /// Sign in with a raw cookie header (`None` signs out).
@@ -42,20 +67,94 @@ impl YtMusic {
     /// Sign in from a cookie header or a local browser's cookies, then verify
     /// the session by loading the account. Returns the account and the cookie
     /// to persist.
-    pub fn sign_in(&self, browser: Option<&str>, cookie: Option<&str>) -> Result<(Option<UserAccount>, String), ApiError> {
+    pub fn sign_in(
+        &self,
+        browser: Option<&str>,
+        cookie: Option<&str>,
+    ) -> Result<(Option<UserAccount>, String), ApiError> {
         let cookie = match (cookie.map(str::trim).filter(|c| !c.is_empty()), browser) {
             (Some(c), _) => c.to_string(),
-            (None, Some(b)) => crate::auth::cookie_from_browser(b, self.http.cfg.yt_dlp_path.as_deref())?,
-            (None, None) => return Err(ApiError::InvalidArgument("no cookie or browser given".into())),
+            (None, Some(b)) => crate::auth::cookie_from_browser_in(
+                b,
+                self.http.cfg.yt_dlp_path.as_deref(),
+                self.auth_dir.as_deref(),
+            )?,
+            (None, None) => {
+                return Err(ApiError::InvalidArgument(
+                    "no cookie or browser given".into(),
+                ))
+            }
         };
         self.http.set_cookie(Some(&cookie))?;
         match self.account() {
-            Ok(acc) => Ok((acc, cookie)),
+            Ok(Some(acc)) => {
+                let clean = self.http.cookie_header().unwrap_or(cookie);
+                Ok((Some(acc), clean))
+            }
+            Ok(None) => {
+                let _ = self.http.set_cookie(None);
+                Err(ApiError::Rejected("invalid or expired session".into()))
+            }
             Err(e) => {
                 let _ = self.http.set_cookie(None);
                 Err(e)
             }
         }
+    }
+
+    /// Interactive one-click "Sign in with Google" using an isolated Chromium /
+    /// Edge / Chrome window over CDP. Verifies the session before returning.
+    pub fn sign_in_google(&self) -> Result<(UserAccount, String), ApiError> {
+        self.auth_cancel.store(false, Ordering::SeqCst);
+        let verified: Mutex<Option<UserAccount>> = Mutex::new(None);
+        let cfg_template = self.http.cfg.clone();
+
+        let header = crate::cdp::sign_in_google(
+            self.auth_dir.as_deref(),
+            &self.http.cfg.language,
+            &self.auth_cancel,
+            |candidate| {
+                let mut cfg = cfg_template.clone();
+                cfg.cookie = Some(candidate.to_string());
+                let Ok(probe_http) = Http::new(cfg) else {
+                    return false;
+                };
+                match probe_http.post("account/account_menu", json!({}), "") {
+                    Ok(resp) => {
+                        if let Some(acc) = parse::library::parse_account(&resp) {
+                            if let Ok(mut g) = verified.lock() {
+                                *g = Some(acc);
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Err(e) => {
+                        log::debug!("sign-in verification attempt failed: {e}");
+                        false
+                    }
+                }
+            },
+        )?;
+
+        self.http.set_cookie(Some(&header))?;
+        let clean = self.http.cookie_header().unwrap_or(header);
+        let acc = match verified.lock().ok().and_then(|mut g| g.take()) {
+            Some(acc) => acc,
+            None => match self.account() {
+                Ok(Some(acc)) => acc,
+                Ok(None) => {
+                    let _ = self.http.set_cookie(None);
+                    return Err(ApiError::Rejected("invalid or expired session".into()));
+                }
+                Err(e) => {
+                    let _ = self.http.set_cookie(None);
+                    return Err(e);
+                }
+            },
+        };
+        Ok((acc, clean))
     }
 
     /// True when a signed-in cookie was configured.
@@ -76,7 +175,15 @@ impl YtMusic {
             Some(c) => self.http.post("browse", body, &continuation_query(c))?,
             None => self.browse(body)?,
         };
-        Ok(parse::home::parse_home(&resp))
+        let mut feed = parse::home::parse_home(&resp);
+        // Signed-out FEmusic_home now often returns only mood chips plus
+        // podcast/tastebuilder shelves; fall back to Explore so Home isn't empty.
+        if continuation.is_none() && feed.shelves.is_empty() {
+            if let Ok(shelves) = self.explore() {
+                feed.shelves = shelves;
+            }
+        }
+        Ok(feed)
     }
 
     /// Home feed filtered by a mood chip (`MoodChip::params`).
@@ -197,7 +304,12 @@ impl YtMusic {
 
     /// Mood & genre categories, grouped by section title.
     pub fn mood_categories(&self) -> Result<Vec<(String, Vec<MoodChip>)>, ApiError> {
-        let resp = self.browse(json!({"browseId": "FEmusic_moods_and_genres"}))?;
+        // YouTube Music has removed this page for some sessions (HTTP 404);
+        // treat that as "no categories" rather than an error.
+        let resp = match self.browse(json!({"browseId": "FEmusic_moods_and_genres"})) {
+            Err(ApiError::Status(404)) => return Ok(Vec::new()),
+            r => r?,
+        };
         Ok(parse::library::parse_mood_categories(&resp))
     }
 
@@ -411,10 +523,17 @@ impl YtMusic {
 
     // ------------------------------------------------------------ playback
 
-    /// Resolve a playable audio url via yt-dlp (cached until shortly before it expires).
+    /// Resolve a playable audio url via direct InnerTube `/player` or `yt-dlp`
+    /// (cached until shortly before it expires).
     pub fn stream(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
         let direct = |id: &str| crate::player::resolve_direct(&self.http, id);
         self.streams.resolve(video_id, Some(&direct))
+    }
+
+    /// Evict any cached stream url for `video_id` and resolve a fresh one.
+    pub fn stream_refresh(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
+        self.streams.invalidate(video_id);
+        self.stream(video_id)
     }
 
     // ------------------------------------------------------------ dispatch
@@ -434,6 +553,17 @@ impl YtMusic {
             Q::SignIn { browser, cookie } => {
                 let (account, cookie) = self.sign_in(browser.as_deref(), cookie.as_deref())?;
                 R::SignedIn { account, cookie }
+            }
+            Q::SignInGoogle => {
+                let (account, cookie) = self.sign_in_google()?;
+                R::SignedIn {
+                    account: Some(account),
+                    cookie,
+                }
+            }
+            Q::CancelSignIn => {
+                self.cancel_sign_in();
+                R::Done { created_id: None }
             }
             Q::SignOut => {
                 self.set_cookie(None)?;
@@ -496,6 +626,10 @@ impl YtMusic {
             } => done(self.subscribe(&channel_id, subscribe)?),
             Q::Stream { video_id } => {
                 let info = self.stream(&video_id)?;
+                R::Stream { video_id, info }
+            }
+            Q::StreamRefresh { video_id } => {
+                let info = self.stream_refresh(&video_id)?;
                 R::Stream { video_id, info }
             }
         })

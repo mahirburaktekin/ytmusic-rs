@@ -42,7 +42,9 @@ pub fn spawn_mock() -> Backend {
 fn latency(r: &Request) -> Duration {
     Duration::from_millis(match r {
         Request::SearchSuggestions { .. } => 30,
-        Request::Stream { .. } => 120,
+        Request::CancelSignIn => 10,
+        Request::SignInGoogle => 250,
+        Request::Stream { .. } | Request::StreamRefresh { .. } => 120,
         Request::Rate { .. } => 40,
         _ => 90,
     })
@@ -734,11 +736,11 @@ impl Catalog {
             Request::Charts { .. } => Response::Shelves(self.shelves("charts")),
             Request::NewReleases => Response::Shelves(self.shelves("new")),
             Request::Explore => Response::Shelves(self.shelves("explore")),
-            Request::SignIn { .. } => Response::SignedIn {
+            Request::SignIn { .. } | Request::SignInGoogle => Response::SignedIn {
                 account: Some(UserAccount { name: "Deniz".into(), channel_handle: Some("@deniz".into()), thumbnails: vec![] }),
                 cookie: "SAPISID=mock".into(),
             },
-            Request::SignOut => Response::Done { created_id: None },
+            Request::CancelSignIn | Request::SignOut => Response::Done { created_id: None },
             Request::Account => Response::Account(Some(UserAccount {
                 name: "Deniz".into(),
                 channel_handle: Some("@deniz".into()),
@@ -763,7 +765,7 @@ impl Catalog {
             | Request::DeletePlaylist { .. }
             | Request::Subscribe { .. } => Response::Done { created_id: None },
             Request::CreatePlaylist { .. } => Response::Done { created_id: Some("PLmock_new".into()) },
-            Request::Stream { video_id } => {
+            Request::Stream { video_id } | Request::StreamRefresh { video_id } => {
                 let secs = self
                     .songs
                     .iter()
@@ -780,6 +782,7 @@ impl Catalog {
                         content_length: Some(secs as u64 * 16_000),
                         expires_at: Some(now + 6 * 3600),
                         loudness_db: Some(-7.5),
+                        user_agent: None,
                     },
                 }
             }
@@ -805,11 +808,12 @@ fn player_loop(cmd_rx: Receiver<PlayerCommand>, ev_tx: Sender<PlayerEvent>) {
         }
         last = Instant::now();
         match cmd {
-            Ok(PlayerCommand::Load { url, autoplay, .. }) => {
+            Ok(PlayerCommand::Load { url, autoplay, load_id, .. }) => {
                 let secs: u64 = url.rsplit("d=").next().and_then(|s| s.parse().ok()).unwrap_or(200);
                 duration = Duration::from_secs(secs);
                 pos = Duration::ZERO;
                 loaded = true;
+                send(PlayerEvent::LoadStarted(load_id));
                 send(PlayerEvent::State(PlaybackState::Loading));
                 send(PlayerEvent::Waveform(waveform(&url)));
                 send(PlayerEvent::Buffered(1.0));
@@ -835,6 +839,11 @@ fn player_loop(cmd_rx: Receiver<PlayerCommand>, ev_tx: Sender<PlayerEvent>) {
                 loaded = false;
                 pos = Duration::ZERO;
                 send(PlayerEvent::State(PlaybackState::Stopped));
+            }
+            Ok(PlayerCommand::Unload) => {
+                playing = false;
+                loaded = false;
+                pos = Duration::ZERO;
             }
             Ok(PlayerCommand::Seek(to)) if loaded => {
                 pos = to.min(duration);

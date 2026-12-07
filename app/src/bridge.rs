@@ -27,7 +27,7 @@ fn run(resp_rx: Receiver<Envelope<Response>>, player_rx: Receiver<PlayerEvent>) 
     let mut resp_rx = Some(resp_rx);
     let mut player_rx = Some(player_rx);
     let mut pending_pos: Option<PlayerEvent> = None;
-    let mut last_flush = Instant::now() - POSITION_INTERVAL;
+    let mut last_flush = Instant::now().checked_sub(POSITION_INTERVAL).unwrap_or_else(Instant::now);
     let never_resp = never::<Envelope<Response>>();
     let never_ev = never::<PlayerEvent>();
 

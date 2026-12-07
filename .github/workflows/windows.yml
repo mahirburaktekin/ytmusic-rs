@@ -47,9 +47,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag 2>$null
-          $LASTEXITCODE = 0
-          gh release create latest ytmusic-rs-windows-x64.zip `
-            --title "Son sürüm (main)" `
-            --notes "main dalının son hali, otomatik derlendi: ${{ github.sha }}" `
-            --prerelease --target ${{ github.sha }}
+          $notes = "main dalının son hali, otomatik derlendi: ${{ github.sha }}"
+          gh release view latest 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload latest ytmusic-rs-windows-x64.zip --clobber
+            gh release edit latest `
+              --title "Son sürüm (main)" `
+              --notes $notes `
+              --target ${{ github.sha }}
+          } else {
+            gh release create latest ytmusic-rs-windows-x64.zip `
+              --title "Son sürüm (main)" `
+              --notes $notes `
+              --prerelease --target ${{ github.sha }}
+          }

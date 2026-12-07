@@ -32,8 +32,8 @@ use symphonia::core::units::{Time, TimeBase};
 use crate::buffer::{is_interrupted, Interrupt};
 
 /// Capacity of the PCM chunk channel (one chunk = one codec packet, ~23 ms
-/// for AAC at 44.1 kHz), i.e. ~0.4-1.5 s of audio depending on the codec.
-pub const CHUNK_QUEUE: usize = 16;
+/// for AAC at 44.1 kHz), i.e. ~1.5 s of audio for jitter resilience.
+pub const CHUNK_QUEUE: usize = 64;
 
 /// An opened media file: container reader plus codec.
 pub struct Opened {
@@ -43,11 +43,13 @@ pub struct Opened {
     time_base: Option<TimeBase>,
     /// Sample rate from the container (may be refined after the first packet).
     pub sample_rate: Option<u32>,
+    /// Channel count from the container (may be refined after the first packet).
+    pub channels: Option<u16>,
     n_frames: Option<u64>,
     sbuf: Option<SampleBuffer<f32>>,
 }
 
-/// One decoded packet.
+/// One decoded packet (owned).
 pub struct Pcm {
     pub start_frame: u64,
     pub rate: u32,
@@ -58,6 +60,14 @@ pub struct Pcm {
 pub enum Step {
     Pcm(Pcm),
     /// A packet that produced nothing usable (other track, corrupt packet).
+    Skip,
+    Eof,
+}
+
+/// Borrowed view of one decoded packet, backed by [`Opened`]'s reusable
+/// [`SampleBuffer`] (avoids per-packet heap allocations in e.g. waveform scan).
+pub enum StepRef<'a> {
+    Pcm { start_frame: u64, rate: u32, channels: u16, samples: &'a [f32] },
     Skip,
     Eof,
 }
@@ -91,6 +101,7 @@ impl Opened {
             track_id: track.id,
             time_base: params.time_base,
             sample_rate: params.sample_rate,
+            channels: params.channels.map(|c| c.count() as u16),
             n_frames: params.n_frames,
             format,
             decoder,
@@ -108,8 +119,8 @@ impl Opened {
         self.sample_rate.map(|r| Duration::from_secs_f64(n as f64 / r as f64))
     }
 
-    fn ts_to_frame(&self, ts: u64, rate: u32) -> u64 {
-        match self.time_base {
+    fn ts_to_frame(time_base: Option<TimeBase>, ts: u64, rate: u32) -> u64 {
+        match time_base {
             Some(tb) if tb.denom != 0 => {
                 (ts as u128 * rate as u128 * tb.numer as u128 / tb.denom as u128) as u64
             }
@@ -117,47 +128,62 @@ impl Opened {
         }
     }
 
-    /// Decode the next packet.
-    pub fn next_step(&mut self) -> Result<Step, SymError> {
+    /// Decode the next packet into the internal reusable sample buffer without
+    /// allocating a new `Vec<f32>`.
+    pub fn next_step_ref(&mut self) -> Result<StepRef<'_>, SymError> {
         let packet = match self.format.next_packet() {
             Ok(p) => p,
-            Err(SymError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(Step::Eof),
+            Err(SymError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                return Ok(StepRef::Eof);
+            }
             Err(SymError::ResetRequired) => {
                 self.decoder.reset();
-                return Ok(Step::Skip);
+                return Ok(StepRef::Skip);
             }
             Err(e) => return Err(e),
         };
         if packet.track_id() != self.track_id {
-            return Ok(Step::Skip);
+            return Ok(StepRef::Skip);
         }
         let decoded = match self.decoder.decode(&packet) {
             Ok(d) => d,
             Err(SymError::DecodeError(e)) => {
                 log::debug!("skipping corrupt packet: {e}");
-                return Ok(Step::Skip);
+                return Ok(StepRef::Skip);
             }
             Err(e) => return Err(e),
         };
         let spec = *decoded.spec();
         let frames = decoded.frames();
         if frames == 0 {
-            return Ok(Step::Skip);
+            return Ok(StepRef::Skip);
         }
-        let need = decoded.capacity();
-        let sbuf = match &mut self.sbuf {
-            Some(b) if b.capacity() >= need * spec.channels.count() && b.capacity() > 0 => b,
-            slot => slot.insert(SampleBuffer::new(need as u64, spec)),
-        };
-        sbuf.copy_interleaved_ref(decoded);
-        let samples = sbuf.samples().to_vec();
         let rate = spec.rate;
-        Ok(Step::Pcm(Pcm {
-            start_frame: self.ts_to_frame(packet.ts(), rate),
-            rate,
-            channels: spec.channels.count() as u16,
-            samples,
-        }))
+        let channels = spec.channels.count() as u16;
+        let ts = packet.ts();
+        let need = decoded.capacity();
+        let realloc = match &self.sbuf {
+            Some(b) => b.capacity() < need * spec.channels.count() || b.capacity() == 0,
+            None => true,
+        };
+        if realloc {
+            self.sbuf = Some(SampleBuffer::new(need as u64, spec));
+        }
+        let sbuf = self.sbuf.as_mut().unwrap();
+        sbuf.copy_interleaved_ref(decoded);
+        let start_frame = Self::ts_to_frame(self.time_base, ts, rate);
+        Ok(StepRef::Pcm { start_frame, rate, channels, samples: sbuf.samples() })
+    }
+
+    /// Decode the next packet into an owned [`Pcm`] buffer.
+    pub fn next_step(&mut self) -> Result<Step, SymError> {
+        match self.next_step_ref()? {
+            StepRef::Pcm { start_frame, rate, channels, samples } => {
+                Ok(Step::Pcm(Pcm { start_frame, rate, channels, samples: samples.to_vec() }))
+            }
+            StepRef::Skip => Ok(Step::Skip),
+            StepRef::Eof => Ok(Step::Eof),
+        }
     }
 
     /// Accurate seek. Returns the frame playback must resume at (decoded
@@ -168,7 +194,7 @@ impl Opened {
             SeekTo::Time { time: Time::from(pos), track_id: Some(self.track_id) },
         )?;
         self.decoder.reset();
-        Ok(self.ts_to_frame(to.required_ts, rate))
+        Ok(Self::ts_to_frame(self.time_base, to.required_ts, rate))
     }
 }
 
@@ -231,14 +257,16 @@ pub enum DecEvent {
     Error(String),
 }
 
-/// Something that can (re)create the byte source. Called once on the
-/// decoder thread (it may block until the download has the header).
-pub type OpenFn = Box<dyn FnOnce() -> io::Result<Box<dyn MediaSource>> + Send>;
+/// Something that can (re)create the byte source. Called on the decoder thread
+/// (may be called a second time when falling back from non-seekable open to
+/// seekable open for non-faststart MP4s).
+pub type OpenFn = Box<dyn Fn() -> io::Result<Box<dyn MediaSource>> + Send>;
 
 /// Start the decoder thread for one track.
 pub fn spawn_decoder(
     open: OpenFn,
     interrupt: Option<Arc<Interrupt>>,
+    allow_seek: Option<Arc<AtomicBool>>,
     ext_hint: Option<String>,
     chunks: Sender<Chunk>,
     ctl: Receiver<DecCtl>,
@@ -246,7 +274,7 @@ pub fn spawn_decoder(
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
         .name("ytm-decode".into())
-        .spawn(move || decode_loop(open, interrupt, ext_hint, chunks, ctl, &on_event))
+        .spawn(move || decode_loop(open, interrupt, allow_seek, ext_hint, chunks, ctl, &on_event))
         .expect("spawn decoder thread")
 }
 
@@ -294,22 +322,56 @@ impl DecState {
     }
 }
 
+fn open_media(
+    open: &OpenFn,
+    interrupt: Option<&Arc<Interrupt>>,
+    allow_seek: Option<&Arc<AtomicBool>>,
+    ext_hint: Option<&str>,
+) -> Result<Opened, String> {
+    // Symphonia's IsoMp4Reader::try_new scans every atom to EOF when
+    // MediaSource::is_seekable() is true, forcing a full-file download on
+    // YouTube's fragmented MP4 (DASH fMP4) streams before playback starts.
+    // Opening with allow_seek=false stops immediately at sidx/moof/mdat after
+    // reading ~2-4 KiB, then we re-enable seeking immediately once opened.
+    let try_non_seekable =
+        interrupt.is_some() && allow_seek.is_some() && matches!(ext_hint, Some("m4a") | None);
+
+    if try_non_seekable {
+        let flag = allow_seek.unwrap();
+        flag.store(false, Ordering::Release);
+        let src = open().map_err(|e| {
+            flag.store(true, Ordering::Release);
+            format!("open failed: {e}")
+        })?;
+        match Opened::open(src, ext_hint) {
+            Ok(media) => {
+                flag.store(true, Ordering::Release);
+                return Ok(media);
+            }
+            Err(first_err) => {
+                // Non-faststart MP4 (e.g. moov atom at EOF): retry with seeking enabled.
+                log::debug!("non-seekable open failed ({first_err}); retrying seekable");
+                flag.store(true, Ordering::Release);
+            }
+        }
+    } else if let Some(flag) = allow_seek {
+        flag.store(true, Ordering::Release);
+    }
+
+    let src = open().map_err(|e| format!("open failed: {e}"))?;
+    Opened::open(src, ext_hint)
+}
+
 fn decode_loop(
     open: OpenFn,
     interrupt: Option<Arc<Interrupt>>,
+    allow_seek: Option<Arc<AtomicBool>>,
     ext_hint: Option<String>,
     chunks: Sender<Chunk>,
     ctl: Receiver<DecCtl>,
     on_event: &dyn Fn(DecEvent),
 ) {
-    let src = match open() {
-        Ok(s) => s,
-        Err(e) => {
-            on_event(DecEvent::Error(format!("open failed: {e}")));
-            return;
-        }
-    };
-    let media = match Opened::open(src, ext_hint.as_deref()) {
+    let media = match open_media(&open, interrupt.as_ref(), allow_seek.as_ref(), ext_hint.as_deref()) {
         Ok(m) => m,
         Err(e) => {
             on_event(DecEvent::Error(e));
@@ -318,11 +380,18 @@ fn decode_loop(
     };
     let duration = media.duration();
     let rate = media.sample_rate.unwrap_or(44_100);
+    let channels = media.channels.unwrap_or(2);
     let mut st = DecState { media, gen: 0, rate, skip_until: 0, at_end: false, end_pending: false, interrupt };
     let mut ready = false;
     let mut errors = 0u32;
 
     loop {
+        // Out-of-range seek before the first packet was decoded: emit Ready
+        // from container metadata so the engine never hangs in Loading forever.
+        if st.at_end && !ready {
+            ready = true;
+            on_event(DecEvent::Ready { rate: st.rate, channels, duration });
+        }
         // Control messages: block when idle at the end, poll otherwise.
         let msg = if st.at_end && st.end_pending {
             // Queue the end marker without becoming deaf to seeks.
@@ -669,8 +738,8 @@ mod tests {
         let (ev_tx, ev_rx) = crossbeam_channel::unbounded();
         let b2 = buf.clone();
         let i2 = interrupt.clone();
-        let open: OpenFn = Box::new(move || Ok(Box::new(BufferReader::new(b2, i2)?) as Box<dyn MediaSource>));
-        let h = spawn_decoder(open, Some(interrupt.clone()), Some("wav".into()), chunk_tx, ctl_rx, move |e| {
+        let open: OpenFn = Box::new(move || Ok(Box::new(BufferReader::new(b2.clone(), i2.clone())?) as Box<dyn MediaSource>));
+        let h = spawn_decoder(open, Some(interrupt.clone()), None, Some("wav".into()), chunk_tx, ctl_rx, move |e| {
             ev_tx.send(e).unwrap();
         });
         assert!(matches!(ev_rx.recv_timeout(Duration::from_secs(5)), Ok(DecEvent::Ready { rate: 8000, .. })));
@@ -690,6 +759,118 @@ mod tests {
         }
         ctl_tx.send(DecCtl::Stop).unwrap();
         buf.cancel();
+        h.join().unwrap();
+    }
+
+    /// Multi-fragment YouTube-style DASH fMP4 (>2 MiB) opens and emits
+    /// `DecEvent::Ready` with ONLY the first 256 KiB present in the buffer
+    /// (never scanning to EOF during open), then supports forward and backward
+    /// seeking once `allow_seek` is flipped back to `true`.
+    #[test]
+    fn dash_fmp4_opens_instantly_without_reading_tail() {
+        let data = crate::test_util::dash_fmp4(20, 10);
+        assert!(data.len() > 2 * 1024 * 1024, "expected >2 MiB fMP4, got {}", data.len());
+        let buf = SharedBuffer::new(Some(data.len() as u64));
+        // Only populate the first 256 KiB; if IsoMp4Reader scanned to EOF this would block forever.
+        buf.write_at(0, &data[..256 * 1024]);
+
+        let interrupt = Arc::new(Interrupt::default());
+        let allow_seek = Arc::new(AtomicBool::new(true));
+        let (ctl_tx, ctl_rx) = crossbeam_channel::unbounded();
+        let (chunk_tx, chunk_rx) = crossbeam_channel::bounded(4);
+        let (ev_tx, ev_rx) = crossbeam_channel::unbounded();
+        let b2 = buf.clone();
+        let i2 = interrupt.clone();
+        let a2 = allow_seek.clone();
+        let open: OpenFn = Box::new(move || {
+            Ok(Box::new(BufferReader::with_seekable(b2.clone(), i2.clone(), a2.clone())?) as Box<dyn MediaSource>)
+        });
+        let h = spawn_decoder(
+            open,
+            Some(interrupt.clone()),
+            Some(allow_seek.clone()),
+            Some("m4a".into()),
+            chunk_tx,
+            ctl_rx,
+            move |e| {
+                let _ = ev_tx.send(e);
+            },
+        );
+        match ev_rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(DecEvent::Ready { rate, channels, duration }) => {
+                assert_eq!((rate, channels), (44100, 2));
+                assert!(duration.is_some());
+            }
+            other => panic!("expected Ready without tail bytes, got {other:?}"),
+        }
+        // Seeking must be re-enabled immediately after open succeeded.
+        assert!(allow_seek.load(Ordering::Acquire));
+        assert!(
+            buf.wanted().is_none_or(|w| w < 512 * 1024),
+            "decoder requested tail bytes before Ready: {:?}",
+            buf.wanted()
+        );
+
+        // Now supply the rest of the file and verify both forward & backward seek work.
+        buf.write_at(256 * 1024, &data[256 * 1024..]);
+        while chunk_rx.try_recv().is_ok() {}
+        // Forward seek deep into the stream (~100s).
+        ctl_tx.send(DecCtl::Seek { pos: Duration::from_secs(100), gen: 1 }).unwrap();
+        assert_eq!(ev_rx.recv_timeout(Duration::from_secs(3)), Ok(DecEvent::Seeked { gen: 1 }));
+        loop {
+            match chunk_rx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Chunk::Pcm { gen: 1, start_frame, .. } => {
+                    assert!((start_frame as i64 - 4_410_000).abs() <= 2048, "start_frame={start_frame}");
+                    break;
+                }
+                Chunk::Pcm { gen: 0, .. } => continue,
+                other => panic!("unexpected chunk after forward seek: {:?}", std::mem::discriminant(&other)),
+            }
+        }
+        // Backward seek back to 1s.
+        ctl_tx.send(DecCtl::Seek { pos: Duration::from_secs(1), gen: 2 }).unwrap();
+        assert_eq!(ev_rx.recv_timeout(Duration::from_secs(3)), Ok(DecEvent::Seeked { gen: 2 }));
+        loop {
+            match chunk_rx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Chunk::Pcm { gen: 2, start_frame, .. } => {
+                    assert!((start_frame as i64 - 44_100).abs() <= 2048, "start_frame={start_frame}");
+                    break;
+                }
+                Chunk::Pcm { gen: 0 | 1, .. } => continue,
+                other => panic!("unexpected chunk after backward seek: {:?}", std::mem::discriminant(&other)),
+            }
+        }
+        ctl_tx.send(DecCtl::Stop).unwrap();
+        buf.cancel();
+        h.join().unwrap();
+    }
+
+    /// Out-of-range seek queued before the first packet is decoded must still
+    /// emit `DecEvent::Ready` and `Chunk::End` instead of hanging in `Loading`.
+    #[test]
+    fn out_of_range_seek_before_ready_does_not_hang() {
+        let data = wav(8000, 2, 8000, |_| 0.0); // 1 s
+        let (ctl_tx, ctl_rx) = crossbeam_channel::unbounded();
+        let (chunk_tx, chunk_rx) = crossbeam_channel::unbounded();
+        let (ev_tx, ev_rx) = crossbeam_channel::unbounded();
+        // Queue an out-of-range seek BEFORE the decoder even starts.
+        ctl_tx.send(DecCtl::Seek { pos: Duration::from_secs(60), gen: 1 }).unwrap();
+        let open: OpenFn = Box::new(move || Ok(Box::new(Cursor::new(data.clone())) as Box<dyn MediaSource>));
+        let h = spawn_decoder(open, None, None, Some("wav".into()), chunk_tx, ctl_rx, move |e| {
+            let _ = ev_tx.send(e);
+        });
+        let mut saw_seeked = false;
+        let mut saw_ready = false;
+        for _ in 0..2 {
+            match ev_rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+                DecEvent::Seeked { gen: 1 } => saw_seeked = true,
+                DecEvent::Ready { rate: 8000, channels: 2, .. } => saw_ready = true,
+                other => panic!("unexpected event: {other:?}"),
+            }
+        }
+        assert!(saw_seeked && saw_ready);
+        assert!(matches!(chunk_rx.recv_timeout(Duration::from_secs(2)), Ok(Chunk::End { gen: 1 })));
+        ctl_tx.send(DecCtl::Stop).unwrap();
         h.join().unwrap();
     }
 

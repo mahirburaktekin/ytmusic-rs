@@ -2,6 +2,7 @@
 name = "ytmusic-rs"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Lightweight YouTube Music desktop client (Slint UI)"
 build = "build.rs"

@@ -74,17 +74,33 @@ impl Current {
         }
     }
 
-    fn open_fn(&self, interrupt: Arc<Interrupt>) -> OpenFn {
+    fn open_fn(&self, interrupt: Arc<Interrupt>, allow_seek: Arc<AtomicBool>) -> OpenFn {
         match &self.media {
             Media::Remote(b) => {
                 let b = b.clone();
-                Box::new(move || Ok(Box::new(BufferReader::new(b, interrupt)?) as Box<dyn MediaSource>))
+                Box::new(move || {
+                    Ok(Box::new(BufferReader::with_seekable(
+                        b.clone(),
+                        interrupt.clone(),
+                        allow_seek.clone(),
+                    )?) as Box<dyn MediaSource>)
+                })
             }
             Media::File(p) => {
                 let p = p.clone();
-                Box::new(move || Ok(Box::new(File::open(p)?) as Box<dyn MediaSource>))
+                Box::new(move || Ok(Box::new(File::open(&p)?) as Box<dyn MediaSource>))
             }
         }
+    }
+}
+
+/// Convert YouTube's `loudnessDb` value into a linear gain multiplier.
+/// Only attenuates loud tracks (`db > 0.0`, clamped to `[0.15, 1.0]`) to avoid
+/// digital clipping on quiet tracks.
+pub(crate) fn loudness_norm(loudness_db: Option<f32>) -> f32 {
+    match loudness_db {
+        Some(db) if db.is_finite() && db > 0.0 => 10f32.powf(-db / 20.0).clamp(0.15, 1.0),
+        _ => 1.0,
     }
 }
 
@@ -100,6 +116,8 @@ pub(crate) struct Engine {
     state: PlaybackState,
     cur: Option<Current>,
     preloaded: VecDeque<Preloaded>,
+    user_volume: f32,
+    track_norm: f32,
     gain: Arc<AtomicU32>,
     next_id: u64,
     idle_since: Option<Instant>,
@@ -144,6 +162,8 @@ impl Engine {
             state: PlaybackState::Stopped,
             cur: None,
             preloaded: VecDeque::new(),
+            user_volume: 1.0,
+            track_norm: 1.0,
             gain: Arc::new(AtomicU32::new(1f32.to_bits())),
             next_id: 1,
             idle_since: None,
@@ -242,11 +262,21 @@ impl Engine {
             .clone()
     }
 
-    fn start_download(&mut self, url: &str, len: Option<u64>) -> Arc<SharedBuffer> {
+    fn update_gain(&self) {
+        let g = decoder::volume_to_gain(self.user_volume) * self.track_norm;
+        self.gain.store(g.to_bits(), Ordering::Relaxed);
+    }
+
+    fn start_download(
+        &mut self,
+        url: &str,
+        len: Option<u64>,
+        user_agent: Option<String>,
+    ) -> Arc<SharedBuffer> {
         let buf = SharedBuffer::new(len);
         let id = buf.id();
         let itx = self.itx.clone();
-        download::spawn(self.agent(), url.to_owned(), buf.clone(), move |ev| {
+        download::spawn(self.agent(), url.to_owned(), user_agent, buf.clone(), move |ev| {
             let _ = itx.send(Internal::Download { buf: id, ev });
         });
         buf
@@ -256,8 +286,12 @@ impl Engine {
 
     fn command(&mut self, c: PlayerCommand) {
         match c {
-            PlayerCommand::Load { url, content_length, autoplay } => self.load(url, content_length, autoplay),
-            PlayerCommand::Preload { url, content_length } => self.preload(url, content_length),
+            PlayerCommand::Load { url, content_length, autoplay, user_agent, loudness_db, load_id } => {
+                self.load(url, content_length, autoplay, user_agent, loudness_db, load_id);
+            }
+            PlayerCommand::Preload { url, content_length, user_agent } => {
+                self.preload(url, content_length, user_agent);
+            }
             PlayerCommand::Play => self.play(),
             PlayerCommand::Pause => self.pause(),
             PlayerCommand::TogglePause => match self.state {
@@ -270,9 +304,14 @@ impl Engine {
                 _ => self.play(),
             },
             PlayerCommand::Stop => self.stop(),
+            PlayerCommand::Unload => {
+                self.unload();
+                self.set_state(PlaybackState::Stopped);
+            }
             PlayerCommand::Seek(d) => self.seek(d),
             PlayerCommand::SetVolume(v) => {
-                self.gain.store(decoder::volume_to_gain(v).to_bits(), Ordering::Relaxed);
+                self.user_volume = v;
+                self.update_gain();
             }
             PlayerCommand::Shutdown => {}
         }
@@ -294,14 +333,25 @@ impl Engine {
         }
     }
 
-    fn load(&mut self, url: String, len: Option<u64>, autoplay: bool) {
+    fn load(
+        &mut self,
+        url: String,
+        len: Option<u64>,
+        autoplay: bool,
+        user_agent: Option<String>,
+        loudness_db: Option<f32>,
+        load_id: u64,
+    ) {
         self.unload();
+        self.emit(PlayerEvent::LoadStarted(load_id));
+        self.track_norm = loudness_norm(loudness_db);
+        self.update_gain();
         let media = if is_remote(&url) {
             let buf = match self.preloaded.iter().position(|p| p.url == url) {
                 Some(i) => self.preloaded.remove(i).map(|p| p.buf).filter(|b| b.error().is_none()),
                 None => None,
             };
-            Media::Remote(buf.unwrap_or_else(|| self.start_download(&url, len)))
+            Media::Remote(buf.unwrap_or_else(|| self.start_download(&url, len, user_agent)))
         } else {
             Media::File(file_path(&url))
         };
@@ -314,6 +364,7 @@ impl Engine {
         let (chunk_tx, chunk_rx) = bounded(decoder::CHUNK_QUEUE);
         let (ctl_tx, ctl_rx) = unbounded();
         let interrupt = Arc::new(Interrupt::default());
+        let allow_seek = Arc::new(AtomicBool::new(true));
         let cur = Current {
             id,
             url: url.clone(),
@@ -334,10 +385,12 @@ impl Engine {
             waveform_cancel: Arc::new(AtomicBool::new(false)),
         };
         let itx = self.itx.clone();
-        let interrupt = cur.remote().map(|_| interrupt);
+        let dec_interrupt = cur.remote().map(|_| interrupt);
+        let dec_allow_seek = cur.remote().map(|_| allow_seek.clone());
         decoder::spawn_decoder(
-            cur.open_fn(cur.interrupt.clone()),
-            interrupt,
+            cur.open_fn(cur.interrupt.clone(), allow_seek),
+            dec_interrupt,
+            dec_allow_seek,
             cur.hint.clone(),
             chunk_tx,
             ctl_rx,
@@ -353,7 +406,7 @@ impl Engine {
         self.emit(PlayerEvent::Buffered(buffered));
     }
 
-    fn preload(&mut self, url: String, len: Option<u64>) {
+    fn preload(&mut self, url: String, len: Option<u64>, user_agent: Option<String>) {
         if self.max_preloaded == 0
             || !is_remote(&url)
             || self.preloaded.iter().any(|p| p.url == url)
@@ -361,7 +414,7 @@ impl Engine {
         {
             return;
         }
-        let buf = self.start_download(&url, len);
+        let buf = self.start_download(&url, len, user_agent);
         self.preloaded.push_back(Preloaded { url, buf });
         while self.preloaded.len() > self.max_preloaded {
             if let Some(p) = self.preloaded.pop_front() {
@@ -432,10 +485,14 @@ impl Engine {
         }
         let _ = c.ctl.send(DecCtl::Seek { pos: to, gen });
         // Unblock a decoder waiting for network bytes (after queueing).
-        if let Some(b) = c.remote() {
-            if !b.is_complete() {
-                c.interrupt.request(gen);
-                b.wake_readers();
+        // Do NOT interrupt while the decoder is still opening the container:
+        // let open() finish and process the queued DecCtl::Seek right after.
+        if c.format.is_some() {
+            if let Some(b) = c.remote() {
+                if !b.is_complete() {
+                    c.interrupt.request(gen);
+                    b.wake_readers();
+                }
             }
         }
         let duration = c.duration;
@@ -592,7 +649,7 @@ impl Engine {
         let id = c.id;
         let itx = self.itx.clone();
         waveform::spawn(
-            c.open_fn(Arc::new(Interrupt::default())),
+            c.open_fn(Arc::new(Interrupt::default()), Arc::new(AtomicBool::new(true))),
             c.hint.clone(),
             c.waveform_cancel.clone(),
             move |data| {
@@ -607,12 +664,16 @@ mod tests {
     use super::*;
     use crate::download::tests::serve;
     use crate::output::NullOut;
-    use crate::test_util::{fixture, wav};
+    use crate::test_util::{dash_fmp4, fixture, wav};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicU64;
     use std::thread;
 
     struct Harness {
         cmd: Sender<PlayerCommand>,
         evt: Receiver<PlayerEvent>,
+        next_load_id: AtomicU64,
         join: Option<thread::JoinHandle<()>>,
     }
 
@@ -625,15 +686,24 @@ mod tests {
                     .with_agent(download::make_agent("test", false))
                     .run(cmd_rx)
             });
-            Self { cmd, evt, join: Some(join) }
+            Self { cmd, evt, next_load_id: AtomicU64::new(1), join: Some(join) }
         }
 
         fn send(&self, c: PlayerCommand) {
             self.cmd.send(c).unwrap();
         }
 
-        fn load(&self, url: &str, autoplay: bool) {
-            self.send(PlayerCommand::Load { url: url.into(), content_length: None, autoplay });
+        fn load(&self, url: &str, autoplay: bool) -> u64 {
+            let load_id = self.next_load_id.fetch_add(1, Ordering::Relaxed);
+            self.send(PlayerCommand::Load {
+                url: url.into(),
+                content_length: None,
+                autoplay,
+                user_agent: None,
+                loudness_db: None,
+                load_id,
+            });
+            load_id
         }
 
         /// Collect events until `pred` matches one (returned last) or timeout.
@@ -689,10 +759,11 @@ mod tests {
     fn local_file_plays_to_end_with_waveform() {
         let path = temp_wav("end", 1.0);
         let h = Harness::new(PlayerConfig::default(), NullOut::factory(0.0));
-        h.load(&path, true);
+        let load_id = h.load(&path, true);
         let mut ev = h.until(T, |e| *e == PlayerEvent::Ended);
         ev.extend(h.collect(Duration::from_millis(300)));
-        assert_eq!(ev[0], PlayerEvent::State(PlaybackState::Loading));
+        assert_eq!(ev[0], PlayerEvent::LoadStarted(load_id));
+        assert_eq!(ev[1], PlayerEvent::State(PlaybackState::Loading));
         assert!(ev.contains(&PlayerEvent::State(PlaybackState::Playing)));
         assert!(ev.contains(&PlayerEvent::Buffered(1.0)));
         assert_eq!(ev.iter().filter(|e| **e == PlayerEvent::Ended).count(), 1);
@@ -769,6 +840,20 @@ mod tests {
     }
 
     #[test]
+    fn unload_stops_cleanly_without_stale_position() {
+        let path = temp_wav("unload", 4.0);
+        let h = Harness::new(PlayerConfig::default(), NullOut::factory(1.0));
+        h.load(&path, true);
+        h.until(T, state(PlaybackState::Playing));
+        h.collect(Duration::from_millis(100));
+        h.send(PlayerCommand::Unload);
+        let mut ev = h.until(T, state(PlaybackState::Stopped));
+        ev.extend(h.collect(Duration::from_millis(350)));
+        assert_eq!(ev, vec![PlayerEvent::State(PlaybackState::Stopped)]);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
     fn missing_audio_device_reports_error_and_keeps_running() {
         let path = temp_wav("nodev", 0.5);
         let h = Harness::new(PlayerConfig::default(), Box::new(|| Err("no audio device".to_string())));
@@ -790,7 +875,7 @@ mod tests {
     fn http_m4a_with_moov_at_end_and_preload() {
         let (url, log) = serve(fixture("tone_moov_end.m4a"), None);
         let h = Harness::new(PlayerConfig::default(), NullOut::factory(0.0));
-        h.send(PlayerCommand::Preload { url: url.clone(), content_length: None });
+        h.send(PlayerCommand::Preload { url: url.clone(), content_length: None, user_agent: None });
         // Let the preload finish.
         let t = Instant::now();
         while log.lock().unwrap().is_empty() && t.elapsed() < T {
@@ -806,6 +891,79 @@ mod tests {
         assert!(ev.iter().any(|e| matches!(e, PlayerEvent::Waveform(w) if w.len() == 64)), "{ev:?}");
         assert!(!ev.iter().any(|e| matches!(e, PlayerEvent::Error(_))), "{ev:?}");
         assert_eq!(log.lock().unwrap().len(), requests, "Load re-downloaded a preloaded url");
+    }
+
+    /// YouTube-style multi-fragment DASH fMP4 (>2 MiB) served over HTTP starts
+    /// playing using ONLY the initial 256 KiB chunk while subsequent ranges are
+    /// deliberately gated by the test server.
+    #[test]
+    fn http_dash_fmp4_starts_playing_without_tail_request() {
+        let data = dash_fmp4(20, 10);
+        assert!(data.len() > 2 * 1024 * 1024);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let gate = Arc::new(AtomicBool::new(false));
+        let gate2 = gate.clone();
+        let served_tail = Arc::new(AtomicBool::new(false));
+        let served_tail2 = served_tail.clone();
+        let data2 = data.clone();
+        thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let data = data2.clone();
+                let gate = gate2.clone();
+                let served_tail = served_tail2.clone();
+                thread::spawn(move || {
+                    let mut r = BufReader::new(s.try_clone().unwrap());
+                    loop {
+                        let mut range = None;
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        loop {
+                            let mut h = String::new();
+                            if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                                break;
+                            }
+                            if let Some(v) = h.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                                let (a, b) = v.trim().split_once('-').unwrap();
+                                range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
+                            }
+                        }
+                        let (a, b) = range.unwrap_or((0, data.len() - 1));
+                        let b = b.min(data.len() - 1);
+                        if a >= download::INITIAL_CHUNK as usize {
+                            // Hold back everything past the first 256 KiB until Playing fires.
+                            while !gate.load(Ordering::Acquire) {
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                            served_tail.store(true, Ordering::Release);
+                        }
+                        let body = &data[a..=b];
+                        let _ = write!(
+                            s,
+                            "HTTP/1.1 206 Partial\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\n\r\n",
+                            body.len(),
+                            data.len()
+                        );
+                        if s.write_all(body).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+
+        let url = format!("http://{addr}/videoplayback?mime=audio%2Fmp4");
+        let h = Harness::new(PlayerConfig::default(), NullOut::factory(1.0));
+        let load_id = h.load(&url, true);
+        let ev = h.until(Duration::from_secs(5), state(PlaybackState::Playing));
+        assert_eq!(ev[0], PlayerEvent::LoadStarted(load_id));
+        assert!(!served_tail.load(Ordering::Acquire), "tail was served before Playing");
+        gate.store(true, Ordering::Release);
+        h.send(PlayerCommand::Unload);
+        h.until(T, state(PlaybackState::Stopped));
     }
 
     #[test]
@@ -835,11 +993,20 @@ mod tests {
     }
 
     #[test]
-    fn volume_curve() {
+    fn volume_curve_and_loudness_norm() {
         assert_eq!(decoder::volume_to_gain(1.0), 1.0);
         assert_eq!(decoder::volume_to_gain(0.0), 0.0);
         assert!((decoder::volume_to_gain(0.5) - 0.125).abs() < 1e-6);
         assert_eq!(decoder::volume_to_gain(7.0), 1.0);
         assert_eq!(decoder::volume_to_gain(f32::NAN), 1.0);
+
+        // Loudness normalization only attenuates positive loudnessDb, clamped to [0.15, 1.0].
+        assert_eq!(loudness_norm(None), 1.0);
+        assert_eq!(loudness_norm(Some(0.0)), 1.0);
+        assert_eq!(loudness_norm(Some(-4.5)), 1.0);
+        assert_eq!(loudness_norm(Some(f32::NAN)), 1.0);
+        assert_eq!(loudness_norm(Some(f32::INFINITY)), 1.0);
+        assert!((loudness_norm(Some(6.0)) - 10f32.powf(-6.0 / 20.0)).abs() < 1e-6);
+        assert_eq!(loudness_norm(Some(30.0)), 0.15);
     }
 }

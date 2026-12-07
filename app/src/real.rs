@@ -8,16 +8,30 @@ use crate::Backend;
 
 /// Start the API worker threads and the audio thread.
 pub fn spawn_real() -> Result<Backend, String> {
+    let env_cookie = crate::config::cookie_from_env();
     let cfg = ytm_api::Config {
         language: std::env::var("YTM_LANG").unwrap_or_else(|_| "tr".into()),
         region: std::env::var("YTM_REGION").unwrap_or_else(|_| "TR".into()),
         cookie: crate::config::load_cookie(),
         yt_dlp_path: std::env::var_os("YTM_YT_DLP").map(PathBuf::from),
     };
-    let mut api = ytm_api::YtMusic::new(cfg).map_err(|e| e.to_string())?;
+    let mut api = match ytm_api::YtMusic::new(cfg.clone()) {
+        Ok(api) => api,
+        Err(e) if cfg.cookie.is_some() => {
+            log::warn!("saved cookie is invalid ({e}); clearing cookie and starting signed out");
+            if !env_cookie {
+                crate::config::save_cookie(None);
+            }
+            ytm_api::YtMusic::new(ytm_api::Config { cookie: None, ..cfg }).map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     if let Some(dir) = crate::config::dir() {
         let _ = std::fs::create_dir_all(&dir);
-        api = api.with_stream_cache(dir.join("streams-v2.json"));
+        api = api.with_stream_cache(dir.join("streams-v3.json")).with_auth_dir(dir.clone());
+        if !env_cookie {
+            api = api.with_cookie_file(dir.join("cookie.txt"));
+        }
     }
     let api = Arc::new(api);
 

@@ -8,11 +8,15 @@
 //! fails, or the buffer/reader is cancelled.
 
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use symphonia::core::io::MediaSource;
+
+/// Sanity upper bound on accepted content length (512 MiB) so a bogus
+/// Content-Length header can never trigger an OOM panic.
+pub const MAX_BUFFER_LEN: u64 = 512 * 1024 * 1024;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -174,18 +178,31 @@ impl SharedBuffer {
 
     /// Set the total length (once known). Allocates the backing storage; the
     /// zeroed allocation is lazily committed by the OS, so untouched regions
-    /// cost no RAM.
+    /// cost no RAM. Lengths above [`MAX_BUFFER_LEN`] are rejected as an error.
     pub fn set_len(&self, len: u64) {
         let mut st = self.lock();
-        if st.len.is_none() {
-            st.len = Some(len);
-            st.data = vec![0u8; len as usize];
-            self.data_cv.notify_all();
+        if st.len.is_some() {
+            return;
         }
+        if len > MAX_BUFFER_LEN {
+            st.error = Some(format!("content length too large: {len} bytes"));
+            drop(st);
+            self.data_cv.notify_all();
+            self.want_cv.notify_all();
+            return;
+        }
+        st.len = Some(len);
+        st.data = vec![0u8; len as usize];
+        drop(st);
+        self.data_cv.notify_all();
     }
 
     pub fn content_len(&self) -> Option<u64> {
         self.lock().len
+    }
+
+    pub fn contains(&self, pos: u64) -> bool {
+        self.lock().ranges.contains(pos)
     }
 
     /// Store downloaded bytes at `offset` (clamped to the length).
@@ -277,6 +294,29 @@ impl SharedBuffer {
         let _ = self.want_cv.wait_timeout(st, timeout);
     }
 
+    /// Downloader side: sleep for `timeout`, waking early ONLY when the buffer
+    /// is cancelled (ignores `wanted` wake-ups so retry backoff never spins).
+    pub fn wait_cancel(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut st = self.lock();
+        while !st.cancelled {
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if rem.is_zero() {
+                break;
+            }
+            let (guard, res) = self
+                .want_cv
+                .wait_timeout(st, rem)
+                .unwrap_or_else(|e| e.into_inner());
+            st = guard;
+            if res.timed_out() {
+                break;
+            }
+        }
+    }
+
     /// Wait until the total length is known. Errors if cancelled or failed.
     pub fn wait_len(&self, interrupt: Option<&Interrupt>) -> io::Result<u64> {
         let mut st = self.lock();
@@ -295,7 +335,7 @@ impl SharedBuffer {
             }
             st = self
                 .data_cv
-                .wait_timeout(st, Duration::from_millis(500))
+                .wait_timeout(st, Duration::from_millis(50))
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
@@ -303,6 +343,9 @@ impl SharedBuffer {
 
     /// Wake every blocked reader (used to deliver an interrupt).
     pub fn wake_readers(&self) {
+        // Acquire state mutex first to avoid a lost wakeup with readers that
+        // checked `interrupt.pending()` just before sleeping on `data_cv`.
+        let _st = self.lock();
         self.data_cv.notify_all();
     }
 
@@ -336,7 +379,11 @@ impl SharedBuffer {
             if interrupt.pending() {
                 return Err(interrupted());
             }
-            st = self.data_cv.wait(st).unwrap_or_else(|e| e.into_inner());
+            st = self
+                .data_cv
+                .wait_timeout(st, Duration::from_millis(50))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
     }
 }
@@ -364,13 +411,24 @@ pub struct BufferReader {
     pos: u64,
     len: u64,
     interrupt: Arc<Interrupt>,
+    allow_seek: Arc<AtomicBool>,
 }
 
 impl BufferReader {
-    /// Blocks until the length is known.
+    /// Blocks until the length is known. Defaults to seekable (`allow_seek = true`).
     pub fn new(buf: Arc<SharedBuffer>, interrupt: Arc<Interrupt>) -> io::Result<Self> {
+        Self::with_seekable(buf, interrupt, Arc::new(AtomicBool::new(true)))
+    }
+
+    /// Blocks until the length is known, using `allow_seek` to dynamically
+    /// control [`MediaSource::is_seekable`].
+    pub fn with_seekable(
+        buf: Arc<SharedBuffer>,
+        interrupt: Arc<Interrupt>,
+        allow_seek: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
         let len = buf.wait_len(Some(&interrupt))?;
-        Ok(Self { buf, pos: 0, len, interrupt })
+        Ok(Self { buf, pos: 0, len, interrupt, allow_seek })
     }
 
     pub fn position(&self) -> u64 {
@@ -405,7 +463,7 @@ impl Seek for BufferReader {
 
 impl MediaSource for BufferReader {
     fn is_seekable(&self) -> bool {
-        true
+        self.allow_seek.load(Ordering::Acquire)
     }
     fn byte_len(&self) -> Option<u64> {
         Some(self.len)
@@ -594,5 +652,44 @@ mod tests {
         assert_eq!(r.read(&mut out).unwrap(), 5);
         assert_eq!(buf.intervals(), vec![(0, 10), (20, 30)]);
         assert!((buf.fraction() - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn set_len_rejects_excessive_length() {
+        let buf = SharedBuffer::new(Some(MAX_BUFFER_LEN + 1));
+        assert_eq!(buf.content_len(), None);
+        assert!(buf.error().is_some_and(|e| e.contains("too large")));
+        assert!(BufferReader::new(buf, Default::default()).is_err());
+    }
+
+    #[test]
+    fn wait_cancel_ignores_wanted_and_wakes_on_cancel() {
+        let buf = SharedBuffer::new(Some(100));
+        // Even with a wanted byte set, wait_cancel must sleep the full duration.
+        buf.lock().wanted = Some(50);
+        let t = Instant::now();
+        buf.wait_cancel(Duration::from_millis(80));
+        assert!(t.elapsed() >= Duration::from_millis(70), "returned too early: {:?}", t.elapsed());
+
+        // Cancelling wakes wait_cancel promptly.
+        let b2 = buf.clone();
+        let h = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            b2.cancel();
+        });
+        let t = Instant::now();
+        buf.wait_cancel(Duration::from_secs(2));
+        assert!(t.elapsed() < Duration::from_millis(500), "did not wake on cancel: {:?}", t.elapsed());
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn with_seekable_toggles_dynamically() {
+        let buf = SharedBuffer::from_bytes(vec![0; 16]);
+        let allow = Arc::new(AtomicBool::new(false));
+        let r = BufferReader::with_seekable(buf, Default::default(), allow.clone()).unwrap();
+        assert!(!r.is_seekable());
+        allow.store(true, Ordering::Release);
+        assert!(r.is_seekable());
     }
 }

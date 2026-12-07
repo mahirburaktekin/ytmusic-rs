@@ -35,13 +35,15 @@ fn live_browse_flow() {
         r.albums.len(),
         r.artists.len()
     );
-    let song = yt
-        .search("lo-fi", SearchFilter::Songs)
-        .unwrap()
-        .songs
+    // Signed-out search may return only music videos (and an empty Songs
+    // filter), so accept the first playable track of either kind.
+    let songs = yt.search("lo-fi", SearchFilter::Songs).unwrap().songs;
+    let song = songs
         .into_iter()
+        .chain(r.songs.into_iter())
+        .chain(r.videos.into_iter())
         .next()
-        .expect("a song");
+        .expect("a song or video");
 
     let w = yt
         .watch_playlist(Some(&song.video_id), None, false)

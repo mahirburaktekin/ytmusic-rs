@@ -1,0 +1,131 @@
+//! Now Playing sidebar tabs (Up Next, Lyrics, Related).
+
+use slint::{ComponentHandle, ModelRc, SharedString};
+use ytm_core::{Lyrics, Request, Shelf as CoreShelf};
+
+use crate::convert::strings;
+use crate::App;
+
+use super::{Controller, Pending, Watch};
+
+impl Controller {
+    pub(super) fn select_np_tab(&mut self, i: i32) {
+        self.with_app(|a| a.set_np_tab(i));
+        self.np_tab_needs();
+    }
+
+    /// Fetch lyrics / related for the visible tab, lazily.
+    pub(super) fn np_tab_needs(&mut self) {
+        let tab = self.ui.upgrade().map(|u| u.global::<App>().get_np_tab()).unwrap_or(0);
+        let Some(id) = self.current_id().map(str::to_string) else { return };
+        if tab == 0 {
+            return;
+        }
+        let Some(meta) = self.watch_meta.get(&id).cloned() else {
+            // Check !radio_inflight BEFORE inserting into meta_inflight so we don't
+            // poison meta_inflight when radio is still in-flight.
+            if !self.radio_inflight && self.meta_inflight.insert(id.clone()) {
+                self.send(
+                    Request::WatchPlaylist { video_id: Some(id.clone()), playlist_id: None, radio: false },
+                    Pending::Watch(Watch::Meta(id)),
+                );
+            }
+            return;
+        };
+        if tab == 1 && self.lyrics_for.as_deref() != Some(id.as_str()) {
+            self.lyrics_for = Some(id.clone());
+            match meta.lyrics {
+                Some(b) => {
+                    self.with_app(|a| a.set_lyrics_note("Sözler yükleniyor…".into()));
+                    self.send(Request::Lyrics { browse_id: b }, Pending::Lyrics(id.clone()));
+                }
+                None => self.apply_lyrics(None),
+            }
+        }
+        if tab == 2 && self.related_for.as_deref() != Some(id.as_str()) {
+            self.related_for = Some(id.clone());
+            match meta.related {
+                Some(b) => {
+                    self.with_app(|a| a.set_related_note("İlgili içerik yükleniyor…".into()));
+                    self.send(Request::Related { browse_id: b }, Pending::Related(id));
+                }
+                None => self.with_app(|a| a.set_related_note("İlgili içerik yok.".into())),
+            }
+        }
+    }
+
+    pub(super) fn apply_lyrics(&mut self, l: Option<Lyrics>) {
+        self.last_line = -2;
+        match l {
+            Some(l) if !l.synced.is_empty() => {
+                self.synced = l.synced.iter().map(|s| s.start_ms).collect();
+                let lines = strings(l.synced.iter().map(|s| s.text.as_str()));
+                self.with_app(|a| {
+                    a.set_lyrics(lines);
+                    a.set_lyrics_note(SharedString::new());
+                });
+                self.update_position_ui();
+            }
+            Some(l) if !l.text.trim().is_empty() => {
+                self.synced.clear();
+                let lines = strings(l.text.lines());
+                self.with_app(|a| {
+                    a.set_lyrics(lines);
+                    a.set_lyric_line(-1);
+                    a.set_lyrics_note(SharedString::new());
+                });
+            }
+            _ => {
+                self.synced.clear();
+                self.with_app(|a| {
+                    a.set_lyrics(ModelRc::default());
+                    a.set_lyrics_note("Bu şarkı için söz bulunamadı.".into());
+                });
+            }
+        }
+    }
+
+    pub(super) fn apply_related(&mut self, shelves: Vec<CoreShelf>) {
+        self.related = shelves.into_iter().flat_map(|s| s.items).collect();
+        let empty = self.related.is_empty();
+        let m = Self::card_model(&self.related);
+        self.with_app(|a| {
+            a.set_related(m);
+            a.set_related_note(if empty { "İlgili içerik yok.".into() } else { SharedString::new() });
+        });
+    }
+
+    pub(super) fn on_lyrics_error(&mut self, video_id: &str) {
+        if self.current_id() == Some(video_id) {
+            self.synced.clear();
+            self.with_app(|a| {
+                a.set_lyrics(ModelRc::default());
+                a.set_lyrics_note("Sözler yüklenemedi.".into());
+            });
+        }
+    }
+
+    pub(super) fn on_related_error(&mut self, video_id: &str) {
+        if self.current_id() == Some(video_id) {
+            self.related.clear();
+            self.with_app(|a| {
+                a.set_related(ModelRc::default());
+                a.set_related_note("İlgili içerik yüklenemedi.".into());
+            });
+        }
+    }
+
+    pub(super) fn on_meta_error(&mut self, video_id: &str) {
+        self.meta_inflight.remove(video_id);
+        if self.current_id() == Some(video_id) {
+            self.with_app(|a| {
+                if self.lyrics_for.is_none() {
+                    a.set_lyrics_note("Sözler yüklenemedi.".into());
+                }
+                if self.related_for.is_none() {
+                    a.set_related_note("İlgili içerik yüklenemedi.".into());
+                }
+            });
+        }
+    }
+}

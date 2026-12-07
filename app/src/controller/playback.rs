@@ -1,0 +1,632 @@
+//! Playback state machine, queue management, stream resolution & player events.
+
+use std::collections::HashSet;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use slint::{ComponentHandle, Image, ModelRc, VecModel};
+use ytm_core::{
+    LikeStatus, PlaybackState, PlayerCommand, PlayerEvent, RepeatMode, Request, StreamInfo, Track,
+    WatchPlaylist,
+};
+
+use crate::convert::{clock, cover_index, duration_text};
+use crate::App;
+
+use super::theme::{dominant_rgb, placeholder_wave, resample_wave};
+use super::{
+    dispatch, friendly_error, nanos, Controller, Pending, Watch, WatchMeta,
+    MAX_CONSECUTIVE_FAILURES, PX_NOW, S_HOME_RECENT, S_PAGE_TRACKS, S_QUEUE, S_SEARCH_SONGS,
+    S_SEARCH_VIDEOS, WAVE_BARS,
+};
+
+impl Controller {
+    pub(super) fn current_id(&self) -> Option<&str> {
+        self.current.as_ref().map(|t| t.video_id.as_str())
+    }
+
+    pub(super) fn valid_stream(&self, video_id: &str) -> Option<StreamInfo> {
+        let info = self.streams.get(video_id)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        match info.expires_at {
+            Some(exp) if exp <= now + 60 => None,
+            _ => Some(info.clone()),
+        }
+    }
+
+    pub(super) fn request_stream(&mut self, video_id: &str) {
+        if self.stream_inflight.insert(video_id.to_string()) {
+            self.send(
+                Request::Stream { video_id: video_id.to_string() },
+                Pending::Stream(video_id.to_string()),
+            );
+        }
+    }
+
+    /// Replace the queue with `tracks` and start at `start`.
+    pub(super) fn play_list(&mut self, tracks: Vec<Track>, start: usize, shuffle: bool) {
+        if tracks.is_empty() {
+            return;
+        }
+        let start = if shuffle { (nanos() as usize) % tracks.len() } else { start.min(tracks.len() - 1) };
+        if shuffle {
+            self.queue.set_shuffle(true);
+        }
+        self.queue.set(tracks, start);
+        self.radio_inflight = false;
+        self.advance_after_extend = false;
+        self.consecutive_failures = 0;
+        self.retried_stream.clear();
+        self.preloaded = None;
+        self.with_app(|a| a.set_shuffle(self.queue.is_shuffled()));
+        self.play_current();
+    }
+
+    /// Play one song; "Sıradaki" is filled from its radio (autoplay).
+    pub(super) fn play_single(&mut self, t: Track) {
+        let id = t.video_id.clone();
+        self.queue.set(vec![t], 0);
+        self.radio_inflight = true;
+        self.advance_after_extend = false;
+        self.consecutive_failures = 0;
+        self.retried_stream.clear();
+        self.preloaded = None;
+        self.play_current();
+        self.send(
+            Request::WatchPlaylist { video_id: Some(id.clone()), playlist_id: None, radio: true },
+            Pending::Watch(Watch::Radio(id)),
+        );
+    }
+
+    pub(super) fn play_current(&mut self) {
+        let Some(t) = self.queue.current().cloned() else {
+            self.stop();
+            return;
+        };
+        let id = t.video_id.clone();
+        self.position = Duration::ZERO;
+        self.duration = t.duration_secs.map(|s| Duration::from_secs(s as u64));
+        self.last_secs = u64::MAX;
+        self.last_bars = -1;
+        self.last_line = -2;
+        self.lyrics_for = None;
+        self.related_for = None;
+        self.preloaded_current_next = false;
+        self.synced.clear();
+        self.related.clear();
+        let liked = self.liked.get(&id).copied().unwrap_or(t.like_status) == LikeStatus::Like;
+        self.with_app(|a| {
+            a.set_has_track(true);
+            a.set_current_id(id.as_str().into());
+            a.set_np_title(t.title.as_str().into());
+            a.set_np_artist(t.artist_line().into());
+            a.set_np_cover(cover_index(&id));
+            a.set_np_has_art(false);
+            a.set_np_art(Image::default());
+            a.set_np_liked(liked);
+            a.set_duration_text(duration_text(t.duration_secs));
+            a.set_buffered(0.0);
+            a.set_wave(ModelRc::new(VecModel::from(placeholder_wave(&id))));
+            a.set_lyrics(ModelRc::default());
+            a.set_lyric_line(-1);
+            a.set_lyrics_note("Sözler yükleniyor…".into());
+            a.set_related(ModelRc::default());
+            a.set_related_note("İlgili içerik yükleniyor…".into());
+        });
+        self.current = Some(t.clone());
+        self.update_position_ui();
+        if !t.thumbnails.is_empty() {
+            let want = id.clone();
+            self.single_image(&t.thumbnails, PX_NOW, move |ui, img| {
+                let a = ui.global::<App>();
+                if a.get_current_id() == want.as_str() {
+                    let rgb = dominant_rgb(&img);
+                    a.set_np_art(img);
+                    a.set_np_has_art(true);
+                    dispatch(move |c| {
+                        c.cover_rgb = rgb;
+                        c.apply_tint();
+                    });
+                }
+            });
+        }
+        self.refresh_queue();
+
+        if let Some(info) = self.valid_stream(&id) {
+            self.load(&id, info);
+        } else {
+            // Bump load id immediately so stale events from the previous track
+            // are dropped while we resolve the new stream.
+            self.active_load_id += 1;
+            self.want_play = Some(id.clone());
+            self.playing = false;
+            self.player(PlayerCommand::Unload);
+            self.with_app(|a| {
+                a.set_buffering(true);
+                a.set_playing(false);
+                a.set_buffered(0.0);
+            });
+            self.request_stream(&id);
+        }
+        self.np_tab_needs();
+    }
+
+    fn load(&mut self, video_id: &str, info: StreamInfo) {
+        self.want_play = None;
+        self.active_load_id += 1;
+        let load_id = self.active_load_id;
+        self.preloaded_current_next = false;
+        self.player(PlayerCommand::Load {
+            url: info.url,
+            content_length: info.content_length,
+            autoplay: true,
+            user_agent: info.user_agent,
+            loudness_db: info.loudness_db,
+            load_id,
+        });
+        if self.preloaded.as_deref() == Some(video_id) {
+            self.preloaded = None;
+        }
+        // Next-track resolution / preload is deferred until Playing or Buffered >= 0.25
+        // so it never competes with current-track startup.
+    }
+
+    fn maybe_trigger_after_load(&mut self) {
+        if !self.preloaded_current_next && self.want_play.is_none() && self.current.is_some() {
+            self.preloaded_current_next = true;
+            self.after_load();
+        }
+    }
+
+    /// Prefetch the next track's stream (and preload it), or ask for more
+    /// radio tracks when the queue is about to run out.
+    fn after_load(&mut self) {
+        match self.next_track() {
+            Some(next) if Some(next.video_id.as_str()) != self.current_id() => {
+                if let Some(info) = self.valid_stream(&next.video_id) {
+                    if self.preloaded.as_deref() != Some(next.video_id.as_str()) {
+                        self.preloaded = Some(next.video_id.clone());
+                        self.player(PlayerCommand::Preload {
+                            url: info.url,
+                            content_length: info.content_length,
+                            user_agent: info.user_agent,
+                        });
+                    }
+                } else {
+                    self.request_stream(&next.video_id);
+                }
+            }
+            Some(_) => {}
+            None => {
+                if self.autoplay && self.queue.repeat == RepeatMode::Off {
+                    self.extend_radio(false);
+                }
+            }
+        }
+    }
+
+    fn next_track(&self) -> Option<Track> {
+        let p = self.queue.peek_next()?;
+        self.queue.tracks().nth(p).cloned()
+    }
+
+    pub(super) fn on_stream(&mut self, video_id: String, info: StreamInfo) {
+        self.streams.insert(video_id.clone(), info.clone());
+        if self.streams.len() > 64 {
+            // drop a few stale ones (urls expire anyway)
+            let keep: HashSet<String> = self.queue.tracks().map(|t| t.video_id.clone()).collect();
+            self.streams.retain(|k, _| keep.contains(k));
+        }
+        if self.want_play.as_deref() == Some(video_id.as_str()) {
+            self.load(&video_id, info);
+        } else if self.preloaded_current_next
+            && self.next_track().is_some_and(|t| t.video_id == video_id)
+            && self.preloaded.as_deref() != Some(video_id.as_str())
+        {
+            self.preloaded = Some(video_id);
+            self.player(PlayerCommand::Preload {
+                url: info.url,
+                content_length: info.content_length,
+                user_agent: info.user_agent,
+            });
+        }
+    }
+
+    pub(super) fn on_stream_error(&mut self, video_id: String, message: &str) {
+        self.stream_inflight.remove(&video_id);
+        if self.want_play.as_deref() == Some(video_id.as_str()) {
+            self.want_play = None;
+            self.with_app(|a| a.set_buffering(false));
+            self.consecutive_failures += 1;
+            if self.consecutive_failures < MAX_CONSECUTIVE_FAILURES {
+                self.toast("Şarkı çalınamadı, sonrakine geçiliyor");
+                self.next();
+            } else {
+                self.stop();
+                let err = friendly_error(message);
+                self.toast(&format!("Şarkı çalınamadı: {err}"));
+            }
+        }
+    }
+
+    fn extend_radio(&mut self, advance: bool) {
+        self.advance_after_extend |= advance;
+        if self.radio_inflight {
+            return;
+        }
+        let Some(seed) = self.current_id().map(str::to_string) else { return };
+        self.radio_inflight = true;
+        self.send(
+            Request::WatchPlaylist { video_id: Some(seed.clone()), playlist_id: None, radio: true },
+            Pending::Watch(Watch::Extend(seed)),
+        );
+    }
+
+    pub(super) fn on_watch(&mut self, purpose: Watch, wp: WatchPlaylist) {
+        let meta = WatchMeta { lyrics: wp.lyrics_browse_id.clone(), related: wp.related_browse_id.clone() };
+        match purpose {
+            Watch::Radio(seed) => {
+                self.radio_inflight = false;
+                self.watch_meta.insert(seed.clone(), meta);
+                if self.current_id() == Some(seed.as_str()) {
+                    self.append_unique(wp.tracks);
+                    if std::mem::take(&mut self.advance_after_extend) {
+                        if self.queue.next().is_some() {
+                            self.play_current();
+                        }
+                    } else {
+                        self.after_load_if_loaded();
+                        self.np_tab_needs();
+                    }
+                } else {
+                    self.advance_after_extend = false;
+                }
+            }
+            Watch::Extend(seed) => {
+                self.radio_inflight = false;
+                self.watch_meta.entry(seed).or_insert(meta);
+                self.append_unique(wp.tracks);
+                if std::mem::take(&mut self.advance_after_extend) {
+                    if self.queue.next().is_some() {
+                        self.play_current();
+                    }
+                } else {
+                    self.after_load_if_loaded();
+                }
+            }
+            Watch::Meta(v) => {
+                self.meta_inflight.remove(&v);
+                self.watch_meta.insert(v, meta);
+                self.np_tab_needs();
+            }
+            Watch::Play { shuffle } => self.play_list(wp.tracks, 0, shuffle),
+        }
+    }
+
+    pub(super) fn after_load_if_loaded(&mut self) {
+        if self.preloaded_current_next && self.want_play.is_none() && self.current.is_some() {
+            self.after_load();
+        }
+    }
+
+    fn append_unique(&mut self, tracks: Vec<Track>) {
+        let have: HashSet<String> = self.queue.tracks().map(|t| t.video_id.clone()).collect();
+        self.queue.push_back(tracks.into_iter().filter(|t| !have.contains(&t.video_id)));
+        self.refresh_queue();
+    }
+
+    pub(super) fn refresh_queue(&mut self) {
+        let start = self.queue.position().map_or(0, |p| p + 1);
+        let upcoming: Vec<Track> = self.queue.tracks().skip(start).cloned().collect();
+        let m = self.track_model(S_QUEUE, &upcoming);
+        self.with_app(|a| a.set_up_next(m));
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.want_play = None;
+        self.active_load_id += 1;
+        self.player(PlayerCommand::Stop);
+        self.playing = false;
+        self.with_app(|a| {
+            a.set_playing(false);
+            a.set_buffering(false);
+        });
+    }
+
+    fn on_ended(&mut self) {
+        if self.queue.advance().is_some() {
+            self.play_current();
+        } else if self.autoplay {
+            self.extend_radio(true);
+        } else {
+            self.stop();
+        }
+    }
+
+    pub(super) fn next(&mut self) {
+        if self.queue.next().is_some() {
+            self.play_current();
+        } else if self.autoplay && self.current.is_some() {
+            self.extend_radio(true);
+        }
+    }
+
+    pub(super) fn previous(&mut self) {
+        if self.position > Duration::from_secs(3) {
+            self.seek_to(Duration::ZERO);
+        } else if self.queue.previous().is_some() {
+            self.play_current();
+        }
+    }
+
+    pub(super) fn play_pause(&mut self) {
+        if self.current.is_none() {
+            if !self.queue.is_empty() {
+                self.play_current();
+            }
+            return;
+        }
+        if self.want_play.is_some() {
+            // Cancel pending stream load cleanly.
+            self.want_play = None;
+            self.active_load_id += 1;
+            self.playing = false;
+            self.player(PlayerCommand::Unload);
+            self.with_app(|a| {
+                a.set_buffering(false);
+                a.set_playing(false);
+            });
+            return;
+        }
+        self.playing = !self.playing;
+        self.with_app(|a| a.set_playing(self.playing));
+        self.player(if self.playing { PlayerCommand::Play } else { PlayerCommand::Pause });
+    }
+
+    fn seek_to(&mut self, to: Duration) {
+        if self.current.is_none() {
+            return;
+        }
+        let to = match self.duration {
+            Some(d) => to.min(d),
+            None => to,
+        };
+        self.position = to;
+        self.player(PlayerCommand::Seek(to));
+        self.update_position_ui();
+    }
+
+    pub(super) fn seek_fraction(&mut self, f: f32) {
+        if let Some(d) = self.duration {
+            self.seek_to(d.mul_f32(f.clamp(0.0, 1.0)));
+        }
+    }
+
+    pub(super) fn seek_relative(&mut self, secs: i32) {
+        let p = self.position.as_secs_f64() + secs as f64;
+        self.seek_to(Duration::from_secs_f64(p.max(0.0)));
+    }
+
+    pub(super) fn set_volume(&mut self, v: f32) {
+        self.volume = v.clamp(0.0, 1.0);
+        self.muted = false;
+        crate::config::save_volume(self.volume);
+        crate::config::save_muted(false);
+        self.player(PlayerCommand::SetVolume(self.volume));
+        self.with_app(|a| {
+            a.set_volume(self.volume);
+            a.set_muted(false);
+        });
+    }
+
+    pub(super) fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+        crate::config::save_muted(self.muted);
+        self.player(PlayerCommand::SetVolume(if self.muted { 0.0 } else { self.volume }));
+        self.with_app(|a| a.set_muted(self.muted));
+    }
+
+    pub(super) fn toggle_shuffle(&mut self) {
+        let on = !self.queue.is_shuffled();
+        self.queue.set_shuffle(on);
+        self.preloaded = None;
+        self.with_app(|a| a.set_shuffle(on));
+        self.refresh_queue();
+        self.after_load_if_loaded();
+    }
+
+    pub(super) fn cycle_repeat(&mut self) {
+        self.queue.repeat = self.queue.repeat.cycle();
+        let r = match self.queue.repeat {
+            RepeatMode::Off => 0,
+            RepeatMode::All => 1,
+            RepeatMode::One => 2,
+        };
+        self.with_app(|a| a.set_repeat(r));
+        self.after_load_if_loaded();
+    }
+
+    pub(super) fn rate(&mut self, t: &Track) {
+        let prev_status = self.liked.get(&t.video_id).copied().unwrap_or(t.like_status);
+        let status = if prev_status == LikeStatus::Like { LikeStatus::Indifferent } else { LikeStatus::Like };
+        self.liked.insert(t.video_id.clone(), status);
+        self.send(
+            Request::Rate { video_id: t.video_id.clone(), status },
+            Pending::Rate { video_id: t.video_id.clone(), prev_status },
+        );
+        if self.current_id() == Some(t.video_id.as_str()) {
+            self.with_app(|a| a.set_np_liked(status == LikeStatus::Like));
+        }
+        self.toast(if status == LikeStatus::Like { "Favori şarkılara eklendi" } else { "Favorilerden çıkarıldı" });
+    }
+
+    pub(super) fn toggle_like(&mut self) {
+        if let Some(t) = self.current.clone() {
+            self.rate(&t);
+        }
+    }
+
+    pub(super) fn play_queue(&mut self, i: i32) {
+        let start = self.queue.position().map_or(0, |p| p + 1);
+        if self.queue.jump(start + i.max(0) as usize).is_some() {
+            self.consecutive_failures = 0;
+            self.retried_stream.clear();
+            self.play_current();
+        }
+    }
+
+    pub(super) fn track_at(&self, src: i32, idx: i32) -> Option<Track> {
+        let i = idx.max(0) as usize;
+        match src {
+            S_HOME_RECENT => self.home.recent.get(i).cloned(),
+            S_SEARCH_SONGS => self.search.songs.get(i).cloned(),
+            S_SEARCH_VIDEOS => self.search.videos.get(i).cloned(),
+            S_PAGE_TRACKS => self.page.tracks.get(i).cloned(),
+            S_QUEUE => {
+                let start = self.queue.position().map_or(0, |p| p + 1);
+                self.queue.tracks().nth(start + i).cloned()
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn play_track(&mut self, src: i32, idx: i32) {
+        match src {
+            S_PAGE_TRACKS => {
+                let tracks = self.page.tracks.clone();
+                self.play_list(tracks, idx.max(0) as usize, false);
+            }
+            S_QUEUE => self.play_queue(idx),
+            _ => {
+                if let Some(t) = self.track_at(src, idx) {
+                    self.play_single(t);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ player events
+
+    pub fn on_player_event(&mut self, ev: PlayerEvent) {
+        if let PlayerEvent::LoadStarted(id) = ev {
+            self.engine_load_id = id;
+            return;
+        }
+        if self.engine_load_id != self.active_load_id {
+            log::debug!(
+                "ignoring stale player event (engine_load_id={}, active_load_id={})",
+                self.engine_load_id,
+                self.active_load_id
+            );
+            return;
+        }
+        match ev {
+            PlayerEvent::LoadStarted(_) => unreachable!(),
+            PlayerEvent::State(s) => {
+                self.playing = s == PlaybackState::Playing;
+                if s == PlaybackState::Playing {
+                    self.consecutive_failures = 0;
+                    if let Some(id) = self.current_id().map(str::to_string) {
+                        self.retried_stream.remove(&id);
+                    }
+                    self.maybe_trigger_after_load();
+                }
+                let buffering = s == PlaybackState::Loading || self.want_play.is_some();
+                self.with_app(|a| {
+                    a.set_playing(self.playing);
+                    a.set_buffering(buffering);
+                });
+            }
+            PlayerEvent::Position { position, duration } => {
+                self.position = position;
+                if duration.is_some() {
+                    self.duration = duration;
+                }
+                self.update_position_ui();
+            }
+            PlayerEvent::Buffered(f) => {
+                let f = f.clamp(0.0, 1.0);
+                self.with_app(|a| a.set_buffered(f));
+                if f >= 0.25 {
+                    self.maybe_trigger_after_load();
+                }
+            }
+            PlayerEvent::Waveform(peaks) => {
+                let w = resample_wave(&peaks);
+                self.with_app(|a| a.set_wave(ModelRc::new(VecModel::from(w))));
+            }
+            PlayerEvent::Ended => self.on_ended(),
+            PlayerEvent::Error(e) => {
+                log::warn!("player error: {e}");
+                // Auto-retry a stale cached stream URL once before failing over.
+                if let Some(id) = self.current_id().map(str::to_string) {
+                    if self.retried_stream.insert(id.clone()) {
+                        log::info!("retrying stream for {id} after playback error");
+                        self.streams.remove(&id);
+                        self.stream_inflight.remove(&id);
+                        self.active_load_id += 1;
+                        self.want_play = Some(id.clone());
+                        self.playing = false;
+                        self.with_app(|a| {
+                            a.set_playing(false);
+                            a.set_buffering(true);
+                            a.set_buffered(0.0);
+                        });
+                        self.player(PlayerCommand::Unload);
+                        self.stream_inflight.insert(id.clone());
+                        self.send(Request::StreamRefresh { video_id: id.clone() }, Pending::Stream(id));
+                        return;
+                    }
+                }
+                self.playing = false;
+                self.with_app(|a| {
+                    a.set_playing(false);
+                    a.set_buffering(false);
+                });
+                self.consecutive_failures += 1;
+                if self.consecutive_failures < MAX_CONSECUTIVE_FAILURES {
+                    self.toast("Şarkı çalınamadı, sonrakine geçiliyor");
+                    self.next();
+                } else {
+                    self.stop();
+                    let err = friendly_error(&e);
+                    self.toast(&format!("Şarkı çalınamadı: {err}"));
+                }
+            }
+        }
+    }
+
+    /// Push time text / played bars / lyric line, only when they change.
+    pub(super) fn update_position_ui(&mut self) {
+        let secs = self.position.as_secs();
+        let bars = match self.duration {
+            Some(d) if !d.is_zero() => {
+                ((self.position.as_secs_f64() / d.as_secs_f64()) * WAVE_BARS as f64).floor() as i32
+            }
+            _ => 0,
+        };
+        let line = if self.synced.is_empty() {
+            -1
+        } else {
+            let ms = self.position.as_millis() as u32;
+            self.synced.partition_point(|&s| s <= ms) as i32 - 1
+        };
+        if secs == self.last_secs && bars == self.last_bars && line == self.last_line {
+            return;
+        }
+        let (ds, db, dl) = (secs != self.last_secs, bars != self.last_bars, line != self.last_line);
+        self.last_secs = secs;
+        self.last_bars = bars;
+        self.last_line = line;
+        self.with_app(|a| {
+            if ds {
+                a.set_time_text(clock(secs));
+            }
+            if db {
+                a.set_played_bars(bars);
+            }
+            if dl {
+                a.set_lyric_line(line);
+            }
+        });
+    }
+}

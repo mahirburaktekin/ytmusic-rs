@@ -12,13 +12,15 @@ use std::time::Duration;
 
 use symphonia::core::io::MediaSource;
 
-use crate::decoder::{OpenFn, Opened, Step};
+use crate::decoder::{OpenFn, Opened, StepRef};
 
 pub const BUCKETS: usize = 64;
 /// Tracks longer than this get no waveform (mixes, podcasts).
 pub const MAX_DURATION: Duration = Duration::from_secs(20 * 60);
 /// Frames per accumulation block.
 const BLOCK: u64 = 1024;
+/// Yield the waveform thread every N packets so audio and UI threads win CPU.
+const YIELD_EVERY_PACKETS: u32 = 64;
 
 /// Decode `src` and compute the waveform. `Ok(None)` when skipped (too
 /// long, or cancelled).
@@ -32,14 +34,15 @@ pub fn compute(src: Box<dyn MediaSource>, ext_hint: Option<&str>, cancel: &Atomi
     let mut acc = (0f64, 0u32);
     let mut max_frames = u64::MAX;
     let mut frames_total = 0u64;
+    let mut packets = 0u32;
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let pcm = match media.next_step() {
-            Ok(Step::Pcm(p)) => p,
-            Ok(Step::Skip) => continue,
-            Ok(Step::Eof) => break,
+        let (rate, channels, samples) = match media.next_step_ref() {
+            Ok(StepRef::Pcm { rate, channels, samples, .. }) => (rate, channels, samples),
+            Ok(StepRef::Skip) => continue,
+            Ok(StepRef::Eof) => break,
             Err(e) => {
                 if blocks.is_empty() {
                     return Err(format!("waveform decode failed: {e}"));
@@ -48,10 +51,10 @@ pub fn compute(src: Box<dyn MediaSource>, ext_hint: Option<&str>, cancel: &Atomi
             }
         };
         if max_frames == u64::MAX {
-            max_frames = MAX_DURATION.as_secs() * pcm.rate as u64;
+            max_frames = MAX_DURATION.as_secs() * rate as u64;
         }
-        let ch = pcm.channels.max(1) as usize;
-        for frame in pcm.samples.chunks_exact(ch) {
+        let ch = channels.max(1) as usize;
+        for frame in samples.chunks_exact(ch) {
             let sq: f32 = frame.iter().map(|s| s * s).sum::<f32>() / ch as f32;
             acc.0 += sq as f64;
             acc.1 += 1;
@@ -60,9 +63,13 @@ pub fn compute(src: Box<dyn MediaSource>, ext_hint: Option<&str>, cancel: &Atomi
                 acc = (0.0, 0);
             }
         }
-        frames_total += (pcm.samples.len() / ch) as u64;
+        frames_total += (samples.len() / ch) as u64;
         if frames_total > max_frames {
             return Ok(None);
+        }
+        packets += 1;
+        if packets.is_multiple_of(YIELD_EVERY_PACKETS) {
+            thread::yield_now();
         }
     }
     if acc.1 > 0 {

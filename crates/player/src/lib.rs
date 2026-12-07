@@ -2,13 +2,21 @@
 //!
 //! One audio thread runs the command loop ([`engine`]); per track there is a
 //! decoder thread (symphonia -> bounded PCM queue) and, for http(s) urls, a
-//! downloader thread that fills a sparse in-memory buffer with ~1 MiB Range
-//! requests. Output goes through rodio's mixer (cpal). No async runtime.
+//! downloader thread that fills a sparse in-memory buffer with Range requests
+//! (256 KiB initial chunk, 2 MiB subsequent chunks). Output goes through
+//! rodio's mixer (cpal). No async runtime.
 //!
 //! ```no_run
 //! use ytm_core::PlayerCommand;
 //! let (player, events) = ytm_player::Player::spawn(Default::default()).unwrap();
-//! player.send(PlayerCommand::Load { url: "/tmp/song.flac".into(), content_length: None, autoplay: true });
+//! player.send(PlayerCommand::Load {
+//!     url: "/tmp/song.flac".into(),
+//!     content_length: None,
+//!     autoplay: true,
+//!     user_agent: None,
+//!     loudness_db: None,
+//!     load_id: 1,
+//! });
 //! for ev in events.iter() { println!("{ev:?}"); }
 //! ```
 

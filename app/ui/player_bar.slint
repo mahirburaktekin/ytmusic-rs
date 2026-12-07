@@ -9,6 +9,7 @@ component Waveform inherits Rectangle {
     // -1 while not dragging
     property <float> drag: -1;
     property <int> lit: drag >= 0 ? round(drag * n) : App.played-bars;
+    property <int> buf: round(max(0.0, min(1.0, App.buffered)) * n);
     height: 40px;
     for h[i] in App.wave: Rectangle {
         x: i * (root.bar + root.gap);
@@ -16,7 +17,7 @@ component Waveform inherits Rectangle {
         height: root.height * h;
         y: (root.height - self.height) / 2;
         border-radius: 2px;
-        background: i < root.lit ? Theme.accent : #ffffff47;
+        background: i < root.lit ? Theme.accent : (i < root.buf ? #ffffff70 : #ffffff33);
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -41,6 +42,7 @@ component Waveform inherits Rectangle {
 component VolumePopup inherits PopupWindow {
     width: 200px;
     height: 52px;
+    close-policy: PopupClosePolicy.close-on-click-outside;
     Rectangle {
         border-radius: 16px;
         background: #3a3735f2;
@@ -175,13 +177,44 @@ export component PlayerBar inherits Rectangle {
                 width: 44px;
                 height: 44px;
                 border-radius: 22px;
+                opacity: App.buffering ? 0.72 : 1.0;
+                animate opacity { duration: 180ms; }
                 background: pta.pressed ? #e9e86c : Theme.accent;
-                Icon {
+                if !App.buffering: Icon {
                     commands: App.playing ? Icons.pause : Icons.play;
                     filled: true;
                     tint: Theme.dark;
                     width: 16px;
                     height: 16px;
+                }
+                if App.buffering: HorizontalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    Rectangle {
+                        y: (parent.height - 5px) / 2;
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.dark;
+                        opacity: 0.45;
+                    }
+
+                    Rectangle {
+                        y: (parent.height - 5px) / 2;
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.dark;
+                        opacity: 0.75;
+                    }
+
+                    Rectangle {
+                        y: (parent.height - 5px) / 2;
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 2.5px;
+                        background: Theme.dark;
+                    }
                 }
 
                 pta := TouchArea {
@@ -211,12 +244,13 @@ export component PlayerBar inherits Rectangle {
         }
 
         Text {
-            text: App.time-text;
+            text: App.duration-text != "" ? App.time-text + " / " + App.duration-text : App.time-text;
             font-size: 13px;
             color: #ffffffcc;
             vertical-alignment: center;
+            horizontal-alignment: right;
             horizontal-stretch: 0;
-            min-width: 40px;
+            min-width: 82px;
         }
 
         HorizontalLayout {

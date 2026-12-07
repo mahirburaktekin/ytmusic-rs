@@ -2,8 +2,11 @@
 //! with an in-memory cache of not-yet-expired urls.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use ytm_core::StreamInfo;
@@ -11,10 +14,12 @@ use ytm_core::StreamInfo;
 use crate::client::unix_now;
 use crate::error::ApiError;
 
-/// Format selector: AAC in MP4 (itag 140) first, since the player decodes AAC.
-pub const FORMAT: &str = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio";
+/// Format selector: direct HTTP(S) AAC-LC in M4A, avoiding HLS manifests and WebM/Opus.
+pub const FORMAT: &str = "bestaudio[ext=m4a][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[acodec^=mp4a.40.2][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]/bestaudio[ext=m4a]";
 /// Urls are dropped from the cache this many seconds before they expire.
 const EXPIRY_MARGIN: u64 = 120;
+/// Hard timeout for a single `yt-dlp` fallback invocation.
+const YT_DLP_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Locate the yt-dlp executable: configured path, else next to our own
 /// executable (the Windows zip ships it there), else `PATH`.
@@ -27,7 +32,9 @@ pub fn find_yt_dlp(configured: Option<&Path>) -> Option<PathBuf> {
     } else {
         &["yt-dlp"]
     };
-    let own_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    let own_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf));
     let path_dirs = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
         .unwrap_or_default();
@@ -62,26 +69,36 @@ pub fn parse_yt_dlp_json(v: &Value) -> Result<StreamInfo, ApiError> {
         "webm" => "audio/webm",
         "mp3" => "audio/mpeg",
         "" => "audio/unknown",
-        other => return Ok(finish(fmt, url, format!("audio/{other}"))),
+        other => return Ok(finish(v, fmt, url, format!("audio/{other}"))),
     };
     let mime = if acodec.is_empty() || acodec == "none" {
         container.to_string()
     } else {
         format!("{container}; codecs=\"{acodec}\"")
     };
-    Ok(finish(fmt, url, mime))
+    Ok(finish(v, fmt, url, mime))
 }
 
-fn finish(fmt: &Value, url: String, mime: String) -> StreamInfo {
+fn finish(root: &Value, fmt: &Value, url: String, mime: String) -> StreamInfo {
     let num = |k: &str| fmt.get(k).and_then(Value::as_f64);
     let kbps = num("abr").or_else(|| num("tbr")).unwrap_or(0.0);
+    // NEVER fall back to `filesize_approx`: an inaccurate content length causes
+    // fatal HTTP 416 Range Not Satisfiable errors during chunked streaming.
+    let content_length = fmt
+        .get("filesize")
+        .and_then(|v| v.as_u64().or_else(|| v.as_f64().filter(|&n| n > 0.0).map(|n| n as u64)));
+    let user_agent = fmt
+        .pointer("/http_headers/User-Agent")
+        .or_else(|| root.pointer("/http_headers/User-Agent"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     StreamInfo {
         expires_at: expire_param(&url),
         bitrate: (kbps * 1000.0).round() as u32,
-        content_length: num("filesize")
-            .or_else(|| num("filesize_approx"))
-            .map(|n| n as u64),
+        content_length,
         loudness_db: None,
+        user_agent,
         mime,
         url,
     }
@@ -99,6 +116,72 @@ pub fn expire_param(url: &str) -> Option<u64> {
                 .and_then(|r| r.split('/').next())
         })
         .and_then(|s| s.parse().ok())
+}
+
+/// Run a `Command` with a hard timeout, draining stdout and stderr on helper
+/// threads so OS pipe buffers can never deadlock.
+fn run_with_timeout(
+    cmd: &mut std::process::Command,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), ApiError> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ApiError::YtDlpMissing,
+        _ => ApiError::YtDlp(e.to_string()),
+    })?;
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let out_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = stdout_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = stderr_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_thread.join();
+                let _ = err_thread.join();
+                return Err(ApiError::YtDlp(e.to_string()));
+            }
+        }
+    };
+
+    let stdout = out_thread.join().unwrap_or_default();
+    let stderr = err_thread.join().unwrap_or_default();
+
+    match status {
+        Some(st) => Ok((st, stdout, stderr)),
+        None => Err(ApiError::YtDlp(format!(
+            "yt-dlp timed out after {}s",
+            timeout.as_secs()
+        ))),
+    }
 }
 
 /// Resolves and caches stream urls.
@@ -135,6 +218,21 @@ impl StreamResolver {
         }
         self.disk = Some(path);
         self
+    }
+
+    /// Evict `video_id` from the in-memory cache and rewrite the disk cache if configured.
+    pub(crate) fn invalidate(&self, video_id: &str) {
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        let removed = cache.remove(video_id).is_some();
+        if removed {
+            if let Some(path) = &self.disk {
+                if let Ok(bytes) = serde_json::to_vec(&*cache) {
+                    let _ = std::fs::write(path, bytes);
+                }
+            }
+        }
     }
 
     fn cached(&self, video_id: &str) -> Option<StreamInfo> {
@@ -186,44 +284,52 @@ impl StreamResolver {
                     self.store(video_id, &info);
                     return Ok(info);
                 }
-                Err(e) => log::warn!("direct resolve failed for {video_id}, falling back to yt-dlp: {e}"),
+                Err(e) => {
+                    log::warn!("direct resolve failed for {video_id}, falling back to yt-dlp: {e}")
+                }
             }
         }
         let exe = find_yt_dlp(self.configured.as_deref()).ok_or(ApiError::YtDlpMissing)?;
         // www is about twice as fast as music.youtube.com for yt-dlp (no
         // extra music page and clients) and offers the same audio formats.
         let url = format!("https://www.youtube.com/watch?v={video_id}");
-        let t0 = std::time::Instant::now();
+        let t0 = Instant::now();
         log::debug!("yt-dlp resolving {video_id}");
-        let out = crate::auth::hidden_command(&exe)
-            .args([
-                "-J",
-                "--no-warnings",
-                "--no-playlist",
-                "--socket-timeout",
-                "15",
-                "-f",
-                FORMAT,
-                &url,
-            ])
-            .output()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => ApiError::YtDlpMissing,
-                _ => ApiError::YtDlp(e.to_string()),
-            })?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
+        let mut cmd = crate::auth::hidden_command(&exe);
+        cmd.args([
+            "--ignore-config",
+            "--force-ipv4",
+            "--no-warnings",
+            "--no-playlist",
+            "--no-check-formats",
+            "--retries",
+            "1",
+            "--extractor-retries",
+            "1",
+            "--socket-timeout",
+            "10",
+            "-J",
+            "-f",
+            FORMAT,
+            &url,
+        ]);
+        let (status, stdout, stderr) = run_with_timeout(&mut cmd, YT_DLP_TIMEOUT)?;
+        if !status.success() {
+            let err = String::from_utf8_lossy(&stderr);
             let line = err
                 .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
+                .find(|l| l.contains("ERROR:"))
+                .or_else(|| err.lines().rev().find(|l| !l.trim().is_empty()))
                 .unwrap_or("unknown error");
             return Err(ApiError::YtDlp(line.trim().to_string()));
         }
         let v: Value =
-            serde_json::from_slice(&out.stdout).map_err(|e| ApiError::YtDlp(e.to_string()))?;
+            serde_json::from_slice(&stdout).map_err(|e| ApiError::YtDlp(e.to_string()))?;
         let info = parse_yt_dlp_json(&v)?;
-        log::info!("yt-dlp resolved {video_id} in {:.1}s", t0.elapsed().as_secs_f32());
+        log::info!(
+            "yt-dlp resolved {video_id} in {:.1}s",
+            t0.elapsed().as_secs_f32()
+        );
         self.store(video_id, &info);
         Ok(info)
     }
@@ -245,15 +351,42 @@ mod tests {
     }
 
     #[test]
+    fn ignores_filesize_approx_and_extracts_user_agent() {
+        let v = serde_json::json!({
+            "ext": "m4a",
+            "acodec": "mp4a.40.2",
+            "abr": 128.0,
+            "filesize_approx": 1234567,
+            "url": "https://rr1.googlevideo.com/videoplayback?expire=1765000000&itag=140",
+            "http_headers": {
+                "User-Agent": "Mozilla/5.0 TestUA"
+            }
+        });
+        let s = parse_yt_dlp_json(&v).unwrap();
+        assert_eq!(s.content_length, None);
+        assert_eq!(s.user_agent.as_deref(), Some("Mozilla/5.0 TestUA"));
+    }
+
+    #[test]
     fn falls_back_to_yt_dlp_when_direct_fails() {
         let r = StreamResolver::new(Some("/nonexistent/yt-dlp".into()));
         let direct = |_: &str| -> Result<StreamInfo, ApiError> { Err(ApiError::Status(403)) };
         // the fallback was tried: it fails only because yt-dlp is absent here
-        assert!(matches!(r.resolve("dQw4w9WgXcQ", Some(&direct)), Err(ApiError::YtDlpMissing)));
+        assert!(matches!(
+            r.resolve("dQw4w9WgXcQ", Some(&direct)),
+            Err(ApiError::YtDlpMissing)
+        ));
         let ok = |_: &str| -> Result<StreamInfo, ApiError> {
-            Ok(StreamInfo { url: "https://x/?expire=9999999999".into(), expires_at: Some(9_999_999_999), ..Default::default() })
+            Ok(StreamInfo {
+                url: "https://x/?expire=9999999999".into(),
+                expires_at: Some(9_999_999_999),
+                ..Default::default()
+            })
         };
-        assert_eq!(r.resolve("dQw4w9WgXcQ", Some(&ok)).unwrap().url, "https://x/?expire=9999999999");
+        assert_eq!(
+            r.resolve("dQw4w9WgXcQ", Some(&ok)).unwrap().url,
+            "https://x/?expire=9999999999"
+        );
         // now cached: no resolver needed
         assert!(r.resolve("dQw4w9WgXcQ", Some(&direct)).is_ok());
     }
@@ -272,8 +405,14 @@ mod tests {
     }
 
     #[test]
-    fn caches_until_expiry() {
-        let r = StreamResolver::new(None);
+    fn caches_until_expiry_and_invalidates_disk() {
+        let path = std::env::temp_dir().join(format!(
+            "ytm-stream-cache-test-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        let r = StreamResolver::new(None).with_disk_cache(path.clone());
         let fresh = StreamInfo {
             url: "u".into(),
             expires_at: Some(unix_now() + 3600),
@@ -288,5 +427,17 @@ mod tests {
         r.store("b", &stale);
         assert_eq!(r.cached("a").unwrap().url, "u");
         assert!(r.cached("b").is_none());
+
+        // Disk cache has "a"
+        let r2 = StreamResolver::new(None).with_disk_cache(path.clone());
+        assert_eq!(r2.cached("a").unwrap().url, "u");
+
+        // Invalidate removes from memory AND disk
+        r.invalidate("a");
+        assert!(r.cached("a").is_none());
+        let r3 = StreamResolver::new(None).with_disk_cache(path.clone());
+        assert!(r3.cached("a").is_none());
+
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -1,12 +1,37 @@
 //! Frameless window behaviour: drag, resize, minimize, maximize, close.
 
-use slint::winit_030::{winit, WinitWindowAccessor};
+use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 
 use crate::{App, AppWindow};
 
 pub fn install(ui: &AppWindow) {
     let a = ui.global::<App>();
+    a.set_maximized(ui.window().is_maximized());
+
+    let w = ui.as_weak();
+    ui.window().on_winit_window_event(move |win, event| {
+        use winit::event::WindowEvent;
+        if matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_)
+        ) && !win.is_minimized()
+        {
+            if let Some((minimized, max)) = win
+                .with_winit_window(|winit_win| (winit_win.is_minimized(), winit_win.is_maximized()))
+            {
+                if minimized != Some(true) {
+                    if let Some(ui) = w.upgrade() {
+                        let app = ui.global::<App>();
+                        if app.get_maximized() != max {
+                            app.set_maximized(max);
+                        }
+                    }
+                }
+            }
+        }
+        EventResult::Propagate
+    });
 
     let w = ui.as_weak();
     a.on_win_drag(move || {

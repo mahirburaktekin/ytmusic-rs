@@ -1,0 +1,141 @@
+//! Google / browser / cookie sign-in, sign-out and session expiry handling.
+
+use slint::SharedString;
+use ytm_core::{Request, UserAccount};
+
+use super::{friendly_error, Controller, Pending, Route};
+
+impl Controller {
+    pub(super) fn apply_account(&mut self, acc: &UserAccount) {
+        self.signed_in = true;
+        let name = acc.name.clone();
+        self.with_app(|a| {
+            a.set_signed_in(true);
+            a.set_account_name(name.into());
+        });
+        self.single_image(&acc.thumbnails, 38, |ui, img| {
+            ui.set_avatar(img);
+            ui.set_has_avatar(true);
+        });
+    }
+
+    /// Reload everything that depends on the signed-in account.
+    pub(super) fn refresh_after_auth(&mut self) {
+        self.send(Request::Home { continuation: None }, Pending::Home);
+        self.send(Request::History, Pending::HomeRecent);
+        self.show_route();
+    }
+
+    pub(super) fn sign_in_google(&mut self) {
+        self.with_app(|a| {
+            a.set_signin_busy(true);
+            a.set_signin_status("Tarayıcıda giriş penceresi açılıyor…".into());
+        });
+        self.send(Request::SignInGoogle, Pending::SignIn);
+    }
+
+    pub(super) fn cancel_sign_in(&mut self) {
+        self.with_app(|a| a.set_signin_status("Giriş iptal ediliyor…".into()));
+        self.send(Request::CancelSignIn, Pending::Silent);
+    }
+
+    pub(super) fn sign_in(&mut self, browser: Option<String>, cookie: Option<String>) {
+        if browser.is_none() && cookie.as_deref().map_or(true, |c| c.trim().is_empty()) {
+            self.with_app(|a| a.set_signin_status("Önce Cookie başlığını yapıştır".into()));
+            return;
+        }
+        self.with_app(|a| {
+            a.set_signin_busy(true);
+            a.set_signin_status(SharedString::new());
+        });
+        self.send(Request::SignIn { browser, cookie }, Pending::SignIn);
+    }
+
+    pub(super) fn sign_out(&mut self) {
+        self.send(Request::SignOut, Pending::SignOut);
+    }
+
+    pub(super) fn on_signed_in(&mut self, account: Option<UserAccount>, cookie: String) {
+        crate::config::save_cookie(Some(&cookie));
+        self.signed_in = true;
+        self.had_startup_cookie = false;
+        self.with_app(|a| {
+            a.set_signin_busy(false);
+            a.set_signin_status("Giriş yapıldı".into());
+        });
+        if let Some(acc) = account {
+            let name = acc.name.clone();
+            self.apply_account(&acc);
+            if !name.trim().is_empty() {
+                self.toast(&format!("Hoş geldin, {name}"));
+            } else {
+                self.toast("Google hesabıyla giriş yapıldı");
+            }
+        } else {
+            self.with_app(|a| a.set_signed_in(true));
+            self.toast("Google hesabıyla giriş yapıldı");
+        }
+        self.refresh_after_auth();
+    }
+
+    pub(super) fn on_signed_out(&mut self) {
+        crate::config::save_cookie(None);
+        self.signed_in = false;
+        self.had_startup_cookie = false;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_has_avatar(false);
+        }
+        self.with_app(|a| {
+            a.set_signed_in(false);
+            a.set_account_name(SharedString::new());
+            a.set_signin_status("Çıkış yapıldı".into());
+        });
+        self.refresh_after_auth();
+    }
+
+    pub(super) fn on_sign_in_error(&mut self, message: &str) {
+        let msg = friendly_signin_error(message);
+        self.with_app(|a| {
+            a.set_signin_busy(false);
+            a.set_signin_status(msg.as_str().into());
+        });
+        self.toast(&msg);
+    }
+
+    pub(super) fn handle_expired_session(&mut self) {
+        self.had_startup_cookie = false;
+        self.signed_in = false;
+        crate::config::save_cookie(None);
+        self.send(Request::SignOut, Pending::Silent);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_has_avatar(false);
+        }
+        self.with_app(|a| {
+            a.set_signed_in(false);
+            a.set_account_name(SharedString::new());
+        });
+        self.toast("Oturumun süresi doldu, lütfen tekrar giriş yap");
+        if matches!(self.route, Route::Library(_)) {
+            self.show_route();
+        }
+    }
+}
+
+fn friendly_signin_error(message: &str) -> String {
+    let m = message.to_lowercase();
+    if m.contains("cancel") || m.contains("iptal") {
+        "Giriş iptal edildi".into()
+    } else if m.contains("no supported browser") || m.contains("tarayıcı bulunamadı") {
+        "Desteklenen tarayıcı bulunamadı (Chrome, Edge veya Chromium gerekli)".into()
+    } else if m.contains("timed out") || m.contains("timeout") || m.contains("closed") {
+        "Giriş penceresi kapatıldı veya zaman aşımına uğradı".into()
+    } else if (m.contains("yt-dlp") && m.contains("not found")) || m.contains("ytdlpmissing") {
+        "yt-dlp bulunamadı".into()
+    } else if m.contains("dpapi") || m.contains("app-bound") || m.contains("could not copy") || m.contains("decrypt") {
+        "Bu tarayıcının çerezleri okunamadı (tarayıcıyı kapatıp tekrar dene ya da Firefox kullan)".into()
+    } else if m.contains("sapisid") || m.contains("bulunamadı") {
+        "Bu tarayıcıda music.youtube.com oturumu bulunamadı".into()
+    } else {
+        format!("Giriş başarısız: {}", friendly_error(message))
+    }
+}

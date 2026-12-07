@@ -35,6 +35,10 @@ pub enum Request {
     /// Sign in with a raw `Cookie` header, or by reading the cookies of a
     /// local browser (`"firefox"`, `"chrome"`, `"edge"`, `"brave"`...) via yt-dlp.
     SignIn { browser: Option<String>, cookie: Option<String> },
+    /// Interactive "Sign in with Google" flow via an isolated system browser window.
+    SignInGoogle,
+    /// Cancel any in-progress interactive Google sign-in.
+    CancelSignIn,
     SignOut,
     // --- requires sign-in ---
     Account,
@@ -51,8 +55,10 @@ pub enum Request {
     DeletePlaylist { playlist_id: String },
     Subscribe { channel_id: String, subscribe: bool },
     // --- playback ---
-    /// Resolve a playable audio url for a track.
+    /// Resolve a playable audio url for a track (uses cache when fresh).
     Stream { video_id: String },
+    /// Evict any cached url for `video_id` and resolve a fresh one.
+    StreamRefresh { video_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -93,13 +99,26 @@ pub struct Envelope<T> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerCommand {
     /// Start streaming `url` (http(s) or a local file path). Replaces the current source.
-    Load { url: String, content_length: Option<u64>, autoplay: bool },
+    Load {
+        url: String,
+        content_length: Option<u64>,
+        autoplay: bool,
+        user_agent: Option<String>,
+        loudness_db: Option<f32>,
+        load_id: u64,
+    },
     /// Fetch `url` in the background so the next `Load` of it starts instantly.
-    Preload { url: String, content_length: Option<u64> },
+    Preload {
+        url: String,
+        content_length: Option<u64>,
+        user_agent: Option<String>,
+    },
     Play,
     Pause,
     TogglePause,
     Stop,
+    /// Stop and immediately cancel/drop the current download & decoder.
+    Unload,
     Seek(Duration),
     /// 0.0 ..= 1.0
     SetVolume(f32),
@@ -117,6 +136,8 @@ pub enum PlaybackState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEvent {
+    /// Emitted when the engine begins handling a `PlayerCommand::Load` with this `load_id`.
+    LoadStarted(u64),
     State(PlaybackState),
     /// Sent about 4 times per second while playing.
     Position { position: Duration, duration: Option<Duration> },

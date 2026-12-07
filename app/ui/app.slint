@@ -60,10 +60,10 @@ export component AppWindow inherits Window {
     in property <bool> has-avatar;
 
     title: "ytmusic-rs";
-    preferred-width: 1440px;
-    preferred-height: 960px;
-    min-width: 1100px;
-    min-height: 720px;
+    preferred-width: 1240px;
+    preferred-height: 760px;
+    min-width: 960px;
+    min-height: 600px;
     no-frame: true;
     default-font-family: "Poppins";
     background: App.tint;
@@ -114,8 +114,20 @@ export component AppWindow inherits Window {
         y: root.top;
         height: root.height - root.top;
         key-pressed(event) => {
-            if event.modifiers.control && (event.text == "f" || event.text == "F") {
+            if event.modifiers.control && (event.text == "f" || event.text == "F" || event.text == "k" || event.text == "K") {
                 App.open-search();
+                return accept;
+            }
+            if event.modifiers.alt && event.text == Key.LeftArrow {
+                App.back();
+                return accept;
+            }
+            if event.modifiers.control && event.text == Key.LeftArrow {
+                App.previous();
+                return accept;
+            }
+            if event.modifiers.control && event.text == Key.RightArrow {
+                App.next();
                 return accept;
             }
             if event.text == " " {
@@ -130,12 +142,26 @@ export component AppWindow inherits Window {
                 App.seek-relative(5);
                 return accept;
             }
-            if event.text == Key.Escape {
-                self.focus();
+            if event.text == Key.UpArrow {
+                App.set-volume(min(1.0, App.volume + 0.05));
                 return accept;
             }
-            if event.modifiers.alt && event.text == Key.LeftArrow {
-                App.back();
+            if event.text == Key.DownArrow {
+                App.set-volume(max(0.0, App.volume - 0.05));
+                return accept;
+            }
+            if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                if event.text == "m" || event.text == "M" {
+                    App.toggle-mute();
+                    return accept;
+                }
+                if event.text == "l" || event.text == "L" {
+                    App.toggle-like();
+                    return accept;
+                }
+            }
+            if event.text == Key.Escape {
+                self.focus();
                 return accept;
             }
             reject
@@ -175,7 +201,7 @@ export component AppWindow inherits Window {
                     spacing: 24px;
                     content := Rectangle {
                         horizontal-stretch: 1;
-                        min-width: 380px;
+                        min-width: 300px;
                         if App.view == 0: HomeView {
                             width: content.width;
                             height: content.height;
@@ -253,7 +279,7 @@ export component AppWindow inherits Window {
 
         menu := MenuPopup {
             x: max(8px, min(root.width - 228px, App.menu-x));
-            y: min(root.height - root.top - self.height - 8px, App.menu-y - root.top);
+            y: max(8px, min(root.height - root.top - self.height - 8px, App.menu-y - root.top));
         }
 
         settings := SettingsPopup {

@@ -5,9 +5,10 @@ import { Theme, App, Src, Icon, Icons, IconButton, Cover, Silhouette, TrackRow }
 component QueueItem inherits Rectangle {
     in property <TrackRow> track;
     in property <int> index;
+    property <bool> row-hover: ta.has-hover || more.hovered;
     height: 56px;
     border-radius: 12px;
-    background: ta.has-hover ? Theme.hover : transparent;
+    background: root.row-hover ? Theme.hover : transparent;
     init => {
         if !root.track.has-art {
             App.want-art(Src.queue, root.index);
@@ -55,20 +56,28 @@ component QueueItem inherits Rectangle {
             }
         }
 
-        if !ta.has-hover: Text {
-            width: 32px;
-            text: root.track.duration;
-            font-size: 12px;
-            color: Theme.muted;
-            vertical-alignment: center;
-            horizontal-alignment: right;
-        }
-        if ta.has-hover: IconButton {
+        Rectangle {
             width: 32px;
             height: 44px;
-            icon: Icons.more;
-            clicked => {
-                App.track-menu(Src.queue, root.index, self.absolute-position.x - 170px, self.absolute-position.y + 36px);
+            Text {
+                visible: !root.row-hover;
+                width: parent.width;
+                height: parent.height;
+                text: root.track.duration;
+                font-size: 12px;
+                color: Theme.muted;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+
+            more := IconButton {
+                visible: root.row-hover;
+                width: 32px;
+                height: 44px;
+                icon: Icons.more;
+                clicked => {
+                    App.track-menu(Src.queue, root.index, self.absolute-position.x - 170px, self.absolute-position.y + 36px);
+                }
             }
         }
     }
@@ -181,12 +190,6 @@ export component NowPlaying inherits Rectangle {
                 tint: App.np-liked ? Theme.orange : Theme.icon;
                 clicked => {
                     App.toggle-like();
-                }
-            }
-            IconButton {
-                icon: Icons.queue;
-                clicked => {
-                    App.select-np-tab(0);
                 }
             }
         }
@@ -314,10 +317,11 @@ export component NowPlaying inherits Rectangle {
             if App.np-tab == 2 && App.related.length == 0: Text {
                 y: 4px;
                 width: parent.width;
-                text: App.has-track ? "Yükleniyor…" : "Önce bir şarkı çalın.";
+                text: App.related-note != "" ? App.related-note : (App.has-track ? "Yükleniyor…" : "Önce bir şarkı çalın.");
                 font-size: 13px;
                 color: Theme.muted;
                 vertical-alignment: top;
+                wrap: word-wrap;
             }
         }
     }

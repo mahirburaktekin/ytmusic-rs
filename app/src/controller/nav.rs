@@ -1,0 +1,294 @@
+//! Navigation, route history, breadcrumbs and card/shelf routing.
+
+use slint::{ModelRc, SharedString};
+use ytm_core::{Request, ShelfItem};
+
+use super::{
+    Controller, Lib, Pending, Route, S_BANNER, S_GRID, S_HOME_ARTISTS, S_HOME_SHELVES,
+    S_PAGE_SECTIONS, S_RELATED, S_SEARCH_ALBUMS, S_SEARCH_ARTISTS, S_SEARCH_PLAYLISTS,
+    S_SEARCH_TOP, S_SHELVES, V_ALBUM, V_ARTIST, V_GRID, V_HOME, V_INFO, V_LIST, V_PLAYLIST,
+    V_SEARCH, V_SHELVES,
+};
+
+impl Controller {
+    fn section(route: &Route) -> (i32, &'static str) {
+        match route {
+            Route::Home | Route::Explore | Route::Search => (0, "Göz at"),
+            Route::Library(Lib::Songs) => (1, "Kitaplık"),
+            Route::Library(Lib::Albums) => (2, "Kitaplık"),
+            Route::Library(Lib::Artists) => (3, "Kitaplık"),
+            Route::Moods => (4, "Kitaplık"),
+            Route::Library(Lib::History) => (5, "Müziğim"),
+            Route::Library(Lib::Liked) => (6, "Müziğim"),
+            Route::Library(Lib::Playlists) => (7, "Müziğim"),
+            Route::Local => (8, "Müziğim"),
+            _ => (-1, ""),
+        }
+    }
+
+    pub(super) fn go(&mut self, route: Route, push: bool) {
+        if push {
+            let same = matches!((&self.route, &route), (Route::Search, Route::Search));
+            if !same {
+                self.history.push((self.route.clone(), self.label.clone()));
+                if self.history.len() > 40 {
+                    self.history.remove(0);
+                }
+            }
+        }
+        self.route = route;
+        self.show_route();
+    }
+
+    pub(super) fn set_label(&mut self, label: &str) {
+        self.label = label.to_string();
+        let parent = self
+            .history
+            .last()
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| Self::section(&self.route).1.to_string());
+        self.with_app(|a| {
+            a.set_crumb_parent(parent.into());
+            a.set_crumb_current(label.into());
+        });
+    }
+
+    pub(super) fn show_route(&mut self) {
+        self.gen += 1;
+        let gen = self.gen;
+        let (nav, _) = Self::section(&self.route);
+        let route = self.route.clone();
+        self.with_app(|a| {
+            if nav >= 0 {
+                a.set_nav(nav);
+            }
+            a.set_loading(false);
+            a.set_empty_cta(false);
+        });
+        let view = |c: &mut Controller, v: i32| c.with_app(|a| a.set_view(v));
+        let loading = |c: &mut Controller| c.with_app(|a| a.set_loading(true));
+        match route {
+            Route::Home => {
+                self.with_app(|a| a.set_tab(0));
+                view(self, V_HOME);
+                self.set_label("Yeni çıkanlar");
+                if !self.home.loaded {
+                    loading(self);
+                }
+            }
+            Route::Explore => {
+                self.with_app(|a| {
+                    a.set_tab(1);
+                    a.set_list_title("Akış".into());
+                    a.set_list_subtitle("Keşfet, yeni çıkanlar ve listeler".into());
+                    a.set_shelves(ModelRc::default());
+                });
+                self.shelves.clear();
+                view(self, V_SHELVES);
+                self.set_label("Akış");
+                loading(self);
+                self.send(Request::Explore, Pending::View(gen));
+                self.send(Request::NewReleases, Pending::View(gen));
+                self.send(Request::Charts { country: None }, Pending::View(gen));
+            }
+            Route::Search => {
+                view(self, V_SEARCH);
+                self.set_label("Arama");
+            }
+            Route::Album(id) => {
+                self.clear_page("Albüm");
+                view(self, V_ALBUM);
+                self.set_label("Albüm");
+                loading(self);
+                self.send(Request::Album { browse_id: id }, Pending::View(gen));
+            }
+            Route::Playlist(id) => {
+                self.clear_page("Çalma listesi");
+                view(self, V_PLAYLIST);
+                self.set_label("Çalma listesi");
+                loading(self);
+                self.page.playlist_id = Some(id.clone());
+                self.send(Request::Playlist { id, continuation: None }, Pending::View(gen));
+            }
+            Route::Artist(id) => {
+                self.clear_page("Sanatçı");
+                view(self, V_ARTIST);
+                self.set_label("Sanatçı");
+                loading(self);
+                self.send(Request::Artist { browse_id: id }, Pending::View(gen));
+            }
+            Route::Library(lib) => {
+                let title = lib.title();
+                if !self.signed_in {
+                    self.show_signed_out_library(title);
+                    return;
+                }
+                let (req, v) = match lib {
+                    Lib::Songs => (Request::LibrarySongs, V_LIST),
+                    Lib::History => (Request::History, V_LIST),
+                    Lib::Liked => (Request::LikedSongs, V_LIST),
+                    Lib::Albums => (Request::LibraryAlbums, V_GRID),
+                    Lib::Artists => (Request::LibraryArtists, V_GRID),
+                    Lib::Playlists => (Request::LibraryPlaylists, V_GRID),
+                };
+                self.clear_page("");
+                self.clear_grid(title);
+                view(self, v);
+                self.set_label(title);
+                loading(self);
+                self.send(req, Pending::View(gen));
+            }
+            Route::Moods => {
+                self.clear_grid("Radyo");
+                self.with_app(|a| a.set_list_subtitle("Ruh haline ve türe göre istasyonlar".into()));
+                view(self, V_GRID);
+                self.set_label("Radyo");
+                loading(self);
+                self.send(Request::MoodCategories, Pending::View(gen));
+            }
+            Route::Items { title, items } => {
+                self.clear_grid(&title);
+                self.grid = items;
+                let m = Self::card_model(&self.grid);
+                self.with_app(|a| {
+                    a.set_grid(m);
+                    a.set_list_subtitle(SharedString::new());
+                });
+                view(self, V_GRID);
+                self.set_label(&title);
+            }
+            Route::Local => {
+                self.with_app(|a| {
+                    a.set_list_title("Yerel dosyalar".into());
+                    a.set_empty_text(
+                        "Bilgisayarındaki müzik dosyaları burada listelenecek.\nBu özellik henüz hazır değil."
+                            .into(),
+                    );
+                    a.set_empty_cta(false);
+                });
+                view(self, V_INFO);
+                self.set_label("Yerel dosyalar");
+            }
+        }
+    }
+
+    pub(super) fn navigate(&mut self, i: i32) {
+        let route = match i {
+            0 => Route::Home,
+            1 => Route::Library(Lib::Songs),
+            2 => Route::Library(Lib::Albums),
+            3 => Route::Library(Lib::Artists),
+            4 => Route::Moods,
+            5 => Route::Library(Lib::History),
+            6 => Route::Library(Lib::Liked),
+            7 => Route::Library(Lib::Playlists),
+            _ => Route::Local,
+        };
+        // sidebar entries start a fresh trail
+        self.history.clear();
+        self.go(route, false);
+    }
+
+    pub(super) fn select_tab(&mut self, i: i32) {
+        match i {
+            0 => {
+                self.history.clear();
+                self.go(Route::Home, false)
+            }
+            1 => {
+                self.history.clear();
+                self.go(Route::Explore, false)
+            }
+            _ => {
+                if !self.signed_in {
+                    self.toast("Favori şarkılarını çalmak için Google hesabınla giriş yap");
+                    return;
+                }
+                // "Karışık çal": shuffle-play the liked songs
+                self.toast("Favori şarkıların karışık çalınıyor");
+                self.send(Request::LikedSongs, Pending::PlayTracks { shuffle: true });
+            }
+        }
+    }
+
+    pub(super) fn back(&mut self) {
+        match self.history.pop() {
+            Some((route, _)) => {
+                self.route = route;
+                self.show_route();
+            }
+            None => {
+                if !matches!(self.route, Route::Home) {
+                    self.go(Route::Home, false);
+                }
+            }
+        }
+    }
+
+    pub(super) fn open_search(&mut self) {
+        if !matches!(self.route, Route::Search) {
+            self.go(Route::Search, true);
+        }
+        self.with_app(|a| a.set_focus_search_tick(a.get_focus_search_tick() + 1));
+    }
+
+    pub(super) fn open_item(&mut self, item: ShelfItem) {
+        match item {
+            ShelfItem::Track(t) => self.play_single(t),
+            ShelfItem::Album(a) => self.go(Route::Album(a.browse_id), true),
+            ShelfItem::Playlist(p) => self.go(Route::Playlist(p.id), true),
+            ShelfItem::Artist(a) => self.go(Route::Artist(a.browse_id), true),
+        }
+    }
+
+    fn item_at(&self, src: i32, row: i32, idx: i32) -> Option<ShelfItem> {
+        let (row, idx) = (row.max(0) as usize, idx.max(0) as usize);
+        match src {
+            S_BANNER => self.home.banner.clone(),
+            S_HOME_ARTISTS => self.home.artists.get(idx).cloned(),
+            S_HOME_SHELVES => self.home.shelves.get(row)?.items.get(idx).cloned(),
+            S_SEARCH_TOP => self.search.top_result.clone(),
+            S_SEARCH_ALBUMS => self.search.albums.get(idx).cloned().map(ShelfItem::Album),
+            S_SEARCH_ARTISTS => self.search.artists.get(idx).cloned().map(ShelfItem::Artist),
+            S_SEARCH_PLAYLISTS => self.search.playlists.get(idx).cloned().map(ShelfItem::Playlist),
+            S_PAGE_SECTIONS => self.page.sections.get(row)?.items.get(idx).cloned(),
+            S_GRID => self.grid.get(idx).cloned(),
+            S_SHELVES => self.shelves.get(row)?.items.get(idx).cloned(),
+            S_RELATED => self.related.get(idx).cloned(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn open_card(&mut self, src: i32, row: i32, idx: i32) {
+        if let Some(item) = self.item_at(src, row, idx) {
+            self.open_item(item);
+        }
+    }
+
+    pub(super) fn see_all(&mut self, src: i32, row: i32) {
+        let (title, items) = match src {
+            S_HOME_ARTISTS => ("Popüler sanatçılar".to_string(), self.home.artists.clone()),
+            S_HOME_SHELVES => match self.home.shelves.get(row as usize) {
+                Some(s) => (s.title.clone(), s.items.clone()),
+                None => return,
+            },
+            S_PAGE_SECTIONS => match self.page.sections.get(row as usize) {
+                Some(s) => (s.title.clone(), s.items.clone()),
+                None => return,
+            },
+            S_SHELVES => match self.shelves.get(row as usize) {
+                Some(s) => (s.title.clone(), s.items.clone()),
+                None => return,
+            },
+            _ => return,
+        };
+        self.go(Route::Items { title, items }, true);
+    }
+
+    pub(super) fn top_action(&mut self, i: i32) {
+        match i {
+            1 => self.toast("Yeni bildirim yok"),
+            _ => self.with_app(|a| a.set_settings_tick(a.get_settings_tick() + 1)),
+        }
+    }
+}

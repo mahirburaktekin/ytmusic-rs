@@ -1,0 +1,685 @@
+//! UI-thread controller.
+//!
+//! Owns the play [`Queue`], turns UI callbacks into [`Request`]s and
+//! [`PlayerCommand`]s, and applies [`Response`]s / [`PlayerEvent`]s (delivered
+//! by the bridge thread through `invoke_from_event_loop`) to the Slint models.
+//! It never blocks: all I/O happens behind the channels.
+
+mod auth;
+mod menu;
+mod nav;
+mod now_playing;
+mod pages;
+mod playback;
+mod search;
+mod theme;
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crossbeam_channel::Sender;
+use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use ytm_core::{
+    Envelope, LikeStatus, MoodChip, PlayerCommand, Queue, Request, RequestId, Response,
+    SearchFilter, SearchResults, Shelf as CoreShelf, ShelfItem, StreamInfo, Thumbnail, Track,
+};
+
+use crate::convert::{card, item_thumbs, strings, track_row};
+use crate::{thumbs, App, AppWindow, Card, Shelf as UiShelf, Theme, TrackRow};
+
+// View ids (see App.view in ui/theme.slint)
+pub(super) const V_HOME: i32 = 0;
+pub(super) const V_SEARCH: i32 = 1;
+pub(super) const V_ALBUM: i32 = 2;
+pub(super) const V_ARTIST: i32 = 3;
+pub(super) const V_PLAYLIST: i32 = 4;
+pub(super) const V_LIST: i32 = 5;
+pub(super) const V_SHELVES: i32 = 6;
+pub(super) const V_GRID: i32 = 7;
+pub(super) const V_INFO: i32 = 8;
+
+// Sources (see global Src in ui/theme.slint)
+pub(super) const S_HOME_RECENT: i32 = 0;
+pub(super) const S_SEARCH_SONGS: i32 = 1;
+pub(super) const S_SEARCH_VIDEOS: i32 = 2;
+pub(super) const S_PAGE_TRACKS: i32 = 3;
+pub(super) const S_QUEUE: i32 = 4;
+pub(super) const S_HOME_ARTISTS: i32 = 10;
+pub(super) const S_HOME_SHELVES: i32 = 11;
+pub(super) const S_SEARCH_TOP: i32 = 12;
+pub(super) const S_SEARCH_ALBUMS: i32 = 13;
+pub(super) const S_SEARCH_ARTISTS: i32 = 14;
+pub(super) const S_SEARCH_PLAYLISTS: i32 = 15;
+pub(super) const S_PAGE_SECTIONS: i32 = 16;
+pub(super) const S_GRID: i32 = 17;
+pub(super) const S_SHELVES: i32 = 18;
+pub(super) const S_RELATED: i32 = 19;
+pub(super) const S_BANNER: i32 = 20;
+
+pub(super) const WAVE_BARS: usize = 56;
+pub(super) const HOME_RECENT_ROWS: usize = 5;
+pub(super) const MAX_CONSECUTIVE_FAILURES: u32 = 3;
+
+// Display sizes (logical px) thumbnails are decoded at.
+pub(super) const PX_ROW: u32 = 44;
+pub(super) const PX_CARD: u32 = 180;
+pub(super) const PX_NOW: u32 = 240;
+
+thread_local! {
+    static CTRL: RefCell<Option<Rc<RefCell<Controller>>>> = const { RefCell::new(None) };
+}
+
+/// Run `f` with the controller (UI thread only). If the controller is busy
+/// (re-entrant callback), the call is deferred to the next event-loop turn.
+pub fn dispatch(f: impl FnOnce(&mut Controller) + 'static) {
+    let Some(ctrl) = CTRL.with(|c| c.borrow().clone()) else { return };
+    let mut f = Some(f);
+    if let Ok(mut c) = ctrl.try_borrow_mut() {
+        (f.take().unwrap())(&mut c);
+        return;
+    }
+    Timer::single_shot(Duration::ZERO, move || {
+        if let Some(f) = f.take() {
+            dispatch(f)
+        }
+    });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Lib {
+    Songs,
+    Albums,
+    Artists,
+    History,
+    Liked,
+    Playlists,
+}
+
+impl Lib {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Lib::Songs => "Şarkılar",
+            Lib::History => "Son çalınanlar",
+            Lib::Liked => "Favori şarkılar",
+            Lib::Albums => "Albümler",
+            Lib::Artists => "Sanatçılar",
+            Lib::Playlists => "Çalma listeleri",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Route {
+    Home,
+    Explore,
+    Search,
+    Album(String),
+    Artist(String),
+    Playlist(String),
+    Library(Lib),
+    Moods,
+    Items { title: String, items: Vec<ShelfItem> },
+    Local,
+}
+
+#[derive(Debug)]
+pub(super) enum Watch {
+    /// Autoplay radio after playing a single song: fill "Sıradaki".
+    Radio(String),
+    /// The queue is (nearly) finished: append more similar songs.
+    Extend(String),
+    /// Only lyrics / related ids for a track.
+    Meta(String),
+    /// Play the returned tracks (album / playlist / artist shuffle or radio).
+    Play { shuffle: bool },
+}
+
+#[derive(Debug)]
+pub(super) enum Pending {
+    Home,
+    BannerDetails,
+    HomeRecent,
+    Account,
+    SignIn,
+    SignOut,
+    Search(u64),
+    Suggest(u64),
+    /// Data for the current view (checked against the view generation).
+    View(u64),
+    More(u64),
+    Stream(String),
+    Watch(Watch),
+    Lyrics(String),
+    Related(String),
+    PlayTracks { shuffle: bool },
+    Rate { video_id: String, prev_status: LikeStatus },
+    Silent,
+}
+
+pub(super) enum MenuAction {
+    PlayNext(Track),
+    AddToQueue(Track),
+    Radio(Track),
+    Like(Track),
+    GoArtist(String),
+    GoAlbum(String),
+    QueuePlay(usize),
+    QueueMoveNext(usize),
+    QueueRemove(usize),
+}
+
+#[derive(Default)]
+pub(super) struct HomeData {
+    pub(super) loaded: bool,
+    pub(super) banner: Option<ShelfItem>,
+    pub(super) artists: Vec<ShelfItem>,
+    pub(super) shelves: Vec<CoreShelf>,
+    pub(super) chips: Vec<MoodChip>,
+    pub(super) recent: Vec<Track>,
+}
+
+#[derive(Default)]
+pub(super) struct PageData {
+    pub(super) tracks: Vec<Track>,
+    pub(super) sections: Vec<CoreShelf>,
+    /// play-all playlist ids (album audio playlist, artist shuffle / radio)
+    pub(super) shuffle_id: Option<String>,
+    pub(super) radio_id: Option<String>,
+    pub(super) playlist_id: Option<String>,
+    pub(super) continuation: Option<String>,
+    pub(super) loading_more: bool,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct WatchMeta {
+    pub(super) lyrics: Option<String>,
+    pub(super) related: Option<String>,
+}
+
+pub struct Controller {
+    pub(super) ui: slint::Weak<AppWindow>,
+    req_tx: Sender<Envelope<Request>>,
+    player_tx: Sender<PlayerCommand>,
+    next_id: RequestId,
+    pending: HashMap<RequestId, Pending>,
+
+    // auth
+    pub(super) signed_in: bool,
+    pub(super) had_startup_cookie: bool,
+
+    // navigation
+    pub(super) gen: u64,
+    pub(super) route: Route,
+    pub(super) label: String,
+    pub(super) history: Vec<(Route, String)>,
+
+    // data behind the UI models (index -> item)
+    pub(super) home: HomeData,
+    pub(super) search: SearchResults,
+    pub(super) search_gen: u64,
+    pub(super) query: String,
+    pub(super) filter: SearchFilter,
+    pub(super) search_history: Vec<String>,
+    pub(super) page: PageData,
+    pub(super) grid: Vec<ShelfItem>,
+    pub(super) grid_chips: Vec<MoodChip>,
+    pub(super) shelves: Vec<CoreShelf>,
+    pub(super) related: Vec<ShelfItem>,
+    pub(super) row_models: HashMap<i32, (Rc<VecModel<TrackRow>>, Vec<Track>)>,
+
+    // playback
+    pub(super) queue: Queue,
+    pub(super) current: Option<Track>,
+    pub(super) streams: HashMap<String, StreamInfo>,
+    pub(super) stream_inflight: HashSet<String>,
+    pub(super) want_play: Option<String>,
+    pub(super) preloaded: Option<String>,
+    pub(super) active_load_id: u64,
+    pub(super) engine_load_id: u64,
+    pub(super) consecutive_failures: u32,
+    pub(super) retried_stream: HashSet<String>,
+    pub(super) preloaded_current_next: bool,
+    pub(super) radio_inflight: bool,
+    pub(super) advance_after_extend: bool,
+    pub(super) autoplay: bool,
+    pub(super) playing: bool,
+    pub(super) position: Duration,
+    pub(super) duration: Option<Duration>,
+    pub(super) volume: f32,
+    pub(super) muted: bool,
+    pub(super) watch_meta: HashMap<String, WatchMeta>,
+    pub(super) meta_inflight: HashSet<String>,
+    pub(super) lyrics_for: Option<String>,
+    pub(super) synced: Vec<u32>,
+    pub(super) related_for: Option<String>,
+    pub(super) liked: HashMap<String, LikeStatus>,
+    // last values pushed to the UI (avoid redundant property writes)
+    pub(super) last_secs: u64,
+    pub(super) last_bars: i32,
+    pub(super) last_line: i32,
+
+    pub(super) menu: Vec<MenuAction>,
+    pub(super) cover_rgb: Option<[f32; 3]>,
+    pub(super) suggest_timer: Timer,
+    toast_timer: Timer,
+}
+
+impl Controller {
+    fn new(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sender<PlayerCommand>) -> Self {
+        let had_cookie = crate::config::load_cookie().is_some();
+        Controller {
+            ui: ui.as_weak(),
+            req_tx,
+            player_tx,
+            next_id: 1,
+            pending: HashMap::new(),
+            signed_in: had_cookie,
+            had_startup_cookie: had_cookie,
+            gen: 0,
+            route: Route::Home,
+            label: "Senin için".into(),
+            history: Vec::new(),
+            home: HomeData::default(),
+            search: SearchResults::default(),
+            search_gen: 0,
+            query: String::new(),
+            filter: SearchFilter::All,
+            search_history: Vec::new(),
+            page: PageData::default(),
+            grid: Vec::new(),
+            grid_chips: Vec::new(),
+            shelves: Vec::new(),
+            related: Vec::new(),
+            row_models: HashMap::new(),
+            queue: Queue::new(),
+            current: None,
+            streams: HashMap::new(),
+            stream_inflight: HashSet::new(),
+            want_play: None,
+            preloaded: None,
+            active_load_id: 0,
+            engine_load_id: 0,
+            consecutive_failures: 0,
+            retried_stream: HashSet::new(),
+            preloaded_current_next: false,
+            radio_inflight: false,
+            advance_after_extend: false,
+            autoplay: true,
+            playing: false,
+            position: Duration::ZERO,
+            duration: None,
+            volume: crate::config::load_volume(),
+            muted: crate::config::load_muted(),
+            watch_meta: HashMap::new(),
+            meta_inflight: HashSet::new(),
+            lyrics_for: None,
+            synced: Vec::new(),
+            related_for: None,
+            liked: HashMap::new(),
+            last_secs: u64::MAX,
+            last_bars: -1,
+            last_line: -2,
+            menu: Vec::new(),
+            cover_rgb: None,
+            suggest_timer: Timer::default(),
+            toast_timer: Timer::default(),
+        }
+    }
+
+    // ------------------------------------------------------------ plumbing
+
+    pub(super) fn send(&mut self, body: Request, pending: Pending) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.pending.insert(id, pending);
+        if self.req_tx.send(Envelope { id, body }).is_err() {
+            self.pending.remove(&id);
+            self.toast("Arka uç bağlantısı yok");
+        }
+    }
+
+    pub(super) fn player(&self, cmd: PlayerCommand) {
+        let _ = self.player_tx.send(cmd);
+    }
+
+    pub(super) fn with_app(&self, f: impl FnOnce(&App)) {
+        if let Some(ui) = self.ui.upgrade() {
+            f(&ui.global::<App>());
+        }
+    }
+
+    pub(super) fn toast(&mut self, text: &str) {
+        self.with_app(|a| a.set_toast(text.into()));
+        let ui = self.ui.clone();
+        self.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(2600), move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.global::<App>().set_toast(SharedString::new());
+            }
+        });
+    }
+
+    fn start(&mut self) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<Theme>().set_night(crate::config::load_night());
+        }
+        self.apply_tint();
+        let volume = self.volume;
+        let muted = self.muted;
+        self.with_app(|a| {
+            a.set_volume(volume);
+            a.set_muted(muted);
+            a.set_buffered(0.0);
+            a.set_wave(ModelRc::new(VecModel::from(theme::placeholder_wave(""))));
+            a.set_lyrics_note("Sözler için bir şarkı çalın.".into());
+            a.set_related_note("İlgili içerik için bir şarkı çalın.".into());
+        });
+        self.player(PlayerCommand::SetVolume(if muted { 0.0 } else { volume }));
+        self.send(Request::Home { continuation: None }, Pending::Home);
+        self.send(Request::History, Pending::HomeRecent);
+        self.send(Request::Account, Pending::Account);
+        self.show_route();
+    }
+
+    // ------------------------------------------------------------ models
+
+    pub(super) fn track_model(&mut self, src: i32, tracks: &[Track]) -> ModelRc<TrackRow> {
+        let m = Rc::new(VecModel::from(tracks.iter().map(track_row).collect::<Vec<_>>()));
+        self.row_models.insert(src, (m.clone(), tracks.to_vec()));
+        ModelRc::from(m)
+    }
+
+    /// The UI asks for a row's art when the row becomes visible (ListView
+    /// instantiates only visible rows), so long lists load lazily.
+    fn want_art(&mut self, src: i32, idx: i32) {
+        let Some((m, tracks)) = self.row_models.get(&src) else { return };
+        if let Some(t) = tracks.get(idx as usize) {
+            if !t.thumbnails.is_empty() {
+                thumbs::load_row(m, idx as usize, &t.thumbnails, PX_ROW);
+            }
+        }
+    }
+
+    pub(super) fn card_model(items: &[ShelfItem]) -> ModelRc<Card> {
+        let m = Rc::new(VecModel::from(items.iter().map(card).collect::<Vec<_>>()));
+        for (i, it) in items.iter().enumerate() {
+            if !item_thumbs(it).is_empty() {
+                thumbs::load_row(&m, i, item_thumbs(it), PX_CARD);
+            }
+        }
+        ModelRc::from(m)
+    }
+
+    pub(super) fn shelf_model(shelves: &[CoreShelf]) -> ModelRc<UiShelf> {
+        let v: Vec<UiShelf> = shelves
+            .iter()
+            .map(|s| UiShelf { title: s.title.as_str().into(), items: Self::card_model(&s.items) })
+            .collect();
+        ModelRc::new(VecModel::from(v))
+    }
+
+    /// Load a single image (header, banner, now playing) and hand it to `set`
+    /// when it arrives.
+    pub(super) fn single_image(&self, thumbs_: &[Thumbnail], px: u32, set: impl Fn(&AppWindow, Image) + 'static) {
+        let Some(url) = thumbs::pick(thumbs_, px).map(str::to_string) else { return };
+        let ui = self.ui.clone();
+        let set = Rc::new(set);
+        let set2 = set.clone();
+        if let Some(img) = thumbs::request(&url, px, move |img| {
+            if let Some(ui) = ui.upgrade() {
+                set2(&ui, img)
+            }
+        }) {
+            if let Some(ui) = self.ui.upgrade() {
+                set(&ui, img)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ responses
+
+    pub fn on_response(&mut self, env: Envelope<Response>) {
+        let Some(pending) = self.pending.remove(&env.id) else { return };
+        let resp = env.body;
+        if let Response::Error { message } = &resp {
+            log::warn!("request failed ({pending:?}): {message}");
+            match pending {
+                Pending::Stream(v) => self.on_stream_error(v, message),
+                Pending::Watch(Watch::Extend(_)) | Pending::Watch(Watch::Radio(_)) => {
+                    self.radio_inflight = false;
+                    self.advance_after_extend = false;
+                }
+                Pending::Watch(Watch::Meta(v)) => self.on_meta_error(&v),
+                Pending::Lyrics(v) => self.on_lyrics_error(&v),
+                Pending::Related(v) => self.on_related_error(&v),
+                Pending::More(g) => {
+                    if g == self.gen {
+                        self.page.loading_more = false;
+                    }
+                    self.toast(&friendly_error(message));
+                }
+                Pending::SignIn => self.on_sign_in_error(message),
+                Pending::Rate { video_id, prev_status } => {
+                    self.liked.insert(video_id.clone(), prev_status);
+                    if self.current_id() == Some(video_id.as_str()) {
+                        self.with_app(|a| a.set_np_liked(prev_status == LikeStatus::Like));
+                    }
+                    self.toast(&friendly_error(message));
+                }
+                Pending::View(g) => {
+                    if g == self.gen {
+                        self.with_app(|a| a.set_loading(false));
+                        if is_not_authenticated(message) {
+                            if let Route::Library(lib) = self.route {
+                                self.signed_in = false;
+                                self.show_signed_out_library(lib.title());
+                                return;
+                            }
+                        }
+                        self.toast(&friendly_error(message));
+                    }
+                }
+                Pending::Account => {
+                    if self.had_startup_cookie && is_not_authenticated(message) {
+                        self.handle_expired_session();
+                    }
+                }
+                Pending::HomeRecent
+                | Pending::BannerDetails
+                | Pending::Silent
+                | Pending::SignOut
+                | Pending::Suggest(_) => {}
+                _ => {
+                    self.with_app(|a| a.set_loading(false));
+                    self.toast(&friendly_error(message));
+                }
+            }
+            return;
+        }
+        match (pending, resp) {
+            (Pending::Home, Response::Home(feed)) => self.apply_home(feed, true),
+            (Pending::View(g), Response::Home(feed)) if g == self.gen => self.apply_home(feed, false),
+            (Pending::BannerDetails, Response::Playlist(p)) => self.apply_banner_details(p),
+            (Pending::HomeRecent, Response::Tracks(t)) => {
+                self.home.recent = t.into_iter().take(HOME_RECENT_ROWS).collect();
+                let recent = self.home.recent.clone();
+                let m = self.track_model(S_HOME_RECENT, &recent);
+                self.with_app(|a| a.set_home_recent(m));
+            }
+            (Pending::SignIn, Response::SignedIn { account, cookie }) => self.on_signed_in(account, cookie),
+            (Pending::SignOut, _) => self.on_signed_out(),
+            (Pending::Account, Response::Account(Some(acc))) => {
+                let was_signed_in = self.signed_in;
+                self.had_startup_cookie = false;
+                self.apply_account(&acc);
+                if !was_signed_in && matches!(self.route, Route::Library(_)) {
+                    self.show_route();
+                }
+            }
+            (Pending::Account, Response::Account(None)) => {
+                if self.had_startup_cookie {
+                    self.handle_expired_session();
+                } else {
+                    self.signed_in = false;
+                }
+            }
+            (Pending::Search(g), Response::Search(r)) if g == self.search_gen => self.apply_search(r),
+            (Pending::Suggest(g), Response::SearchSuggestions(s)) if g == self.search_gen => {
+                let m = strings(s.iter().map(String::as_str));
+                self.with_app(|a| a.set_suggestions(m));
+            }
+            (Pending::View(g), resp) if g == self.gen => self.apply_view(resp),
+            (Pending::More(g), Response::Playlist(p)) if g == self.gen => self.apply_more(p),
+            (Pending::Stream(v), Response::Stream { video_id, info }) => {
+                self.stream_inflight.remove(&v);
+                self.on_stream(video_id, info);
+            }
+            (Pending::Watch(w), Response::WatchPlaylist(wp)) => self.on_watch(w, wp),
+            (Pending::Lyrics(v), Response::Lyrics(l)) => {
+                if self.current_id() == Some(v.as_str()) {
+                    self.apply_lyrics(l);
+                }
+            }
+            (Pending::Related(v), Response::Related(shelves)) => {
+                if self.current_id() == Some(v.as_str()) {
+                    self.apply_related(shelves);
+                }
+            }
+            (Pending::PlayTracks { shuffle }, Response::Tracks(t)) => self.play_list(t, 0, shuffle),
+            (Pending::PlayTracks { shuffle }, Response::Playlist(p)) => self.play_list(p.tracks, 0, shuffle),
+            (Pending::Rate { .. }, Response::Done { .. }) => {}
+            (p, r) => log::debug!("ignored response {p:?}: {}", resp_name(&r)),
+        }
+    }
+}
+
+pub(super) fn is_not_authenticated(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("requires signing in") || m.contains("notauthenticated") || m.contains("http 401")
+}
+
+/// Translate common backend / `ApiError` messages cleanly into Turkish.
+pub(super) fn friendly_error(message: &str) -> String {
+    let m = message.to_lowercase();
+    if is_not_authenticated(message) {
+        "Bu işlem için Google hesabınla giriş yapmalısın".into()
+    } else if (m.contains("yt-dlp") && m.contains("not found")) || m.contains("ytdlpmissing") {
+        "yt-dlp bulunamadı; kurulu olduğundan emin ol".into()
+    } else if m.contains("yt-dlp failed") {
+        "Ses adresi alınamadı".into()
+    } else if m.contains("network error")
+        || m.contains("timed out")
+        || m.contains("timeout")
+        || m.contains("dns")
+        || m.contains("connection refused")
+        || m.contains("connection reset")
+    {
+        "Ağ hatası, internet bağlantını kontrol et".into()
+    } else if m.contains("http 403") || m.contains("status 403") {
+        "Erişim reddedildi veya bağlantı süresi doldu".into()
+    } else if m.contains("http 429") || m.contains("status 429") {
+        "Çok fazla istek gönderildi, biraz bekle".into()
+    } else if m.contains("http 5") || m.contains("status 5") {
+        "YouTube Music sunucusu yanıt vermiyor".into()
+    } else if m.contains("server returned http") {
+        "Sunucu hatası oluştu".into()
+    } else if m.contains("could not parse response") {
+        "Sunucu yanıtı okunamadı".into()
+    } else if m.contains("request rejected") {
+        "İstek sunucu tarafından reddedildi".into()
+    } else if m.contains("invalid argument") {
+        "Geçersiz istek".into()
+    } else {
+        message.to_string()
+    }
+}
+
+fn resp_name(r: &Response) -> &'static str {
+    match r {
+        Response::Home(_) => "Home",
+        Response::Search(_) => "Search",
+        Response::SearchSuggestions(_) => "SearchSuggestions",
+        Response::Album(_) => "Album",
+        Response::Artist(_) => "Artist",
+        Response::Playlist(_) => "Playlist",
+        Response::WatchPlaylist(_) => "WatchPlaylist",
+        Response::Lyrics(_) => "Lyrics",
+        Response::Related(_) => "Related",
+        Response::MoodCategories(_) => "MoodCategories",
+        Response::Shelves(_) => "Shelves",
+        Response::Account(_) => "Account",
+        Response::SignedIn { .. } => "SignedIn",
+        Response::Playlists(_) => "Playlists",
+        Response::Tracks(_) => "Tracks",
+        Response::Albums(_) => "Albums",
+        Response::Artists(_) => "Artists",
+        Response::Done { .. } => "Done",
+        Response::Stream { .. } => "Stream",
+        Response::Error { .. } => "Error",
+    }
+}
+
+pub(super) fn nanos() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos() as u64).unwrap_or(7)
+}
+
+/// Create the controller, wire every Slint callback to it.
+pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sender<PlayerCommand>) {
+    let ctrl = Rc::new(RefCell::new(Controller::new(ui, req_tx, player_tx)));
+    CTRL.with(|c| *c.borrow_mut() = Some(ctrl));
+
+    let a = ui.global::<App>();
+    a.on_navigate(|i| dispatch(move |c| c.navigate(i)));
+    a.on_select_tab(|i| dispatch(move |c| c.select_tab(i)));
+    a.on_back(|| dispatch(|c| c.back()));
+    a.on_open_search(|| dispatch(|c| c.open_search()));
+    a.on_top_action(|i| dispatch(move |c| c.top_action(i)));
+    a.on_play_track(|s, i| dispatch(move |c| c.play_track(s, i)));
+    a.on_track_menu(|s, i, x, y| dispatch(move |c| c.track_menu(s, i, x, y)));
+    a.on_menu_action(|i| dispatch(move |c| c.menu_action(i)));
+    a.on_open_card(|s, r, i| dispatch(move |c| c.open_card(s, r, i)));
+    a.on_see_all(|s, r| dispatch(move |c| c.see_all(s, r)));
+    a.on_select_home_chip(|i| dispatch(move |c| c.select_home_chip(i)));
+    a.on_select_grid_chip(|i| dispatch(move |c| c.select_grid_chip(i)));
+    a.on_play_page(|s| dispatch(move |c| c.play_page(s)));
+    a.on_page_extra(|| dispatch(|c| c.page_extra()));
+    a.on_load_more(|| dispatch(|c| c.load_more()));
+    a.on_search_edited(|t| dispatch(move |c| c.search_edited(t.into())));
+    a.on_search_submit(|t| dispatch(move |c| c.search_submit(t.into())));
+    a.on_select_filter(|i| dispatch(move |c| c.select_filter(i)));
+    a.on_play_pause(|| dispatch(|c| c.play_pause()));
+    a.on_next(|| dispatch(|c| c.next()));
+    a.on_previous(|| dispatch(|c| c.previous()));
+    a.on_seek(|f| dispatch(move |c| c.seek_fraction(f)));
+    a.on_seek_relative(|s| dispatch(move |c| c.seek_relative(s)));
+    a.on_set_volume(|v| dispatch(move |c| c.set_volume(v)));
+    a.on_toggle_mute(|| dispatch(|c| c.toggle_mute()));
+    a.on_toggle_shuffle(|| dispatch(|c| c.toggle_shuffle()));
+    a.on_cycle_repeat(|| dispatch(|c| c.cycle_repeat()));
+    a.on_toggle_like(|| dispatch(|c| c.toggle_like()));
+    a.on_select_np_tab(|i| dispatch(move |c| c.select_np_tab(i)));
+    a.on_play_queue(|i| dispatch(move |c| c.play_queue(i)));
+    a.on_want_art(|s, i| dispatch(move |c| c.want_art(s, i)));
+    a.on_toggle_night(|| dispatch(|c| c.toggle_night()));
+    a.on_sign_in_google(|| dispatch(|c| c.sign_in_google()));
+    a.on_cancel_sign_in(|| dispatch(|c| c.cancel_sign_in()));
+    a.on_sign_in_browser(|b| dispatch(move |c| c.sign_in(Some(b.to_string()), None)));
+    a.on_sign_in_cookie(|k| dispatch(move |c| c.sign_in(None, Some(k.to_string()))));
+    a.on_sign_out(|| dispatch(|c| c.sign_out()));
+
+    dispatch(|c| c.start());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translates_common_api_errors() {
+        assert!(friendly_error("this action requires signing in").contains("giriş yap"));
+        assert!(friendly_error("yt-dlp was not found; install it").contains("yt-dlp bulunamadı"));
+        assert!(friendly_error("network error: connection reset").contains("Ağ hatası"));
+        assert!(friendly_error("server returned HTTP 429").contains("Çok fazla istek"));
+    }
+}

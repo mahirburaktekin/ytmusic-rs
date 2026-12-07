@@ -17,12 +17,14 @@ fn main() {
         match real::spawn_real() {
             Ok(b) => b,
             Err(e) => {
+                log::error!("backend failed to start ({e}); falling back to mock backend");
                 eprintln!("ytmusic-rs: backend failed to start ({e}); using the mock backend.");
                 mock::spawn_mock()
             }
         }
     };
     if let Err(e) = run_ui(backend) {
+        log::error!("UI error: {e}");
         eprintln!("ytmusic-rs: {e}");
         std::process::exit(1);
     }

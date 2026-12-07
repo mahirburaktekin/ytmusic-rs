@@ -16,6 +16,7 @@ mod worker;
 mod ytmusic;
 pub mod player;
 pub mod auth;
+pub mod cdp;
 
 pub use client::{Config, CLIENT_VERSION};
 pub use error::ApiError;

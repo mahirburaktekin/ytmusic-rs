@@ -36,9 +36,10 @@ pub fn run_ui(backend: Backend) -> Result<(), slint::PlatformError> {
     ui.set_backdrop(backdrop::render());
     window::install(&ui);
     thumbs::init(ui.window().scale_factor());
-    controller::install(&ui, req_tx, player_tx.clone());
+    controller::install(&ui, req_tx.clone(), player_tx.clone());
     bridge::spawn(resp_rx, player_rx);
     let result = ui.run();
+    let _ = req_tx.send(Envelope { id: 0, body: Request::CancelSignIn });
     let _ = player_tx.send(PlayerCommand::Shutdown);
     result
 }

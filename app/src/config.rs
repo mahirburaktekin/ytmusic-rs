@@ -4,11 +4,17 @@
 use std::path::PathBuf;
 
 pub fn dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .map(|d| d.join("ytmusic-rs"))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    base.map(|d| d.join("ytmusic-rs"))
 }
 
 fn read(name: &str) -> Option<String> {
@@ -36,6 +42,11 @@ fn write(name: &str, value: Option<&str>) {
     }
 }
 
+/// True when `YTM_COOKIE` is set and non-empty in the environment.
+pub fn cookie_from_env() -> bool {
+    std::env::var("YTM_COOKIE").ok().is_some_and(|c| !c.trim().is_empty())
+}
+
 /// Raw `Cookie` header of the signed-in session (`YTM_COOKIE` wins).
 pub fn load_cookie() -> Option<String> {
     std::env::var("YTM_COOKIE")
@@ -55,6 +66,27 @@ pub fn load_night() -> bool {
 
 pub fn save_night(night: bool) {
     write("theme", Some(if night { "dark" } else { "light" }));
+}
+
+pub fn load_volume() -> f32 {
+    read("volume")
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0))
+        .unwrap_or(0.8)
+}
+
+pub fn save_volume(volume: f32) {
+    let v = volume.clamp(0.0, 1.0);
+    write("volume", Some(&format!("{v:.3}")));
+}
+
+pub fn load_muted() -> bool {
+    matches!(read("muted").as_deref(), Some("1" | "true"))
+}
+
+pub fn save_muted(muted: bool) {
+    write("muted", Some(if muted { "1" } else { "0" }));
 }
 
 /// Minimal logger: warnings and errors (debug with `YTM_DEBUG=1`) go to

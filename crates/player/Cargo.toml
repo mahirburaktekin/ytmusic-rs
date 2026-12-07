@@ -2,6 +2,7 @@
 name = "ytm-player"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Audio engine of ytmusic-rs: streaming buffer, symphonia decoding, rodio output"
 
