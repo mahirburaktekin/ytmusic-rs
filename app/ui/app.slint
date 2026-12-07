@@ -248,7 +248,8 @@ export component AppWindow inherits Window {
                         padding-top: 12px;
                         padding-left: 24px;
                         padding-right: 24px;
-                        padding-bottom: 12px;
+                        // Content runs to the player bar; the fade below softens the edge.
+                        padding-bottom: 0px;
                         spacing: 16px;
 
                         TopBar {
@@ -293,6 +294,16 @@ export component AppWindow inherits Window {
                             if App.view == 9: StatsView {
                                 width: content.width;
                                 height: content.height;
+                            }
+                            // Soft bottom fade so scrolled cards dissolve into the
+                            // stage instead of being cut off above the player bar.
+                            // Plain Rectangle: takes no input, scrolling passes through.
+                            Rectangle {
+                                x: 0;
+                                y: parent.height - self.height;
+                                width: parent.width;
+                                height: 36px;
+                                background: @linear-gradient(180deg, Theme.bg-base.with-alpha(0) 0%, Theme.bg-base.with-alpha(0.85) 70%, Theme.bg-base 100%);
                             }
                             if App.loading && !(
                                 ((App.view == 2 || App.view == 4 || App.view == 5) && App.page-tracks.length == 0)

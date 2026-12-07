@@ -28,6 +28,13 @@ pub fn format_for_quality(q: StreamQuality) -> &'static str {
 
 /// Bitrate at or above which a format counts as the 256 kbps Premium tier.
 const PREMIUM_MIN_BITRATE: u32 = 200_000;
+
+/// The `itag` query parameter of a googlevideo stream url (`140` = 128 kbps
+/// AAC, `141` = 256 kbps Premium AAC), for logging the downloaded quality.
+pub(crate) fn url_itag(url: &str) -> Option<&str> {
+    let q = url.split_once('?')?.1;
+    q.split('&').find_map(|kv| kv.strip_prefix("itag=")).filter(|v| !v.is_empty())
+}
 /// yt-dlp selector for the Premium AAC format only.
 const PREMIUM_FORMAT: &str = "bestaudio[abr>=200][ext=m4a][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]";
 
@@ -676,7 +683,7 @@ impl StreamResolver {
                 }
             }
         }
-        let info = self.run_yt_dlp(video_id, format_for_quality(crate::player::current_quality()), &[])?;
+        let info = self.run_yt_dlp(video_id, format_for_quality(crate::player::current_quality()), &[], false)?;
         self.store(video_id, &info);
         Ok(info)
     }
@@ -720,7 +727,7 @@ impl StreamResolver {
         }
         match direct_res {
             Ok(info) => Ok(info),
-            Err(_) => self.run_yt_dlp(video_id, FORMAT, &[]),
+            Err(_) => self.run_yt_dlp(video_id, FORMAT, &[], false),
         }
     }
 
@@ -740,6 +747,7 @@ impl StreamResolver {
             video_id,
             PREMIUM_FORMAT,
             &["--cookies".as_ref(), jar.path().as_os_str()],
+            true,
         )
     }
 
@@ -749,11 +757,19 @@ impl StreamResolver {
         video_id: &str,
         format: &str,
         extra: &[&std::ffi::OsStr],
+        music: bool,
     ) -> Result<StreamInfo, ApiError> {
         let exe = find_yt_dlp(self.configured.as_deref()).ok_or(ApiError::YtDlpMissing)?;
         // www is about twice as fast as music.youtube.com for yt-dlp (no
-        // extra music page and clients) and offers the same audio formats.
-        let url = format!("https://www.youtube.com/watch?v={video_id}");
+        // extra music page and clients) and offers the same audio formats to
+        // anonymous clients. The Premium 256 kbps AAC (`itag 141`) however is
+        // only returned by the YouTube Music clients, which yt-dlp adds only
+        // for a music.youtube.com url, so the signed-in download path uses it.
+        let url = if music {
+            format!("https://music.youtube.com/watch?v={video_id}")
+        } else {
+            format!("https://www.youtube.com/watch?v={video_id}")
+        };
         let t0 = Instant::now();
         log::debug!("yt-dlp resolving {video_id}");
         let mut cmd = crate::auth::hidden_command(&exe);
@@ -912,6 +928,8 @@ mod tests {
     #[test]
     fn reads_expire() {
         let u = "https://rr1.googlevideo.com/videoplayback?expire=1765000000&ei=x&itag=140";
+        assert_eq!(url_itag(u), Some("140"));
+        assert_eq!(url_itag("https://x/videoplayback?a=1"), None);
         assert_eq!(expire_param(u), Some(1_765_000_000));
         assert_eq!(
             expire_param("https://x/videoplayback/expire/1700000000/ei/y"),

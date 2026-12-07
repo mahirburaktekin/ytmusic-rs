@@ -670,7 +670,14 @@ impl YtMusic {
     pub fn stream_for_download(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
         let direct = |id: &str| crate::player::resolve_direct_best(&self.http, id);
         let cookie = self.http.cookie_header();
-        self.streams.resolve_best(video_id, &direct, cookie.as_deref())
+        let info = self.streams.resolve_best(video_id, &direct, cookie.as_deref())?;
+        log::info!(
+            "download {video_id}: itag={} {}kbps (signed in: {})",
+            crate::stream::url_itag(&info.url).unwrap_or("?"),
+            (info.bitrate + 500) / 1000,
+            cookie.as_deref().is_some_and(|c| !c.trim().is_empty()),
+        );
+        Ok(info)
     }
 
     /// Evict any cached stream url for `video_id` and resolve a fresh, verified one.
