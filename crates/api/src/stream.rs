@@ -184,12 +184,141 @@ fn run_with_timeout(
     }
 }
 
+const WARM_YTDLP_SCRIPT: &str = r#"
+import sys, json, yt_dlp
+opts = {
+    'format': sys.argv[1],
+    'quiet': True,
+    'no_warnings': True,
+    'noplaylist': True,
+    'skip_download': True,
+    'source_address': '0.0.0.0',
+    'retries': 1,
+    'extractor_retries': 1,
+    'socket_timeout': 10,
+    'ignoreconfig': True,
+}
+if len(sys.argv) > 2 and sys.argv[2]:
+    opts['cachedir'] = sys.argv[2]
+ydl = yt_dlp.YoutubeDL(opts)
+sys.stdout.write('READY\n')
+sys.stdout.flush()
+for line in sys.stdin:
+    vid = line.strip()
+    if not vid:
+        continue
+    try:
+        info = ydl.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)
+        out = ydl.sanitize_info(info)
+        sys.stdout.write(json.dumps({'ok': out}, separators=(',', ':')) + '\n')
+    except Exception as e:
+        sys.stdout.write(json.dumps({'err': str(e)}) + '\n')
+    sys.stdout.flush()
+"#;
+
+struct WarmProcess {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    stdout: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl Drop for WarmProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+enum WarmState {
+    /// Not yet probed.
+    Uninitialized,
+    /// Running persistent Python `yt_dlp` worker.
+    Ready(WarmProcess),
+    /// Python or `yt_dlp` module not installed; use `yt-dlp` binary directly.
+    Unavailable,
+}
+
+impl WarmProcess {
+    fn spawn(cache_dir: Option<&Path>) -> Option<Self> {
+        use std::io::BufRead;
+        let candidates: &[(&str, &[&str])] = if cfg!(windows) {
+            &[("python", &[]), ("py", &["-3"]), ("python3", &[])]
+        } else {
+            &[("python3", &[]), ("python", &[])]
+        };
+        let cache_arg = cache_dir
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        for (exe, prefix) in candidates {
+            let mut cmd = crate::auth::hidden_command(Path::new(exe));
+            cmd.args(*prefix)
+                .args(["-u", "-c", WARM_YTDLP_SCRIPT, FORMAT, &cache_arg])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            let Ok(mut child) = cmd.spawn() else {
+                continue;
+            };
+            let Some(stdin) = child.stdin.take() else {
+                let _ = child.kill();
+                let _ = child.wait();
+                continue;
+            };
+            let Some(stdout) = child.stdout.take() else {
+                let _ = child.kill();
+                let _ = child.wait();
+                continue;
+            };
+            let mut reader = std::io::BufReader::new(stdout);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_ok() && line.trim() == "READY" {
+                log::info!("warm python yt_dlp worker ready ({exe})");
+                return Some(WarmProcess {
+                    child,
+                    stdin,
+                    stdout: reader,
+                });
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        None
+    }
+
+    fn resolve(&mut self, video_id: &str) -> Result<Value, ApiError> {
+        use std::io::{BufRead, Write};
+        writeln!(self.stdin, "{video_id}")
+            .and_then(|_| self.stdin.flush())
+            .map_err(|e| ApiError::YtDlp(format!("warm yt_dlp write failed: {e}")))?;
+        let mut line = String::new();
+        let n = self
+            .stdout
+            .read_line(&mut line)
+            .map_err(|e| ApiError::YtDlp(format!("warm yt_dlp read failed: {e}")))?;
+        if n == 0 {
+            return Err(ApiError::YtDlp("warm yt_dlp exited unexpectedly".into()));
+        }
+        let v: Value =
+            serde_json::from_str(&line).map_err(|e| ApiError::YtDlp(e.to_string()))?;
+        if let Some(ok) = v.get("ok") {
+            return Ok(ok.clone());
+        }
+        let err = v
+            .get("err")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown error");
+        Err(ApiError::YtDlp(err.to_string()))
+    }
+}
+
 /// Resolves and caches stream urls.
 pub(crate) struct StreamResolver {
     configured: Option<PathBuf>,
     cache: Mutex<HashMap<String, StreamInfo>>,
     /// Where resolved urls are kept between runs (urls live ~6 h).
     disk: Option<PathBuf>,
+    /// Persistent warm Python `yt_dlp` process (avoids 1.5s PyInstaller boot per track).
+    warm: Mutex<WarmState>,
 }
 
 impl StreamResolver {
@@ -198,6 +327,7 @@ impl StreamResolver {
             configured,
             cache: Mutex::new(HashMap::new()),
             disk: None,
+            warm: Mutex::new(WarmState::Uninitialized),
         }
     }
 
@@ -260,6 +390,44 @@ impl StreamResolver {
         }
     }
 
+    fn try_warm_yt_dlp(&self, video_id: &str) -> Option<Result<StreamInfo, ApiError>> {
+        let mut guard = self.warm.lock().ok()?;
+        if matches!(*guard, WarmState::Uninitialized) {
+            let cache_dir = self
+                .disk
+                .as_ref()
+                .and_then(|p| p.parent())
+                .map(|d| d.join("yt-dlp-cache"));
+            *guard = match WarmProcess::spawn(cache_dir.as_deref()) {
+                Some(p) => WarmState::Ready(p),
+                None => WarmState::Unavailable,
+            };
+        }
+        let WarmState::Ready(proc) = &mut *guard else {
+            return None;
+        };
+        let t0 = Instant::now();
+        match proc.resolve(video_id) {
+            Ok(v) => {
+                let res = parse_yt_dlp_json(&v);
+                if res.is_ok() {
+                    log::info!(
+                        "warm yt_dlp resolved {video_id} in {} ms",
+                        t0.elapsed().as_millis()
+                    );
+                }
+                Some(res)
+            }
+            Err(e) => {
+                // If the pipe broke / process died, reset so next call falls back cleanly.
+                if proc.child.try_wait().ok().flatten().is_some() {
+                    *guard = WarmState::Unavailable;
+                }
+                Some(Err(e))
+            }
+        }
+    }
+
     /// Cache, then `direct` (fast InnerTube `/player`), then yt-dlp as the fallback.
     pub(crate) fn resolve(
         &self,
@@ -286,6 +454,19 @@ impl StreamResolver {
                 }
                 Err(e) => {
                     log::warn!("direct resolve failed for {video_id}, falling back to yt-dlp: {e}")
+                }
+            }
+        }
+        if self.configured.is_none() {
+            if let Some(res) = self.try_warm_yt_dlp(video_id) {
+                match res {
+                    Ok(info) => {
+                        self.store(video_id, &info);
+                        return Ok(info);
+                    }
+                    Err(e) => {
+                        log::warn!("warm python yt_dlp failed for {video_id}: {e}");
+                    }
                 }
             }
         }

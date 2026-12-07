@@ -200,8 +200,14 @@ impl Controller {
                 self.set_label(&al.title);
                 self.page.shuffle_id = al.audio_playlist_id.clone();
                 let m = self.track_model(S_PAGE_TRACKS, &al.tracks);
+                let first_id = al.tracks.first().map(|t| t.video_id.clone());
                 self.page.tracks = al.tracks;
                 self.with_app(|a| a.set_page_tracks(m));
+                if let Some(id) = first_id {
+                    if self.want_play.is_none() && self.valid_stream(&id).is_none() {
+                        self.request_stream(&id);
+                    }
+                }
             }
             Response::Playlist(p) => {
                 if matches!(self.route, Route::Library(Lib::Liked)) {
