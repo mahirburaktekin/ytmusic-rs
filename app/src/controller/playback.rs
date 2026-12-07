@@ -188,6 +188,8 @@ impl Controller {
         self.last_progress = -1.0;
         self.last_line = -2;
         self.last_buffered = 0.0;
+        self.sponsor_segments = None;
+        self.request_sponsor_segments(&id);
         let status = self.liked.get(&id).copied().unwrap_or(t.like_status);
         self.with_app(|a| {
             a.set_has_track(true);
@@ -250,6 +252,8 @@ impl Controller {
         self.related_for = None;
         self.comments_for = None;
         self.preloaded_current_next = false;
+        self.sponsor_segments = None;
+        self.request_sponsor_segments(&id);
         self.synced.clear();
         self.related.clear();
         let status = self.liked.get(&id).copied().unwrap_or(t.like_status);
@@ -385,6 +389,9 @@ impl Controller {
                 self.extend_radio(false);
             }
             return;
+        }
+        if let Some(next) = self.upcoming_tracks(1).first() {
+            self.prefetch_sponsor_segments(&next.video_id);
         }
         for track in self.upcoming_tracks(2) {
             if track.video_id.starts_with("file://") || self.offline.contains_key(&track.video_id) {
@@ -592,7 +599,7 @@ impl Controller {
         });
     }
 
-    fn on_ended(&mut self) {
+    pub(super) fn on_ended(&mut self) {
         if self.sleep_timer_end_of_track {
             self.sleep_timer.stop();
             self.sleep_timer_end_of_track = false;
@@ -1158,6 +1165,7 @@ impl Controller {
                     self.last_stat_pos_secs = Some(cur_secs);
                 }
                 self.update_position_ui();
+                self.check_sponsor_skip();
             }
             PlayerEvent::Buffered(f) => {
                 let f = f.clamp(0.0, 1.0);

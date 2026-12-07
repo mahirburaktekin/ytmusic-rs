@@ -733,15 +733,14 @@ impl StreamResolver {
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_else(std::env::temp_dir);
         let path = dir.join(format!("dl-cookies-{}-{video_id}.txt", std::process::id()));
-        std::fs::write(&path, netscape_cookies(cookie))
+        // Owner-only file, wiped and deleted when `jar` drops (also on panic).
+        let jar = crate::auth::TempSecretFile::create(path, netscape_cookies(cookie).as_bytes())
             .map_err(|e| ApiError::YtDlp(format!("cookie file: {e}")))?;
-        let res = self.run_yt_dlp(
+        self.run_yt_dlp(
             video_id,
             PREMIUM_FORMAT,
-            &["--cookies".as_ref(), path.as_os_str()],
-        );
-        let _ = std::fs::remove_file(&path);
-        res
+            &["--cookies".as_ref(), jar.path().as_os_str()],
+        )
     }
 
     /// One `yt-dlp -J` subprocess run with the given format selector.

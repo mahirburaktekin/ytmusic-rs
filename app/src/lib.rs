@@ -12,6 +12,8 @@ mod controller;
 mod convert;
 mod download_mgr;
 mod remux;
+mod secret_store;
+mod sponsorblock;
 mod tags;
 mod local;
 mod media_controls;

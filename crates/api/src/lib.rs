@@ -18,7 +18,7 @@ pub mod player;
 pub mod auth;
 pub mod cdp;
 
-pub use client::{Config, CLIENT_VERSION};
+pub use client::{Config, CookieSink, CLIENT_VERSION};
 pub use error::ApiError;
 pub use worker::spawn_workers;
 pub use ytmusic::YtMusic;

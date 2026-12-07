@@ -26,11 +26,14 @@ pub fn spawn_real() -> Result<Backend, String> {
         }
         Err(e) => return Err(e.to_string()),
     };
+    ytm_api::auth::sweep_stale_cookie_files(&std::env::temp_dir());
     if let Some(dir) = crate::config::dir() {
         let _ = std::fs::create_dir_all(&dir);
+        ytm_api::auth::sweep_stale_cookie_files(&dir);
         api = api.with_stream_cache(dir.join("streams-v4.json")).with_auth_dir(dir.clone());
         if !env_cookie {
-            api = api.with_cookie_file(dir.join("cookie.txt"));
+            // Rotated cookies go back into the OS credential store.
+            api = api.with_cookie_sink(Arc::new(|header: &str| crate::config::save_cookie(Some(header))));
         }
     }
     let api = Arc::new(api);

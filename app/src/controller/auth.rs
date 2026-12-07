@@ -70,6 +70,14 @@ impl Controller {
         self.send(Request::SignOut, Pending::SignOut);
     }
 
+    /// After startup: warn in Settings when the cookie is in a plain file.
+    pub(super) fn show_cookie_storage_warning(&mut self) {
+        if self.signed_in && crate::secret_store::insecure_fallback() && !crate::config::cookie_from_env() {
+            self.with_app(|a| a.set_signin_status(INSECURE_COOKIE_NOTE.into()));
+            self.toast("Uyarı: güvenli kasa yok, oturum çerezi düz dosyada");
+        }
+    }
+
     pub(super) fn on_signed_in(&mut self, account: Option<UserAccount>, cookie: String) {
         crate::config::save_cookie(Some(&cookie));
         self.set_session_expired(false);
@@ -77,9 +85,14 @@ impl Controller {
         self.had_startup_cookie = false;
         self.user_playlists.clear();
         self.user_playlists_loaded = false;
+        let status = if crate::secret_store::insecure_fallback() {
+            INSECURE_COOKIE_NOTE
+        } else {
+            "Giriş yapıldı · oturum çerezi sistemin güvenli kasasında"
+        };
         self.with_app(|a| {
             a.set_signin_busy(false);
-            a.set_signin_status("Giriş yapıldı".into());
+            a.set_signin_status(status.into());
         });
         if let Some(acc) = account {
             let name = acc.name.clone();
@@ -169,3 +182,6 @@ fn friendly_signin_error(message: &str) -> String {
         format!("Giriş başarısız: {}", friendly_error(message))
     }
 }
+
+/// Shown when no OS credential store was usable for the session cookie.
+pub(super) const INSECURE_COOKIE_NOTE: &str = "Uyarı: sistemin güvenli kasasına (Credential Manager / Keychain / Secret Service) erişilemedi; oturum çerezi yalnızca senin okuyabileceğin düz bir dosyada (cookie.txt) duruyor.";

@@ -320,13 +320,16 @@ fn strip_cookie_prefix(line: &str) -> Option<&str> {
     }
 }
 
+/// Receives the rotated `Cookie` header to persist (rate-limited).
+pub type CookieSink = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
 pub(crate) struct Http {
     agent: ureq::Agent,
     pub(crate) cfg: Config,
     /// Signed-in cookie jar; swappable and rotatable at runtime.
     auth: RwLock<Option<CookieJar>>,
     visitor_data: Mutex<Option<String>>,
-    cookie_file: Option<PathBuf>,
+    cookie_sink: Option<CookieSink>,
     last_cookie_save: Mutex<Option<Instant>>,
 }
 
@@ -346,14 +349,24 @@ impl Http {
             cfg,
             auth,
             visitor_data: Mutex::new(None),
-            cookie_file: None,
+            cookie_sink: None,
             last_cookie_save: Mutex::new(None),
         })
     }
 
     /// Persist rotated cookies atomically to `path` (rate-limited to 30s).
-    pub(crate) fn with_cookie_file(mut self, path: PathBuf) -> Self {
-        self.cookie_file = Some(path);
+    pub(crate) fn with_cookie_file(self, path: PathBuf) -> Self {
+        self.with_cookie_sink(std::sync::Arc::new(move |header: &str| {
+            if let Err(e) = write_secret_atomic(&path, header.as_bytes()) {
+                log::warn!("failed to persist rotated cookies to {}: {e}", path.display());
+            }
+        }))
+    }
+
+    /// Hand rotated cookies to `sink` (rate-limited to 30s), e.g. to save
+    /// them in the OS credential store.
+    pub(crate) fn with_cookie_sink(mut self, sink: CookieSink) -> Self {
+        self.cookie_sink = Some(sink);
         self
     }
 
@@ -531,7 +544,7 @@ impl Http {
     }
 
     fn maybe_persist_cookies(&self, header: &str) {
-        let Some(path) = &self.cookie_file else {
+        let Some(sink) = &self.cookie_sink else {
             return;
         };
         let should_save = {
@@ -548,9 +561,7 @@ impl Http {
             }
         };
         if should_save {
-            if let Err(e) = write_secret_atomic(path, header.as_bytes()) {
-                log::warn!("failed to persist rotated cookies to {}: {e}", path.display());
-            }
+            sink(header);
         }
     }
 
