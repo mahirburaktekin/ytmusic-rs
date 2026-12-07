@@ -662,6 +662,12 @@ export component SettingsPopup inherits PopupWindow {
                                 }
 
                                 ToggleRow {
+                                    label: "Açılışta tam ekran başlat";
+                                    checked: App.start-maximized;
+                                    toggled => { App.toggle-start-maximized(); }
+                                }
+
+                                ToggleRow {
                                     label: "Kısıtlı Mod";
                                     checked: App.restricted-mode;
                                     toggled => { App.toggle-restricted-mode(); }

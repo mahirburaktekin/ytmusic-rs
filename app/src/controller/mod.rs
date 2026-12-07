@@ -497,6 +497,7 @@ impl Controller {
         let remember_session = self.prefs.remember_session;
         let restricted_mode = self.prefs.restricted_mode;
         let minimize_to_tray = self.prefs.minimize_to_tray;
+        let start_maximized = self.prefs.start_maximized;
         let audio_quality = self.prefs.audio_quality.clone();
         let crossfade_secs = self.prefs.crossfade_secs;
         let eq_enabled = self.prefs.eq_enabled;
@@ -520,6 +521,7 @@ impl Controller {
             a.set_remember_session(remember_session);
             a.set_restricted_mode(restricted_mode);
             a.set_minimize_to_tray(minimize_to_tray);
+            a.set_start_maximized(start_maximized);
             a.set_audio_quality(audio_quality.as_str().into());
             a.set_crossfade_secs(crossfade_secs as i32);
             a.set_eq_enabled(eq_enabled);
@@ -1017,6 +1019,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_toggle_remember_session(|| dispatch(|c| c.toggle_remember_session()));
     a.on_toggle_restricted_mode(|| dispatch(|c| c.toggle_restricted_mode()));
     a.on_toggle_minimize_to_tray(|| dispatch(|c| c.toggle_minimize_to_tray()));
+    a.on_toggle_start_maximized(|| dispatch(|c| c.toggle_start_maximized()));
     a.on_set_audio_quality(|q| dispatch(move |c| c.set_audio_quality(q.into())));
     a.on_set_crossfade(|s| dispatch(move |c| c.set_crossfade(s)));
     a.on_toggle_eq(|| dispatch(|c| c.toggle_eq()));

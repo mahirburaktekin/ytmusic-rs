@@ -138,6 +138,29 @@ pub fn install(ui: &AppWindow) {
     });
 }
 
+/// Open the window maximized on launch when the "Açılışta tam ekran" setting
+/// is on (default). Uses the same maximize state as the title-bar button and
+/// double click, so both still toggle back to a normal window.
+pub fn apply_startup_maximized(ui: &AppWindow) {
+    if !crate::config::load_prefs().start_maximized {
+        return;
+    }
+    // Before the native window exists this becomes a creation attribute.
+    ui.window().set_maximized(true);
+    ui.global::<App>().set_maximized(true);
+    // Re-apply once the event loop runs, in case the platform ignored it
+    // while the window was not shown yet.
+    let w = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {
+        if let Some(ui) = w.upgrade() {
+            if !ui.window().is_maximized() {
+                ui.window().set_maximized(true);
+            }
+            ui.global::<App>().set_maximized(ui.window().is_maximized());
+        }
+    });
+}
+
 /// Extract the native Win32 `HWND` on Windows (returns `None` on other platforms).
 pub fn window_hwnd(ui: &AppWindow) -> Option<*mut std::ffi::c_void> {
     #[cfg(target_os = "windows")]

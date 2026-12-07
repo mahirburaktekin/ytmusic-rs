@@ -41,6 +41,7 @@ pub fn run_ui(backend: Backend) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     ui.set_backdrop(backdrop::render());
     window::install(&ui);
+    window::apply_startup_maximized(&ui);
     thumbs::init(ui.window().scale_factor());
     controller::install(&ui, req_tx.clone(), player_tx.clone());
     let ui_weak = ui.as_weak();

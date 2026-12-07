@@ -85,6 +85,8 @@ pub struct Prefs {
     pub audio_quality: String,
     pub pause_search_history: bool,
     pub minimize_to_tray: bool,
+    /// Open the window maximized (full screen, taskbar stays visible) on launch.
+    pub start_maximized: bool,
     pub crossfade_secs: u8,
     pub eq_enabled: bool,
     pub eq_bands: Vec<f32>,
@@ -106,6 +108,7 @@ impl Default for Prefs {
             audio_quality: "high".to_owned(),
             pause_search_history: false,
             minimize_to_tray: false,
+            start_maximized: true,
             crossfade_secs: 0,
             eq_enabled: false,
             eq_bands: vec![0.0; 15],
@@ -325,6 +328,7 @@ mod tests {
         assert_eq!(prefs.audio_quality, "high");
         assert!(!prefs.pause_search_history);
         assert!(!prefs.minimize_to_tray);
+        assert!(prefs.start_maximized);
         assert_eq!(prefs.crossfade_secs, 0);
         assert!(!prefs.eq_enabled);
         assert_eq!(prefs.eq_bands, vec![0.0; 15]);
@@ -346,6 +350,7 @@ mod tests {
             audio_quality: "normal".to_owned(),
             pause_search_history: true,
             minimize_to_tray: true,
+            start_maximized: false,
             crossfade_secs: 5,
             eq_enabled: true,
             eq_bands: vec![
@@ -385,6 +390,7 @@ mod tests {
         assert_eq!(partial.audio_quality, "high");
         assert!(!partial.pause_search_history);
         assert!(!partial.minimize_to_tray);
+        assert!(partial.start_maximized, "older prefs.json without the field opens maximized");
         assert_eq!(partial.crossfade_secs, 0);
         assert!(!partial.eq_enabled);
         assert_eq!(partial.eq_bands, vec![0.0; 15]);

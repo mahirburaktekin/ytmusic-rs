@@ -17,6 +17,14 @@ impl Controller {
         self.apply_tint();
     }
 
+    /// Settings toggle: open the window maximized on the next launch.
+    pub(super) fn toggle_start_maximized(&mut self) {
+        self.prefs.start_maximized = !self.prefs.start_maximized;
+        let on = self.prefs.start_maximized;
+        self.save_prefs();
+        self.with_app(|a| a.set_start_maximized(on));
+    }
+
     /// Window ambient tint and dynamic signature accent colour derived from the
     /// current cover art.
     pub(super) fn apply_tint(&mut self) {

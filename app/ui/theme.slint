@@ -355,6 +355,7 @@ export global App {
     in property <bool> remember-session: true;
     in property <bool> restricted-mode: false;
     in property <bool> minimize-to-tray: false;
+    in property <bool> start-maximized: true;
     in property <string> audio-quality: "high";
     in property <int> crossfade-secs: 0;
     in property <bool> eq-enabled: false;
@@ -373,6 +374,7 @@ export global App {
     callback toggle-remember-session();
     callback toggle-restricted-mode();
     callback toggle-minimize-to-tray();
+    callback toggle-start-maximized();
     callback set-audio-quality(string);
     callback set-crossfade(int);
     callback toggle-eq();
