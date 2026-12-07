@@ -1,14 +1,14 @@
-//! Track context menu actions, offline downloads, stats for nerds & update links.
+//! Track context menu actions, stats for nerds & update links.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 use slint::{ModelRc, VecModel};
-use ytm_core::{LikeStatus, Request, StreamInfo, Track};
+use ytm_core::{LikeStatus, Request};
 
 use crate::MenuEntry;
 
-use super::{dispatch, Controller, MenuAction, Pending, Route, S_PAGE_TRACKS, S_QUEUE};
+use super::{Controller, MenuAction, Pending, Route, S_PAGE_TRACKS, S_QUEUE};
 
 // 24x24 SVG icon paths matching `Icons` in `ui/theme.slint`.
 const IC_PLAY: &str = "M7 4.5v15l13 -7.5z";
@@ -94,7 +94,11 @@ impl Controller {
                     MenuAction::RemoveFromPlaylist { index: idx.max(0) as usize, track: t.clone() },
                 ));
             }
-            items.push(("İndir", IC_DOWNLOAD, MenuAction::Download(t.clone())));
+            if self.offline.contains_key(&t.video_id) {
+                items.push(("İndirilenlerden sil", IC_TRASH, MenuAction::DeleteDownload(t.video_id.clone())));
+            } else {
+                items.push(("İndir", IC_DOWNLOAD, MenuAction::Download(t.clone())));
+            }
             items.push(("Bağlantıyı kopyala", IC_LINK, MenuAction::CopyLink(t.video_id.clone())));
         }
         if let Some(id) = t.artists.first().and_then(|a| a.id.clone()) {
@@ -124,7 +128,11 @@ impl Controller {
                 MenuAction::Dislike(t.clone()),
             ));
             items.push(("Çalma listesine ekle", IC_PLAYLIST, MenuAction::AddToPlaylist(t.clone())));
-            items.push(("İndir", IC_DOWNLOAD, MenuAction::Download(t.clone())));
+            if self.offline.contains_key(&t.video_id) {
+                items.push(("İndirilenlerden sil", IC_TRASH, MenuAction::DeleteDownload(t.video_id.clone())));
+            } else {
+                items.push(("İndir", IC_DOWNLOAD, MenuAction::Download(t.clone())));
+            }
             items.push(("Bağlantıyı kopyala", IC_LINK, MenuAction::CopyLink(t.video_id.clone())));
         }
         if let Some(id) = t.artists.first().and_then(|a| a.id.clone()) {
@@ -197,6 +205,7 @@ impl Controller {
                 self.toast("Listeden çıkarıldı");
             }
             MenuAction::Download(t) => self.start_download(t),
+            MenuAction::DeleteDownload(id) => self.delete_download(id),
             MenuAction::CopyLink(video_id) => {
                 let url = format!("https://music.youtube.com/watch?v={video_id}");
                 if copy_to_clipboard(&url) {
@@ -241,52 +250,6 @@ impl Controller {
             MenuAction::ShowStats => self.open_stats(),
             MenuAction::SleepTimer(mins) => self.set_sleep_timer(mins),
         }
-    }
-
-    pub(super) fn start_download(&mut self, t: Track) {
-        if t.video_id.starts_with("file://") {
-            return;
-        }
-        if let Some(info) = self.valid_stream(&t.video_id) {
-            self.kick_off_download(t, info);
-        } else {
-            let id = t.video_id.clone();
-            self.pending_download = Some(t);
-            self.toast("İndirme hazırlanıyor…");
-            self.request_stream(&id);
-        }
-    }
-
-    pub(super) fn kick_off_download(&mut self, t: Track, info: StreamInfo) {
-        let Some(dest_dir) = crate::local::downloads_dir(self.prefs.local_dir.as_deref()) else {
-            self.toast("İndirme klasörü bulunamadı");
-            return;
-        };
-        self.toast("İndiriliyor…");
-        crate::download_mgr::download_track(
-            t.title.clone(),
-            t.artist_line(),
-            info.url,
-            info.user_agent,
-            dest_dir,
-            move |res| {
-                let _ = slint::invoke_from_event_loop(move || {
-                    dispatch(move |c| match res {
-                        Ok(path) => {
-                            let name = path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| path.display().to_string());
-                            c.toast(&format!("İndirildi: {name}"));
-                            if matches!(c.route, Route::Local) {
-                                c.show_route();
-                            }
-                        }
-                        Err(e) => c.toast(&format!("İndirme başarısız: {e}")),
-                    });
-                });
-            },
-        );
     }
 
     pub(super) fn refresh_stats(&self) {
@@ -393,7 +356,7 @@ impl Controller {
     }
 }
 
-fn open_external_url(url: &str) -> bool {
+pub(super) fn open_external_url(url: &str) -> bool {
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")

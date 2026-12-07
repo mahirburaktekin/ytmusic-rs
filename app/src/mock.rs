@@ -45,7 +45,10 @@ fn latency(r: &Request) -> Duration {
         Request::SearchSuggestions { .. } => 30,
         Request::CancelSignIn => 10,
         Request::SignInGoogle => 250,
-        Request::Stream { .. } | Request::StreamNow { .. } | Request::StreamRefresh { .. } => 120,
+        Request::Stream { .. }
+        | Request::StreamNow { .. }
+        | Request::StreamRefresh { .. }
+        | Request::DownloadStream { .. } => 120,
         Request::Rate { .. } => 40,
         _ => 90,
     })
@@ -934,7 +937,8 @@ impl Catalog {
             Request::SetQuality(_) => Response::Done { created_id: None },
             Request::Stream { video_id }
             | Request::StreamNow { video_id }
-            | Request::StreamRefresh { video_id } => {
+            | Request::StreamRefresh { video_id }
+            | Request::DownloadStream { video_id } => {
                 let secs = self
                     .songs
                     .iter()

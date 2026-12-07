@@ -301,6 +301,9 @@ impl Controller {
 
         if id.starts_with("file://") {
             self.load_local(&id);
+        } else if let Some(file) = self.offline_file(&id) {
+            // Downloaded: play from disk (works offline, no data used).
+            self.load_local(&file);
         } else if let Some(info) = self.valid_stream(&id) {
             self.load(&id, info);
         } else {
@@ -384,7 +387,7 @@ impl Controller {
             return;
         }
         for track in self.upcoming_tracks(2) {
-            if track.video_id.starts_with("file://") {
+            if track.video_id.starts_with("file://") || self.offline.contains_key(&track.video_id) {
                 continue;
             }
             if let Some(info) = self.valid_stream(&track.video_id) {
@@ -446,11 +449,6 @@ impl Controller {
             let keep: HashSet<String> = self.queue.tracks().map(|t| t.video_id.clone()).collect();
             self.streams.retain(|k, _| keep.contains(k));
         }
-        if self.pending_download.as_ref().is_some_and(|t| t.video_id == video_id) {
-            if let Some(t) = self.pending_download.take() {
-                self.kick_off_download(t, info.clone());
-            }
-        }
         if self.current_id() == Some(video_id.as_str()) {
             self.refresh_stats();
         }
@@ -470,11 +468,6 @@ impl Controller {
 
     pub(super) fn on_stream_error(&mut self, video_id: String, message: &str) {
         self.stream_inflight.remove(&video_id);
-        if self.pending_download.as_ref().is_some_and(|t| t.video_id == video_id) {
-            self.pending_download = None;
-            let err = friendly_error(message);
-            self.toast(&format!("İndirme başarısız: {err}"));
-        }
         if self.want_play.as_deref() == Some(video_id.as_str())
             && !self.stream_urgent.contains(&video_id)
         {
@@ -653,6 +646,8 @@ impl Controller {
             if let Some(id) = self.current_id().map(str::to_string) {
                 if id.starts_with("file://") {
                     self.load_local(&id);
+                } else if let Some(file) = self.offline_file(&id) {
+                    self.load_local(&file);
                 } else if let Some(info) = self.valid_stream(&id) {
                     self.load(&id, info);
                 } else {
@@ -1074,7 +1069,10 @@ impl Controller {
             return;
         }
         if let Some(t) = self.track_at(src, idx) {
-            if !t.video_id.starts_with("file://") && self.valid_stream(&t.video_id).is_none() {
+            if !t.video_id.starts_with("file://")
+                && !self.offline.contains_key(&t.video_id)
+                && self.valid_stream(&t.video_id).is_none()
+            {
                 self.request_stream(&t.video_id);
             }
         }

@@ -26,6 +26,42 @@ pub fn format_for_quality(q: StreamQuality) -> &'static str {
     }
 }
 
+/// Bitrate at or above which a format counts as the 256 kbps Premium tier.
+const PREMIUM_MIN_BITRATE: u32 = 200_000;
+/// yt-dlp selector for the Premium AAC format only.
+const PREMIUM_FORMAT: &str = "bestaudio[abr>=200][ext=m4a][protocol^=http][protocol!=m3u8_native][protocol!=m3u8]";
+
+/// Turn a raw `Cookie` header (`a=1; b=2`) into a Netscape cookies.txt for
+/// yt-dlp. Input that already is a Netscape jar is passed through.
+pub(crate) fn netscape_cookies(cookie: &str) -> String {
+    if cookie.contains('\t') {
+        return cookie.to_string();
+    }
+    let expires = crate::client::unix_now() + 3600;
+    let mut out = String::from("# Netscape HTTP Cookie File\n");
+    for part in cookie.trim().trim_start_matches("Cookie:").split(';') {
+        let Some((k, v)) = part.split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        if k.is_empty() {
+            continue;
+        }
+        let secure = if k.starts_with("__Secure-") || k.starts_with("__Host-") { "TRUE" } else { "FALSE" };
+        out.push_str(&format!(".youtube.com\tTRUE\t/\t{secure}\t{expires}\t{k}\t{v}\n"));
+    }
+    out
+}
+
+fn validate_video_id(video_id: &str) -> Result<(), ApiError> {
+    if video_id.is_empty()
+        || !video_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(ApiError::InvalidArgument(format!("bad video id {video_id:?}")));
+    }
+    Ok(())
+}
+
 /// Urls are dropped from the cache this many seconds before they expire.
 const EXPIRY_MARGIN: u64 = 120;
 /// `--extractor-args` for every yt-dlp run (CLI and warm worker alike).
@@ -612,15 +648,7 @@ impl StreamResolver {
         direct: Option<DirectResolve<'_>>,
         lane: Lane,
     ) -> Result<StreamInfo, ApiError> {
-        if video_id.is_empty()
-            || !video_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return Err(ApiError::InvalidArgument(format!(
-                "bad video id {video_id:?}"
-            )));
-        }
+        validate_video_id(video_id)?;
         if let Some(s) = self.cached(video_id) {
             return Ok(s);
         }
@@ -648,6 +676,81 @@ impl StreamResolver {
                 }
             }
         }
+        let info = self.run_yt_dlp(video_id, format_for_quality(crate::player::current_quality()), &[])?;
+        self.store(video_id, &info);
+        Ok(info)
+    }
+
+    /// Download path: best format, never served from or stored in the
+    /// playback cache (that one follows the playback quality setting).
+    ///
+    /// Anonymous clients top out at 128 kbps AAC (`itag 140`); the 256 kbps
+    /// Premium format (`itag 141`) is only offered to a signed-in Premium
+    /// account, so with a `cookie` yt-dlp is asked for it as well and the
+    /// higher bitrate wins.
+    pub(crate) fn resolve_best(
+        &self,
+        video_id: &str,
+        direct: &dyn Fn(&str) -> Result<StreamInfo, ApiError>,
+        cookie: Option<&str>,
+    ) -> Result<StreamInfo, ApiError> {
+        validate_video_id(video_id)?;
+        let direct_res = direct(video_id);
+        if let Err(e) = &direct_res {
+            log::warn!("direct best-quality resolve failed for {video_id}: {e}");
+        }
+        if let Ok(info) = &direct_res {
+            if info.bitrate >= PREMIUM_MIN_BITRATE {
+                return direct_res;
+            }
+        }
+        if let Some(cookie) = cookie.filter(|c| !c.trim().is_empty()) {
+            match self.run_yt_dlp_with_cookie(video_id, cookie) {
+                Ok(info) => {
+                    let better = direct_res
+                        .as_ref()
+                        .map_or(true, |d| info.bitrate > d.bitrate);
+                    if better {
+                        log::info!("download of {video_id}: premium format at {} bps", info.bitrate);
+                        return Ok(info);
+                    }
+                }
+                Err(e) => log::info!("no premium format for {video_id}: {e}"),
+            }
+        }
+        match direct_res {
+            Ok(info) => Ok(info),
+            Err(_) => self.run_yt_dlp(video_id, FORMAT, &[]),
+        }
+    }
+
+    /// yt-dlp with the signed-in cookies, asking only for >= 200 kbps AAC.
+    /// The cookie file exists only for the duration of the call.
+    fn run_yt_dlp_with_cookie(&self, video_id: &str, cookie: &str) -> Result<StreamInfo, ApiError> {
+        let dir = self
+            .disk
+            .as_ref()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(std::env::temp_dir);
+        let path = dir.join(format!("dl-cookies-{}-{video_id}.txt", std::process::id()));
+        std::fs::write(&path, netscape_cookies(cookie))
+            .map_err(|e| ApiError::YtDlp(format!("cookie file: {e}")))?;
+        let res = self.run_yt_dlp(
+            video_id,
+            PREMIUM_FORMAT,
+            &["--cookies".as_ref(), path.as_os_str()],
+        );
+        let _ = std::fs::remove_file(&path);
+        res
+    }
+
+    /// One `yt-dlp -J` subprocess run with the given format selector.
+    fn run_yt_dlp(
+        &self,
+        video_id: &str,
+        format: &str,
+        extra: &[&std::ffi::OsStr],
+    ) -> Result<StreamInfo, ApiError> {
         let exe = find_yt_dlp(self.configured.as_deref()).ok_or(ApiError::YtDlpMissing)?;
         // www is about twice as fast as music.youtube.com for yt-dlp (no
         // extra music page and clients) and offers the same audio formats.
@@ -673,8 +776,9 @@ impl StreamResolver {
             "10",
             "-J",
             "-f",
-            format_for_quality(crate::player::current_quality()),
+            format,
         ]);
+        cmd.args(extra);
         if let Some(cache_dir) = self.disk.as_ref().and_then(|p| p.parent()) {
             cmd.arg("--cache-dir").arg(cache_dir.join("yt-dlp-cache"));
         }
@@ -696,7 +800,6 @@ impl StreamResolver {
             "yt-dlp resolved {video_id} in {:.1}s",
             t0.elapsed().as_secs_f32()
         );
-        self.store(video_id, &info);
         Ok(info)
     }
 
@@ -907,6 +1010,18 @@ mod tests {
         assert!(r3.cached("a").is_none());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn netscape_cookie_conversion() {
+        let n = netscape_cookies("Cookie: SID=a; __Secure-3PSID=b; bad");
+        let lines: Vec<&str> = n.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].ends_with("\tSID\ta"));
+        assert!(lines[1].starts_with(".youtube.com\tTRUE\t/\tFALSE\t"));
+        assert!(lines[2].contains("\tTRUE\t") && lines[2].ends_with("__Secure-3PSID\tb"));
+        let jar = "# Netscape\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tx\n";
+        assert_eq!(netscape_cookies(jar), jar);
     }
 
     #[test]

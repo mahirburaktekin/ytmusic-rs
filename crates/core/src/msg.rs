@@ -71,6 +71,9 @@ pub enum Request {
     StreamNow { video_id: String },
     /// Evict any cached url for `video_id` and resolve a fresh one.
     StreamRefresh { video_id: String },
+    /// Resolve the best available audio format for an offline download,
+    /// regardless of the playback quality setting (never cached).
+    DownloadStream { video_id: String },
     /// Select the preferred audio stream quality and clear cached stream urls.
     SetQuality(StreamQuality),
 }

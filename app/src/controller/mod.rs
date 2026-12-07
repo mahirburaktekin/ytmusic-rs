@@ -6,6 +6,7 @@
 //! It never blocks: all I/O happens behind the channels.
 
 mod auth;
+mod downloads;
 mod menu;
 mod nav;
 mod now_playing;
@@ -135,6 +136,8 @@ pub(super) enum Route {
     Moods,
     Items { title: String, items: Vec<ShelfItem> },
     Local,
+    /// Downloaded songs (the offline library).
+    Downloads,
     Stats,
 }
 
@@ -168,6 +171,8 @@ pub(super) enum Pending {
     Stream(String),
     /// Priority stream request for the track the user is waiting on.
     StreamNow(String),
+    /// Best-quality stream for an offline download of this track.
+    Download(Track),
     Watch(Watch),
     Lyrics(String),
     Related(String),
@@ -196,6 +201,7 @@ pub(super) enum MenuAction {
     AddToPlaylist(Track),
     RemoveFromPlaylist { index: usize, track: Track },
     Download(Track),
+    DeleteDownload(String),
     CopyLink(String),
     GoArtist(String),
     GoAlbum(String),
@@ -293,7 +299,11 @@ pub struct Controller {
     /// Ids with a priority (`StreamNow` / `StreamRefresh`) request in flight.
     pub(super) stream_urgent: HashSet<String>,
     pub(super) want_play: Option<String>,
-    pub(super) pending_download: Option<Track>,
+    /// Downloaded files by video id: those tracks play from disk.
+    pub(super) offline: HashMap<String, std::path::PathBuf>,
+    pub(super) downloads_scanned: bool,
+    pub(super) downloads_inflight: HashSet<String>,
+    pub(super) offline_notice_shown: bool,
     pub(super) preloaded: HashSet<String>,
     pub(super) active_load_id: u64,
     pub(super) engine_load_id: u64,
@@ -393,7 +403,10 @@ impl Controller {
             stream_inflight: HashSet::new(),
             stream_urgent: HashSet::new(),
             want_play: None,
-            pending_download: None,
+            offline: HashMap::new(),
+            downloads_scanned: false,
+            downloads_inflight: HashSet::new(),
+            offline_notice_shown: false,
             preloaded: HashSet::new(),
             active_load_id: 0,
             engine_load_id: 0,
@@ -574,6 +587,8 @@ impl Controller {
                 self.restore_session(session);
             }
         }
+        self.sync_download_dir_ui();
+        self.rescan_downloads();
         self.send(Request::Home { continuation: None }, Pending::Home);
         self.send(Request::History, Pending::HomeRecent);
         self.send(Request::Account, Pending::Account);
@@ -677,6 +692,15 @@ impl Controller {
             }
             match pending {
                 Pending::Stream(v) => self.on_stream_error(v, message),
+                Pending::Download(t) => self.on_download_stream_error(t, message),
+                Pending::Home => {
+                    self.with_app(|a| a.set_loading(false));
+                    if is_network_error(message) {
+                        self.on_offline_start();
+                    } else {
+                        self.toast(&friendly_error(message));
+                    }
+                }
                 Pending::StreamNow(v) => {
                     self.stream_urgent.remove(&v);
                     self.on_stream_error(v, message);
@@ -770,6 +794,7 @@ impl Controller {
         }
         match (pending, resp) {
             (Pending::Home, Response::Home(feed)) => self.apply_home(feed, true),
+            (Pending::Download(t), Response::Stream { info, .. }) => self.kick_off_download(t, info),
             (Pending::HomeMore, Response::Home(feed)) => self.apply_home_more(feed),
             (Pending::View(g), Response::Home(feed)) if g == self.gen => self.apply_home(feed, false),
             (Pending::BannerDetails, Response::Playlist(p)) => self.apply_banner_details(p),
@@ -913,6 +938,21 @@ pub(super) fn is_session_expired(message: &str) -> bool {
 }
 
 /// Translate common backend / `ApiError` messages cleanly into Turkish.
+/// The request failed because there is no (working) internet connection.
+pub(super) fn is_network_error(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("network error")
+        || m.contains("timed out")
+        || m.contains("timeout")
+        || m.contains("dns")
+        || m.contains("connection refused")
+        || m.contains("connection reset")
+        || m.contains("failed to lookup")
+        || m.contains("no such host")
+        || m.contains("network is unreachable")
+        || m.contains("io error")
+}
+
 pub(super) fn friendly_error(message: &str) -> String {
     let m = message.to_lowercase();
     if is_not_authenticated(message) {
@@ -1066,6 +1106,9 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_set_sleep_timer(|m| dispatch(move |c| c.set_sleep_timer(m)));
     a.on_toggle_pause_search_history(|| dispatch(|c| c.toggle_pause_search_history()));
     a.on_clear_stream_cache(|| dispatch(|c| c.clear_stream_cache()));
+    a.on_pick_download_dir(|| dispatch(|c| c.pick_download_dir()));
+    a.on_reset_download_dir(|| dispatch(|c| c.set_download_dir(None)));
+    a.on_open_download_dir(|| dispatch(|c| c.open_download_dir()));
     a.on_open_update_url(|| dispatch(|c| c.open_update_url()));
     a.on_copy_update_url(|| dispatch(|c| c.copy_update_url()));
     a.on_refresh_logs(|| dispatch(|c| c.refresh_logs()));

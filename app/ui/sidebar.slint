@@ -272,6 +272,13 @@ export component Sidebar inherits Rectangle {
                 }
 
                 SideItem {
+                    text: "İndirilenler";
+                    icon: Icons.download;
+                    active: !root.viewing-playlist && App.nav == 10;
+                    clicked => { App.navigate(10); }
+                }
+
+                SideItem {
                     text: "İstatistikler";
                     icon: Icons.chart;
                     active: !root.viewing-playlist && App.nav == 9;

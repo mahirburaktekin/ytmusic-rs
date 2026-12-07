@@ -22,6 +22,7 @@ impl Controller {
             Route::Library(Lib::Liked) => (6, "Müziğim"),
             Route::Library(Lib::Playlists) => (7, "Müziğim"),
             Route::Local => (8, "Müziğim"),
+            Route::Downloads => (10, "Müziğim"),
             Route::Stats => (9, "Müziğim"),
             _ => (-1, ""),
         }
@@ -207,6 +208,7 @@ impl Controller {
                 }
                 self.set_label("Yerel dosyalar");
             }
+            Route::Downloads => self.show_downloads(),
             Route::Stats => {
                 if self.stats_tab == 0 && self.signed_in {
                     if !self.yt_stats_loaded {
@@ -248,6 +250,7 @@ impl Controller {
             7 => Route::Library(Lib::Playlists),
             8 => Route::Local,
             9 => Route::Stats,
+            10 => Route::Downloads,
             _ => Route::Local,
         };
         // sidebar entries start a fresh trail

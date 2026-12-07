@@ -40,6 +40,8 @@ slint = { version = "1.19", default-features = false, features = [
 ] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Tags + cover art of downloaded files.
+lofty = "0.26"
 
 [build-dependencies]
 slint-build = "1.19"
@@ -48,3 +50,5 @@ slint-build = "1.19"
 souvlaki = "0.8"
 tray-icon = "0.21"
 raw-window-handle = "0.6"
+# Native folder picker (download location).
+rfd = { version = "0.18", default-features = false }

@@ -191,7 +191,10 @@ fn fetch_decode(
     px: u32,
 ) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
     let cache_path = disk_dir.map(|d| d.join(format!("{:016x}.img", fnv1a_64(url, px))));
-    let bytes = if let Some(ref p) = cache_path {
+    let bytes = if let Some(path) = url.strip_prefix(crate::local::COVER_SCHEME) {
+        // Embedded cover of a downloaded file (works offline).
+        crate::tags::cover(std::path::Path::new(path)).ok_or("no embedded cover")?
+    } else if let Some(ref p) = cache_path {
         if let Ok(b) = std::fs::read(p) {
             touch(p);
             b

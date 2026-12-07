@@ -232,6 +232,7 @@ fn resolve_with_clients(
     start: usize,
     always_probe: bool,
     budget: Duration,
+    quality: StreamQuality,
 ) -> Result<StreamInfo, ApiError> {
     let mut last = ApiError::Parse("no player client tried".into());
     let started = std::time::Instant::now();
@@ -243,7 +244,7 @@ fn resolve_with_clients(
         let t0 = std::time::Instant::now();
         // Never pass WEB_REMIX visitorData into mobile/VR /player requests.
         let body = request_body(c, video_id, &http.cfg.language, &http.cfg.region, None);
-        let res = post_player(&body, c).and_then(|v| parse_player_response(&v));
+        let res = post_player(&body, c).and_then(|v| parse_player_response_with_quality(&v, quality));
         match res {
             Ok(mut info) => {
                 if (always_probe || needs_fast_probe(c.name))
@@ -417,9 +418,9 @@ pub(crate) fn resolve_direct(http: &Http, video_id: &str, lane: Lane) -> Result<
         DirectPlan::Skip => Err(ApiError::Parse(
             "direct clients rejected on this network".into(),
         )),
-        DirectPlan::Fast => resolve_with_clients(http, video_id, start, false, DIRECT_BUDGET),
+        DirectPlan::Fast => resolve_with_clients(http, video_id, start, false, DIRECT_BUDGET, current_quality()),
         DirectPlan::Verify(budget) => {
-            match resolve_with_clients(http, video_id, start, true, budget) {
+            match resolve_with_clients(http, video_id, start, true, budget, current_quality()) {
                 Ok(info) => {
                     GATE.verified();
                     Ok(info)
@@ -443,7 +444,7 @@ pub(crate) fn resolve_direct_verified(http: &Http, video_id: &str) -> Result<Str
         ));
     }
     let start = PREFERRED_CLIENT.load(Ordering::Relaxed).wrapping_add(1);
-    match resolve_with_clients(http, video_id, start, true, DIRECT_BUDGET) {
+    match resolve_with_clients(http, video_id, start, true, DIRECT_BUDGET, current_quality()) {
         Ok(info) => {
             GATE.verified();
             Ok(info)
@@ -453,6 +454,19 @@ pub(crate) fn resolve_direct_verified(http: &Http, video_id: &str) -> Result<Str
             Err(e)
         }
     }
+}
+
+/// Download path: highest quality tier regardless of the playback setting,
+/// every candidate verified with a probe (a download must not 403 halfway).
+/// Skipped while the direct path is known to be rejected on this network.
+pub(crate) fn resolve_direct_best(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
+    if unix_now() < GATE.blocked_until.load(Ordering::Relaxed) {
+        return Err(ApiError::Parse(
+            "direct clients rejected on this network".into(),
+        ));
+    }
+    let start = PREFERRED_CLIENT.load(Ordering::Relaxed);
+    resolve_with_clients(http, video_id, start, true, DIRECT_BUDGET, StreamQuality::High)
 }
 
 fn is_default_audio_track(fmt: &Value) -> bool {
