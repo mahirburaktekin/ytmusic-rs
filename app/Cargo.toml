@@ -42,6 +42,13 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Tags + cover art of downloaded files.
 lofty = "0.26"
+# Signed-in cookie: encrypted on disk, key in the OS credential store
+# (Windows Credential Manager, macOS Keychain, Linux Secret Service via zbus).
+keyring = "4"
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+# SponsorBlock: privacy-preserving hash-prefix lookup.
+sha2 = "0.10"
 
 [build-dependencies]
 slint-build = "1.19"

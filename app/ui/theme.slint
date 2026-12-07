@@ -135,6 +135,13 @@ export struct StatRow {
     ratio: float,
 }
 
+/// A SponsorBlock category chip in Settings.
+export struct SbCategory {
+    code: string,
+    label: string,
+    on: bool,
+}
+
 export struct CommentItem {
     author: string,
     text: string,
@@ -257,6 +264,11 @@ export global App {
     in property <string> lyrics-tr-status;
     in property <bool> lyrics-translate: false;
     in property <string> translate-lang: "tr";
+    // SponsorBlock: skip non-music / sponsor segments.
+    in property <bool> sponsorblock: true;
+    // Category chips, split in two rows.
+    in property <[SbCategory]> sb-categories;
+    in property <[SbCategory]> sb-categories-2;
     in property <[Card]> related;
     in property <string> related-note;
     in property <[CommentItem]> comments;
@@ -346,6 +358,8 @@ export global App {
     callback ensure-lyrics();
     callback toggle-lyrics-translate();
     callback set-translate-lang(string);
+    callback toggle-sponsorblock();
+    callback toggle-sb-category(string);
 
     // ---- window, theme, account, settings
     in property <color> tint: #24221E;

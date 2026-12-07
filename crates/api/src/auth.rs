@@ -59,9 +59,11 @@ pub fn cookie_from_browser_in(
     };
     let seq = NEXT_JAR_ID.fetch_add(1, Ordering::Relaxed);
     let jar = base_dir.join(format!("ytmusic-rs-cookies-{}-{seq}.txt", std::process::id()));
+    // Deleted on every path (also on panic) by the guard's Drop.
+    let jar = TempSecretFile::reserve(jar);
     let out = hidden_command(&exe)
         .args(["--cookies-from-browser", browser, "--cookies"])
-        .arg(&jar)
+        .arg(jar.path())
         .args([
             "--skip-download",
             "--no-warnings",
@@ -72,8 +74,8 @@ pub fn cookie_from_browser_in(
         ])
         .arg("https://music.youtube.com/watch?v=jNQXAC9IVRw")
         .output();
-    let text = std::fs::read_to_string(&jar).unwrap_or_default();
-    let _ = std::fs::remove_file(&jar);
+    let text = std::fs::read_to_string(jar.path()).unwrap_or_default();
+    drop(jar);
     let out = out.map_err(|e| ApiError::YtDlp(e.to_string()))?;
     let header = netscape_to_header(&text);
     if sapisid_from_cookie(&header).is_some() {
@@ -83,6 +85,65 @@ pub fn cookie_from_browser_in(
     let hint = extract_yt_dlp_error(&err)
         .unwrap_or_else(|| format!("{browser} içinde music.youtube.com oturumu bulunamadı"));
     Err(ApiError::YtDlp(hint))
+}
+
+/// A temporary file holding cookies for one yt-dlp run. Created private to
+/// the user (0600 on Unix) and overwritten + deleted when dropped.
+pub(crate) struct TempSecretFile(std::path::PathBuf);
+
+impl TempSecretFile {
+    /// A path yt-dlp itself will create / fill; removed on drop.
+    pub(crate) fn reserve(path: std::path::PathBuf) -> Self {
+        let _ = std::fs::remove_file(&path);
+        Self(path)
+    }
+
+    /// Write `data` to `path` with owner-only permissions.
+    pub(crate) fn create(path: std::path::PathBuf, data: &[u8]) -> std::io::Result<Self> {
+        use std::io::Write;
+        let guard = Self::reserve(path);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&guard.0)?;
+        f.write_all(data)?;
+        Ok(guard)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempSecretFile {
+    fn drop(&mut self) {
+        if let Ok(meta) = std::fs::metadata(&self.0) {
+            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&self.0) {
+                use std::io::Write;
+                let _ = f.write_all(&vec![0u8; meta.len().min(1 << 20) as usize]);
+            }
+        }
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Delete cookie jars a crashed run may have left in `dir`
+/// (`ytmusic-rs-cookies-*.txt`, `dl-cookies-*.txt`).
+pub fn sweep_stale_cookie_files(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if (name.starts_with("ytmusic-rs-cookies-") || name.starts_with("dl-cookies-"))
+            && name.ends_with(".txt")
+        {
+            drop(TempSecretFile(e.path()));
+        }
+    }
 }
 
 fn extract_yt_dlp_error(stderr: &str) -> Option<String> {

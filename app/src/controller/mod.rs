@@ -13,6 +13,7 @@ mod now_playing;
 mod pages;
 mod playback;
 mod search;
+mod sponsor;
 mod theme;
 
 use std::cell::RefCell;
@@ -310,6 +311,8 @@ pub struct Controller {
     pub(super) consecutive_failures: u32,
     pub(super) retried_stream: HashSet<String>,
     pub(super) preloaded_current_next: bool,
+    /// SponsorBlock segments of the current track (video id, segments).
+    pub(super) sponsor_segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     pub(super) radio_inflight: bool,
     pub(super) advance_after_extend: bool,
     pub(super) autoplay: bool,
@@ -413,6 +416,7 @@ impl Controller {
             consecutive_failures: 0,
             retried_stream: HashSet::new(),
             preloaded_current_next: false,
+            sponsor_segments: None,
             radio_inflight: false,
             advance_after_extend: false,
             autoplay,
@@ -528,6 +532,8 @@ impl Controller {
         let pause_search_history = self.prefs.pause_search_history;
         let lyrics_translate = self.prefs.lyrics_translate;
         let translate_lang = crate::translate::normalize_target(&self.prefs.translate_lang);
+        let sponsorblock = self.prefs.sponsorblock;
+        let (sb_categories, sb_categories_2) = self.sb_categories_model();
         let shuffle = self.queue.is_shuffled();
         let repeat = match self.queue.repeat {
             RepeatMode::Off => 0,
@@ -554,6 +560,9 @@ impl Controller {
             a.set_pause_search_history(pause_search_history);
             a.set_lyrics_translate(lyrics_translate);
             a.set_translate_lang(translate_lang.into());
+            a.set_sponsorblock(sponsorblock);
+            a.set_sb_categories(sb_categories);
+            a.set_sb_categories_2(sb_categories_2);
             a.set_shuffle(shuffle);
             a.set_repeat(repeat);
             a.set_charts_country(charts_country.into());
@@ -596,6 +605,7 @@ impl Controller {
         if self.signed_in {
             self.fetch_sidebar_playlists();
         }
+        self.show_cookie_storage_warning();
         self.show_route();
     }
 
@@ -1091,6 +1101,8 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_ensure_lyrics(|| dispatch(|c| c.np_tab_needs()));
     a.on_toggle_lyrics_translate(|| dispatch(|c| c.toggle_lyrics_translate()));
     a.on_set_translate_lang(|l| dispatch(move |c| c.set_translate_lang(l.into())));
+    a.on_toggle_sponsorblock(|| dispatch(|c| c.toggle_sponsorblock()));
+    a.on_toggle_sb_category(|code| dispatch(move |c| c.toggle_sb_category(code.into())));
     a.on_toggle_night(|| dispatch(|c| c.toggle_night()));
     a.on_toggle_autoplay(|| dispatch(|c| c.toggle_autoplay()));
     a.on_toggle_loudness_norm(|| dispatch(|c| c.toggle_loudness_norm()));

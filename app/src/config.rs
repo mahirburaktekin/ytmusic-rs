@@ -101,6 +101,10 @@ pub struct Prefs {
     pub lyrics_translate: bool,
     /// Target language code for lyric translations ("tr", "en", ...).
     pub translate_lang: String,
+    /// Skip SponsorBlock segments (non-music parts, sponsors...).
+    pub sponsorblock: bool,
+    /// SponsorBlock categories to skip (API codes).
+    pub sponsorblock_categories: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -128,6 +132,8 @@ impl Default for Prefs {
             local_dir: None,
             lyrics_translate: false,
             translate_lang: "tr".to_owned(),
+            sponsorblock: true,
+            sponsorblock_categories: crate::sponsorblock::default_categories(),
         }
     }
 }
@@ -191,11 +197,15 @@ pub fn load_cookie() -> Option<String> {
         .ok()
         .map(|c| c.trim().to_owned())
         .filter(|c| !c.is_empty())
-        .or_else(|| read("cookie.txt"))
+        .or_else(|| crate::secret_store::global()?.load())
 }
 
+/// Save (`Some`) or forget (`None`) the signed-in cookie: encrypted, with
+/// the key in the OS credential store (see [`crate::secret_store`]).
 pub fn save_cookie(cookie: Option<&str>) {
-    write("cookie.txt", cookie);
+    if let Some(store) = crate::secret_store::global() {
+        store.save(cookie);
+    }
 }
 
 pub fn load_night() -> bool {
@@ -379,6 +389,8 @@ mod tests {
             local_dir: Some("/music/offline".to_owned()),
             lyrics_translate: true,
             translate_lang: "en".to_owned(),
+            sponsorblock: false,
+            sponsorblock_categories: vec!["intro".to_owned()],
         };
         let json = serde_json::to_string_pretty(&prefs).expect("serialize Prefs");
         let back: Prefs = serde_json::from_str(&json).expect("deserialize Prefs");

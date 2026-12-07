@@ -79,6 +79,13 @@ impl YtMusic {
         self
     }
 
+    /// Hand rotated session cookies to `sink` (at most every 30 s) instead
+    /// of a plain file, e.g. to keep them in the OS credential store.
+    pub fn with_cookie_sink(mut self, sink: crate::CookieSink) -> Self {
+        self.http = self.http.with_cookie_sink(sink);
+        self
+    }
+
     /// Directory for temporary auth profiles / browser cookie jars.
     pub fn with_auth_dir(mut self, dir: PathBuf) -> Self {
         self.auth_dir = Some(dir);
