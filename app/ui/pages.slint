@@ -499,6 +499,7 @@ export component TrackListView inherits Rectangle {
 /// Albums / artists / playlists / moods as a wrapping grid.
 export component GridView inherits Rectangle {
     property <bool> creating-playlist: false;
+    property <int> new-privacy: 0;
     property <bool> is-loading-empty: App.loading && App.grid.length == 0;
 
     if root.is-loading-empty: LoadingSkeleton {
@@ -526,43 +527,62 @@ export component GridView inherits Rectangle {
                     icon: Icons.plus;
                     primary: true;
                     clicked => {
+                        root.new-privacy = 0;
                         root.creating-playlist = true;
                     }
                 }
             }
         }
 
-        if App.show-create-playlist && root.creating-playlist: HorizontalLayout {
-            spacing: 10px;
-            new-title := LineEdit {
-                placeholder-text: "Çalma listesi adı…";
-                horizontal-stretch: 1;
-                accepted => {
-                    if self.text != "" {
-                        App.create-playlist(self.text);
-                        self.text = "";
-                        root.creating-playlist = false;
+        if App.show-create-playlist && root.creating-playlist: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                new-title := LineEdit {
+                    placeholder-text: "Çalma listesi adı…";
+                    horizontal-stretch: 1;
+                    accepted => {
+                        if self.text != "" {
+                            App.create-playlist(self.text, root.new-privacy);
+                            self.text = "";
+                            root.new-privacy = 0;
+                            root.creating-playlist = false;
+                        }
                     }
                 }
-            }
 
-            PillButton {
-                text: "Oluştur";
-                primary: true;
-                clicked => {
-                    if new-title.text != "" {
-                        App.create-playlist(new-title.text);
+                PillButton {
+                    text: "Oluştur";
+                    primary: true;
+                    clicked => {
+                        if new-title.text != "" {
+                            App.create-playlist(new-title.text, root.new-privacy);
+                            new-title.text = "";
+                            root.new-privacy = 0;
+                            root.creating-playlist = false;
+                        }
+                    }
+                }
+
+                PillButton {
+                    text: "İptal";
+                    clicked => {
                         new-title.text = "";
+                        root.new-privacy = 0;
                         root.creating-playlist = false;
                     }
                 }
             }
 
-            PillButton {
-                text: "İptal";
-                clicked => {
-                    new-title.text = "";
-                    root.creating-playlist = false;
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for label[i] in ["Gizli", "Liste dışı", "Herkese açık"]: Chip {
+                    text: label;
+                    active: root.new-privacy == i;
+                    clicked => {
+                        root.new-privacy = i;
+                    }
                 }
             }
         }

@@ -14,8 +14,14 @@ use crate::error::ApiError;
 pub const ORIGIN: &str = "https://music.youtube.com";
 /// Base url of the InnerTube API.
 pub const API_BASE: &str = "https://music.youtube.com/youtubei/v1/";
+/// Web origin of main YouTube (used for comments).
+pub const WEB_ORIGIN: &str = "https://www.youtube.com";
+/// Base url of the main YouTube InnerTube API.
+pub const WEB_API_BASE: &str = "https://www.youtube.com/youtubei/v1/";
 /// `WEB_REMIX` client version sent in the request context.
 pub const CLIENT_VERSION: &str = "1.20251201.01.00";
+/// `WEB` client version sent for main YouTube endpoints (e.g. comments).
+pub const WEB_CLIENT_VERSION: &str = "2.20251201.01.00";
 /// Android client used only for time-synced lyrics.
 pub const ANDROID_CLIENT_VERSION: &str = "7.21.50";
 
@@ -68,6 +74,7 @@ impl Default for Config {
 pub(crate) enum ClientKind {
     WebRemix,
     AndroidMusic,
+    Web,
 }
 
 /// Signed-in YouTube cookie store with `Set-Cookie` rotation and multi-hash auth.
@@ -384,6 +391,7 @@ impl Http {
         let (name, version) = match kind {
             ClientKind::WebRemix => ("WEB_REMIX", CLIENT_VERSION),
             ClientKind::AndroidMusic => ("ANDROID_MUSIC", ANDROID_CLIENT_VERSION),
+            ClientKind::Web => ("WEB", WEB_CLIENT_VERSION),
         };
         let mut client = json!({
             "clientName": name,
@@ -392,7 +400,7 @@ impl Http {
             "gl": self.cfg.region,
         });
         // A visitor id belongs to a signed-out session: never mix it with the cookie.
-        if !self.is_authenticated() {
+        if kind != ClientKind::Web && !self.is_authenticated() {
             if let Some(v) = self.visitor() {
                 client["visitorData"] = Value::String(v);
             }
@@ -417,18 +425,27 @@ impl Http {
             body = json!({});
         }
         body["context"] = self.context(kind);
-        let url = format!("{API_BASE}{endpoint}?prettyPrint=false{query}");
+        let (api_base, origin, referer) = if kind == ClientKind::Web {
+            (WEB_API_BASE, WEB_ORIGIN, "https://www.youtube.com/")
+        } else {
+            (API_BASE, ORIGIN, "https://music.youtube.com/")
+        };
+        let url = format!("{api_base}{endpoint}?prettyPrint=false{query}");
         let payload = serde_json::to_vec(&body)?;
         let mut req = self
             .agent
             .post(&url)
             .header("Content-Type", "application/json")
             .header("Accept", "*/*")
-            .header("Origin", ORIGIN)
-            .header("Referer", "https://music.youtube.com/")
-            .header("X-Origin", ORIGIN);
+            .header("Origin", origin)
+            .header("Referer", referer)
+            .header("X-Origin", origin);
         let mut sent_auth = false;
-        if kind == ClientKind::WebRemix {
+        if kind == ClientKind::Web {
+            req = req
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION);
+        } else if kind == ClientKind::WebRemix {
             req = req
                 .header("X-YouTube-Client-Name", "67")
                 .header("X-YouTube-Client-Version", CLIENT_VERSION);

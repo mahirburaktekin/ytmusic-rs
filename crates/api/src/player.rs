@@ -3,7 +3,7 @@
 //! request (~0.3 s) instead of a yt-dlp run (several seconds).
 
 use std::cmp::Reverse;
-use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -18,6 +18,9 @@ pub(crate) const PLAYER_URL: &str = "https://www.youtube.com/youtubei/v1/player?
 
 /// Index into [`CLIENTS`] of the last client that succeeded.
 static PREFERRED_CLIENT: AtomicUsize = AtomicUsize::new(0);
+/// Set once a direct client has passed a tail-byte probe on this network, so
+/// subsequent tracks stay zero-probe for `ANDROID` / `IOS`.
+static DIRECT_VERIFIED_OK: AtomicBool = AtomicBool::new(false);
 /// Unix timestamp until which direct mobile/VR clients are skipped after all
 /// of them failed verification (e.g. HTTP 403 / bot check on this network).
 static DIRECT_COOLDOWN_UNTIL: AtomicU64 = AtomicU64::new(0);
@@ -264,11 +267,11 @@ fn resolve_with_clients(
     Err(last)
 }
 
-/// Fast path: resolve `video_id` starting from the last successful client,
-/// skipping HTTP probes for `IOS` and `ANDROID` (only `ANDROID_VR` is probed).
-/// If direct clients recently failed verification across the board (e.g. HTTP 403
-/// on this IP), skip immediately so yt-dlp resolves without a 2 s retry loop and
-/// background Preload succeeds.
+/// Fast path: resolve `video_id` starting from the last successful client.
+/// On the very first track (`!DIRECT_VERIFIED_OK`), runs a single tail-byte
+/// probe so networks where mobile clients return HTTP 403 after chunk #1 fall
+/// back to `yt-dlp` immediately instead of playing a doomed 2-second stream.
+/// Once verified, subsequent tracks skip probing for `IOS` and `ANDROID`.
 pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
     if unix_now() < DIRECT_COOLDOWN_UNTIL.load(Ordering::Relaxed) {
         return Err(ApiError::Parse(
@@ -276,7 +279,26 @@ pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, 
         ));
     }
     let start = PREFERRED_CLIENT.load(Ordering::Relaxed);
-    resolve_with_clients(http, video_id, start, false)
+    let already_verified = DIRECT_VERIFIED_OK.load(Ordering::Relaxed);
+    match resolve_with_clients(http, video_id, start, !already_verified) {
+        Ok(info) => {
+            if !already_verified {
+                DIRECT_VERIFIED_OK.store(true, Ordering::Relaxed);
+            }
+            Ok(info)
+        }
+        Err(e) => {
+            if !already_verified {
+                DIRECT_COOLDOWN_UNTIL
+                    .store(unix_now() + DIRECT_COOLDOWN_SECS, Ordering::Relaxed);
+                log::info!(
+                    "initial direct probe rejected on this network; skipping direct clients for {}s",
+                    DIRECT_COOLDOWN_SECS
+                );
+            }
+            Err(e)
+        }
+    }
 }
 
 /// Verified/refresh path: rotate starting client by +1 from `PREFERRED_CLIENT`
@@ -286,10 +308,12 @@ pub(crate) fn resolve_direct_verified(http: &Http, video_id: &str) -> Result<Str
     match resolve_with_clients(http, video_id, start, true) {
         Ok(info) => {
             DIRECT_COOLDOWN_UNTIL.store(0, Ordering::Relaxed);
+            DIRECT_VERIFIED_OK.store(true, Ordering::Relaxed);
             Ok(info)
         }
         Err(e) => {
             DIRECT_COOLDOWN_UNTIL.store(unix_now() + DIRECT_COOLDOWN_SECS, Ordering::Relaxed);
+            DIRECT_VERIFIED_OK.store(false, Ordering::Relaxed);
             log::info!(
                 "all direct clients rejected on this network; skipping direct probe for {}s",
                 DIRECT_COOLDOWN_SECS

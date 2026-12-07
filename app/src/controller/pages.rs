@@ -504,7 +504,7 @@ impl Controller {
         self.toast(if next { "Abone olundu" } else { "Abonelikten çıkıldı" });
     }
 
-    pub(super) fn create_playlist(&mut self, title: String) {
+    pub(super) fn create_playlist(&mut self, title: String, privacy_idx: i32) {
         let title = title.trim().to_string();
         if title.is_empty() {
             return;
@@ -513,8 +513,14 @@ impl Controller {
             self.toast("Çalma listesi oluşturmak için Google hesabınla giriş yap");
             return;
         }
+        let privacy = ytm_core::PlaylistPrivacy::from_index(privacy_idx);
         self.send(
-            Request::CreatePlaylist { title, description: String::new(), video_ids: Vec::new() },
+            Request::CreatePlaylist {
+                title,
+                description: String::new(),
+                video_ids: Vec::new(),
+                privacy,
+            },
             Pending::CreatePlaylist { added_track: false },
         );
     }
@@ -602,15 +608,21 @@ impl Controller {
         );
     }
 
-    pub(super) fn create_and_add_playlist(&mut self, title: String) {
+    pub(super) fn create_and_add_playlist(&mut self, title: String, privacy_idx: i32) {
         let title = title.trim().to_string();
         if title.is_empty() {
             return;
         }
         let video_ids = self.picker_video_id.take().into_iter().collect::<Vec<_>>();
         let added_track = !video_ids.is_empty();
+        let privacy = ytm_core::PlaylistPrivacy::from_index(privacy_idx);
         self.send(
-            Request::CreatePlaylist { title, description: String::new(), video_ids },
+            Request::CreatePlaylist {
+                title,
+                description: String::new(),
+                video_ids,
+                privacy,
+            },
             Pending::CreatePlaylist { added_track },
         );
     }

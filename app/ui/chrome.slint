@@ -1206,8 +1206,9 @@ export component SettingsPopup inherits PopupWindow {
 }
 
 export component PlaylistPickerPopup inherits PopupWindow {
+    property <int> new-privacy: 0;
     width: 340px;
-    height: 360px;
+    height: 404px;
     close-policy: PopupClosePolicy.close-on-click-outside;
     Rectangle {
         border-radius: 16px;
@@ -1277,14 +1278,27 @@ export component PlaylistPickerPopup inherits PopupWindow {
             }
 
             HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for label[i] in ["Gizli", "Liste dışı", "Herkese açık"]: Chip {
+                    text: label;
+                    active: root.new-privacy == i;
+                    clicked => {
+                        root.new-privacy = i;
+                    }
+                }
+            }
+
+            HorizontalLayout {
                 spacing: 8px;
                 new-pl := LineEdit {
                     placeholder-text: "Yeni liste adı…";
                     horizontal-stretch: 1;
                     accepted => {
                         if self.text != "" {
-                            App.create-and-add-playlist(self.text);
+                            App.create-and-add-playlist(self.text, root.new-privacy);
                             self.text = "";
+                            root.new-privacy = 0;
                             root.close();
                         }
                     }
@@ -1294,8 +1308,9 @@ export component PlaylistPickerPopup inherits PopupWindow {
                     text: "Oluştur";
                     clicked => {
                         if new-pl.text != "" {
-                            App.create-and-add-playlist(new-pl.text);
+                            App.create-and-add-playlist(new-pl.text, root.new-privacy);
                             new-pl.text = "";
+                            root.new-privacy = 0;
                             root.close();
                         }
                     }

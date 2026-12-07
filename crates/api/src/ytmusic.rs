@@ -311,6 +311,21 @@ impl YtMusic {
         ))
     }
 
+    /// Top comments for a video / track via the main YouTube `WEB` `/next` endpoint.
+    /// Returns an empty list gracefully if comments are disabled or unavailable.
+    pub fn comments(&self, video_id: &str) -> Result<Vec<Comment>, ApiError> {
+        let initial = self
+            .http
+            .post_as(ClientKind::Web, "next", json!({"videoId": video_id}), "")?;
+        let Some(token) = extract_comments_token(&initial) else {
+            return Ok(Vec::new());
+        };
+        let resp = self
+            .http
+            .post_as(ClientKind::Web, "next", json!({"continuation": token}), "")?;
+        Ok(parse_comments(&resp))
+    }
+
     /// Mood & genre categories, grouped by section title.
     pub fn mood_categories(&self) -> Result<Vec<(String, Vec<MoodChip>)>, ApiError> {
         // YouTube Music has removed this page for some sessions (HTTP 404);
@@ -443,12 +458,13 @@ impl YtMusic {
         Ok(())
     }
 
-    /// Create a private playlist, optionally with initial tracks. Returns its id.
+    /// Create a playlist with the given privacy, optionally with initial tracks. Returns its id.
     pub fn create_playlist(
         &self,
         title: &str,
         description: &str,
         video_ids: &[String],
+        privacy: PlaylistPrivacy,
     ) -> Result<String, ApiError> {
         self.http.require_auth()?;
         if title.contains(['<', '>']) {
@@ -456,8 +472,11 @@ impl YtMusic {
                 "title must not contain < or >".into(),
             ));
         }
-        let mut body =
-            json!({"title": title, "description": description, "privacyStatus": "PRIVATE"});
+        let mut body = json!({
+            "title": title,
+            "description": description,
+            "privacyStatus": privacy.as_api_str(),
+        });
         if !video_ids.is_empty() {
             body["videoIds"] = json!(video_ids);
         }
@@ -652,6 +671,7 @@ impl YtMusic {
             )?),
             Q::Lyrics { browse_id } => R::Lyrics(self.lyrics(&browse_id)?),
             Q::Related { browse_id } => R::Related(self.related(&browse_id)?),
+            Q::Comments { video_id } => R::Comments(self.comments(&video_id)?),
             Q::MoodCategories => R::MoodCategories(self.mood_categories()?),
             Q::MoodPlaylists { params } => R::Shelves(self.mood_playlists(&params)?),
             Q::Charts { country } => R::Shelves(self.charts(country.as_deref())?),
@@ -669,8 +689,9 @@ impl YtMusic {
                 title,
                 description,
                 video_ids,
+                privacy,
             } => R::Done {
-                created_id: Some(self.create_playlist(&title, &description, &video_ids)?),
+                created_id: Some(self.create_playlist(&title, &description, &video_ids, privacy)?),
             },
             Q::AddToPlaylist {
                 playlist_id,
@@ -703,6 +724,119 @@ impl YtMusic {
             }
         })
     }
+}
+
+/// Extract the comments continuation token from a main YouTube `WEB` `/next` response.
+pub(crate) fn extract_comments_token(resp: &Value) -> Option<String> {
+    for panel in arr(resp.get("engagementPanels")) {
+        let Some(renderer) = panel.get("engagementPanelSectionListRenderer") else {
+            continue;
+        };
+        let is_comments_panel = nav_str!(renderer, "panelIdentifier").as_deref()
+            == Some("engagement-panel-comments-section")
+            || nav_str!(renderer, "targetId").as_deref() == Some("comments-section");
+
+        let sections = arr(nav!(renderer, "content", "sectionListRenderer", "contents"));
+        for sec in sections {
+            let Some(item_sec) = sec.get("itemSectionRenderer") else {
+                continue;
+            };
+            let is_comments_sec = is_comments_panel
+                || nav_str!(item_sec, "targetId").as_deref() == Some("comments-section");
+            if !is_comments_sec {
+                continue;
+            }
+            for item in arr(item_sec.get("contents")) {
+                if let Some(tok) = nav_str!(
+                    item,
+                    "continuationItemRenderer",
+                    "continuationEndpoint",
+                    "continuationCommand",
+                    "token"
+                ) {
+                    if !tok.is_empty() {
+                        return Some(tok);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Extract up to 25 comments from a YouTube `WEB` `/next` continuation response.
+/// Supports both modern 2025/2026 `commentEntityPayload` mutations and legacy
+/// `commentRenderer` items as fallback.
+pub(crate) fn parse_comments(resp: &Value) -> Vec<Comment> {
+    const MAX_COMMENTS: usize = 25;
+    let mut out = Vec::new();
+
+    // 1. Modern entityBatchUpdate mutations -> payload.commentEntityPayload
+    for m in arr(nav!(resp, "frameworkUpdates", "entityBatchUpdate", "mutations")) {
+        let Some(p) = nav!(m, "payload", "commentEntityPayload") else {
+            continue;
+        };
+        let text = nav_str!(p, "properties", "content", "content")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if text.is_empty() {
+            continue;
+        }
+        let author = nav_str!(p, "author", "displayName")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let likes = nav_str!(p, "toolbar", "likeCountNotliked")
+            .or_else(|| nav_str!(p, "toolbar", "likeCountLiked"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let published = nav_str!(p, "properties", "publishedTime")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        out.push(Comment {
+            author,
+            text,
+            likes,
+            published,
+        });
+        if out.len() >= MAX_COMMENTS {
+            return out;
+        }
+    }
+
+    if !out.is_empty() {
+        return out;
+    }
+
+    // 2. Legacy commentRenderer fallback
+    let mut renderers = Vec::new();
+    find_all(resp, "commentRenderer", &mut renderers);
+    for r in renderers {
+        let text = crate::nav::text(r.get("contentText"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if text.is_empty() {
+            continue;
+        }
+        let author = crate::nav::text(r.get("authorText"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let likes = crate::nav::text(r.get("voteCount"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let published = crate::nav::text(r.get("publishedTimeText"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        out.push(Comment {
+            author,
+            text,
+            likes,
+            published,
+        });
+        if out.len() >= MAX_COMMENTS {
+            break;
+        }
+    }
+    out
 }
 
 /// First old-style continuation token of any grid / shelf in a response.
@@ -776,6 +910,109 @@ mod tests {
             check_status(&json!({"status": "STATUS_FAILED"})),
             Err(ApiError::Rejected(_))
         ));
+    }
+
+    #[test]
+    fn parses_modern_and_legacy_comments_and_token() {
+        let initial = json!({
+            "engagementPanels": [
+                {
+                    "engagementPanelSectionListRenderer": {
+                        "panelIdentifier": "engagement-panel-comments-section",
+                        "content": {
+                            "sectionListRenderer": {
+                                "contents": [
+                                    {
+                                        "itemSectionRenderer": {
+                                            "targetId": "comments-section",
+                                            "contents": [
+                                                {
+                                                    "continuationItemRenderer": {
+                                                        "continuationEndpoint": {
+                                                            "continuationCommand": {
+                                                                "token": "Eg0SC2FiY2RlZmdoaWpr"
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            ]
+        });
+        assert_eq!(
+            extract_comments_token(&initial).as_deref(),
+            Some("Eg0SC2FiY2RlZmdoaWpr")
+        );
+        assert_eq!(extract_comments_token(&json!({})), None);
+
+        let modern = json!({
+            "frameworkUpdates": {
+                "entityBatchUpdate": {
+                    "mutations": [
+                        {
+                            "payload": {
+                                "commentEntityPayload": {
+                                    "properties": {
+                                        "content": { "content": "Gece yürüyüşünde harika gidiyor!" },
+                                        "publishedTime": "2 ay önce"
+                                    },
+                                    "author": { "displayName": "@deniz_k" },
+                                    "toolbar": { "likeCountNotliked": "1,4 B" }
+                                }
+                            }
+                        },
+                        {
+                            "payload": {
+                                "commentEntityPayload": {
+                                    "properties": {
+                                        "content": { "content": "   " },
+                                        "publishedTime": "1 gün önce"
+                                    },
+                                    "author": { "displayName": "@bos" }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        });
+        let comments = parse_comments(&modern);
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].author, "@deniz_k");
+        assert_eq!(comments[0].text, "Gece yürüyüşünde harika gidiyor!");
+        assert_eq!(comments[0].likes, "1,4 B");
+        assert_eq!(comments[0].published, "2 ay önce");
+
+        let legacy = json!({
+            "onResponseReceivedEndpoints": [{
+                "reloadContinuationItemsCommand": {
+                    "continuationItems": [{
+                        "commentThreadRenderer": {
+                            "comment": {
+                                "commentRenderer": {
+                                    "authorText": { "simpleText": "Mert" },
+                                    "contentText": { "runs": [{"text": "Klasik "}, {"text": "parça"}] },
+                                    "voteCount": { "simpleText": "42" },
+                                    "publishedTimeText": { "runs": [{"text": "1 yıl önce"}] }
+                                }
+                            }
+                        }
+                    }]
+                }
+            }]
+        });
+        let legacy_comments = parse_comments(&legacy);
+        assert_eq!(legacy_comments.len(), 1);
+        assert_eq!(legacy_comments[0].author, "Mert");
+        assert_eq!(legacy_comments[0].text, "Klasik parça");
+        assert_eq!(legacy_comments[0].likes, "42");
+        assert_eq!(legacy_comments[0].published, "1 yıl önce");
     }
 
     #[test]

@@ -169,6 +169,7 @@ pub(super) enum Pending {
     Watch(Watch),
     Lyrics(String),
     Related(String),
+    Comments(String),
     PlayTracks { shuffle: bool },
     Rate { video_id: String, prev_status: LikeStatus },
     Subscribe { channel_id: String, prev: bool },
@@ -311,6 +312,7 @@ pub struct Controller {
     pub(super) lyrics_for: Option<String>,
     pub(super) synced: Vec<u32>,
     pub(super) related_for: Option<String>,
+    pub(super) comments_for: Option<String>,
     pub(super) liked: HashMap<String, LikeStatus>,
     // last values pushed to the UI (avoid redundant property writes)
     pub(super) last_secs: u64,
@@ -407,6 +409,7 @@ impl Controller {
             lyrics_for: None,
             synced: Vec::new(),
             related_for: None,
+            comments_for: None,
             liked: HashMap::new(),
             last_secs: u64::MAX,
             last_bars: -1,
@@ -532,6 +535,7 @@ impl Controller {
             a.set_wave(ModelRc::new(VecModel::from(theme::placeholder_wave(""))));
             a.set_lyrics_note("Sözler için bir şarkı çalın.".into());
             a.set_related_note("İlgili içerik için bir şarkı çalın.".into());
+            a.set_comments_note("Yorumlar için bir şarkı çalın.".into());
         });
         self.player(PlayerCommand::SetVolume(if muted { 0.0 } else { volume }));
         self.player(PlayerCommand::SetLoudnessNorm(loudness_norm));
@@ -659,6 +663,7 @@ impl Controller {
                 Pending::Watch(Watch::Meta(v)) => self.on_meta_error(&v),
                 Pending::Lyrics(v) => self.on_lyrics_error(&v),
                 Pending::Related(v) => self.on_related_error(&v),
+                Pending::Comments(v) => self.on_comments_error(&v),
                 Pending::HomeMore => {
                     self.home.loading_more = false;
                     self.toast(&friendly_error(message));
@@ -792,6 +797,11 @@ impl Controller {
                     self.apply_related(shelves);
                 }
             }
+            (Pending::Comments(v), Response::Comments(list)) => {
+                if self.current_id() == Some(v.as_str()) {
+                    self.apply_comments(list);
+                }
+            }
             (Pending::PlayTracks { shuffle }, Response::Tracks(t)) => self.play_list(t, 0, shuffle),
             (Pending::PlayTracks { shuffle }, Response::Playlist(p)) => self.play_list(p.tracks, 0, shuffle),
             (Pending::Rate { .. }, Response::Done { .. }) => {}
@@ -912,6 +922,7 @@ fn resp_name(r: &Response) -> &'static str {
         Response::WatchPlaylist(_) => "WatchPlaylist",
         Response::Lyrics(_) => "Lyrics",
         Response::Related(_) => "Related",
+        Response::Comments(_) => "Comments",
         Response::MoodCategories(_) => "MoodCategories",
         Response::Shelves(_) => "Shelves",
         Response::Account(_) => "Account",
@@ -963,12 +974,12 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_play_page(|s| dispatch(move |c| c.play_page(s)));
     a.on_page_extra(|| dispatch(|c| c.page_extra()));
     a.on_load_more(|| dispatch(|c| c.load_more()));
-    a.on_create_playlist(|t| dispatch(move |c| c.create_playlist(t.into())));
+    a.on_create_playlist(|t, p| dispatch(move |c| c.create_playlist(t.into(), p)));
     a.on_delete_playlist(|| dispatch(|c| c.delete_playlist()));
     a.on_rename_playlist(|t| dispatch(move |c| c.rename_playlist(t.into())));
     a.on_toggle_save_playlist(|| dispatch(|c| c.toggle_save_playlist()));
     a.on_pick_playlist(|i| dispatch(move |c| c.pick_playlist(i)));
-    a.on_create_and_add_playlist(|t| dispatch(move |c| c.create_and_add_playlist(t.into())));
+    a.on_create_and_add_playlist(|t, p| dispatch(move |c| c.create_and_add_playlist(t.into(), p)));
     a.on_add_current_to_playlist(|| dispatch(|c| c.add_current_to_playlist()));
     a.on_toggle_subscribe(|| dispatch(|c| c.toggle_subscribe()));
     a.on_select_charts_country(|code| dispatch(move |c| c.select_charts_country(code.into())));

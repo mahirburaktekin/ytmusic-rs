@@ -1,10 +1,10 @@
-//! Now Playing sidebar tabs (Up Next, Lyrics, Related).
+//! Now Playing sidebar tabs (Up Next, Lyrics, Related, Comments).
 
-use slint::{ComponentHandle, ModelRc, SharedString};
-use ytm_core::{Lyrics, Request, Shelf as CoreShelf};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use ytm_core::{Comment, Lyrics, Request, Shelf as CoreShelf};
 
 use crate::convert::strings;
-use crate::App;
+use crate::{App, CommentItem};
 
 use super::{Controller, Pending, Watch};
 
@@ -14,7 +14,7 @@ impl Controller {
         self.np_tab_needs();
     }
 
-    /// Fetch lyrics / related for the visible tab (or Focus Mode), lazily.
+    /// Fetch lyrics / related / comments for the visible tab (or Focus Mode), lazily.
     pub(super) fn np_tab_needs(&mut self) {
         let (tab, focus_open) = self
             .ui
@@ -26,15 +26,25 @@ impl Controller {
             .unwrap_or((0, false));
         let want_lyrics = tab == 1 || focus_open;
         let want_related = tab == 2;
+        let want_comments = tab == 3;
         let Some(id) = self.current_id().map(str::to_string) else { return };
-        if !want_lyrics && !want_related {
+        if !want_lyrics && !want_related && !want_comments {
             return;
         }
         if id.starts_with("file://") {
             self.with_app(|a| {
                 a.set_lyrics_note("Yerel dosyalar için sözler kullanılamaz.".into());
                 a.set_related_note("Yerel dosyalar için ilgili içerik kullanılamaz.".into());
+                a.set_comments_note("Yerel dosyalar için yorumlar kullanılamaz.".into());
             });
+            return;
+        }
+        if want_comments && self.comments_for.as_deref() != Some(id.as_str()) {
+            self.comments_for = Some(id.clone());
+            self.with_app(|a| a.set_comments_note("Yorumlar yükleniyor…".into()));
+            self.send(Request::Comments { video_id: id.clone() }, Pending::Comments(id.clone()));
+        }
+        if !want_lyrics && !want_related {
             return;
         }
         let Some(meta) = self.watch_meta.get(&id).cloned() else {
@@ -125,6 +135,24 @@ impl Controller {
         });
     }
 
+    pub(super) fn apply_comments(&mut self, list: Vec<Comment>) {
+        let empty = list.is_empty();
+        let items: Vec<CommentItem> = list
+            .into_iter()
+            .map(|c| CommentItem {
+                author: c.author.into(),
+                text: c.text.into(),
+                likes: c.likes.into(),
+                published: c.published.into(),
+            })
+            .collect();
+        let model = ModelRc::new(VecModel::from(items));
+        self.with_app(|a| {
+            a.set_comments(model);
+            a.set_comments_note(if empty { "Bu parça için yorum yok.".into() } else { SharedString::new() });
+        });
+    }
+
     pub(super) fn on_lyrics_error(&mut self, video_id: &str) {
         if self.current_id() == Some(video_id) {
             self.synced.clear();
@@ -143,6 +171,15 @@ impl Controller {
             self.with_app(|a| {
                 a.set_related(ModelRc::default());
                 a.set_related_note("İlgili içerik yüklenemedi.".into());
+            });
+        }
+    }
+
+    pub(super) fn on_comments_error(&mut self, video_id: &str) {
+        if self.current_id() == Some(video_id) {
+            self.with_app(|a| {
+                a.set_comments(ModelRc::default());
+                a.set_comments_note("Yorumlar yüklenemedi.".into());
             });
         }
     }

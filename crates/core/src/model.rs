@@ -290,6 +290,44 @@ pub struct UserAccount {
     pub thumbnails: Vec<Thumbnail>,
 }
 
+/// Visibility of a user-created playlist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlaylistPrivacy {
+    Public,
+    Unlisted,
+    #[default]
+    Private,
+}
+
+impl PlaylistPrivacy {
+    /// InnerTube `privacyStatus` string.
+    pub fn as_api_str(self) -> &'static str {
+        match self {
+            PlaylistPrivacy::Public => "PUBLIC",
+            PlaylistPrivacy::Unlisted => "UNLISTED",
+            PlaylistPrivacy::Private => "PRIVATE",
+        }
+    }
+
+    /// Map UI selector index (`0 = Private`, `1 = Unlisted`, `2 = Public`).
+    pub fn from_index(idx: i32) -> Self {
+        match idx {
+            1 => PlaylistPrivacy::Unlisted,
+            2 => PlaylistPrivacy::Public,
+            _ => PlaylistPrivacy::Private,
+        }
+    }
+}
+
+/// A comment on a track / video.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comment {
+    pub author: String,
+    pub text: String,
+    pub likes: String,
+    pub published: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -135,6 +135,13 @@ export struct StatRow {
     ratio: float,
 }
 
+export struct CommentItem {
+    author: string,
+    text: string,
+    likes: string,
+    published: string,
+}
+
 /// Sources passed back to Rust with a row index so it can find the item.
 export global Src {
     out property <int> home-recent: 0;
@@ -247,6 +254,8 @@ export global App {
     in property <bool> lyrics-synced;
     in property <[Card]> related;
     in property <string> related-note;
+    in property <[CommentItem]> comments;
+    in property <string> comments-note;
 
     // ---- context menu, playlist picker & stats for nerds
     in property <[MenuEntry]> menu-items;
@@ -284,12 +293,12 @@ export global App {
     callback play-page(bool);
     callback page-extra();
     callback load-more();
-    callback create-playlist(string);
+    callback create-playlist(string, int);
     callback delete-playlist();
     callback rename-playlist(string);
     callback toggle-save-playlist();
     callback pick-playlist(int);
-    callback create-and-add-playlist(string);
+    callback create-and-add-playlist(string, int);
     callback add-current-to-playlist();
     callback toggle-subscribe();
     callback select-charts-country(string);

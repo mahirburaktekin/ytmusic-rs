@@ -233,6 +233,7 @@ impl Controller {
         self.last_buffered = 0.0;
         self.lyrics_for = None;
         self.related_for = None;
+        self.comments_for = None;
         self.preloaded_current_next = false;
         self.synced.clear();
         self.related.clear();
@@ -259,6 +260,8 @@ impl Controller {
             a.set_lyrics_note("Sözler yükleniyor…".into());
             a.set_related(ModelRc::default());
             a.set_related_note("İlgili içerik yükleniyor…".into());
+            a.set_comments(ModelRc::default());
+            a.set_comments_note("Yorumlar yükleniyor…".into());
         });
         self.current = Some(t.clone());
         self.sync_media_metadata();

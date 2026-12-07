@@ -784,6 +784,26 @@ impl Catalog {
                     },
                 ])
             }
+            Request::Comments { .. } => Response::Comments(vec![
+                Comment {
+                    author: "@deniz_kaya".into(),
+                    text: "Gece yürüyüşünde kulaklıkla dinleyince bambaşka bir atmosfer yaratıyor.".into(),
+                    likes: "1,2 B".into(),
+                    published: "2 ay önce".into(),
+                },
+                Comment {
+                    author: "@mert_ses".into(),
+                    text: "Nakarat girişindeki bas geçişi gerçekten çok temiz olmuş, her gün dönüp dinliyorum.".into(),
+                    likes: "348".into(),
+                    published: "3 hafta önce".into(),
+                },
+                Comment {
+                    author: "@selin_o".into(),
+                    text: "Bu albümün en gizli hazinesi kesinlikle bu parça.".into(),
+                    likes: "89".into(),
+                    published: "5 gün önce".into(),
+                },
+            ]),
             Request::MoodCategories => Response::MoodCategories(vec![
                 (
                     "Ruh hali".into(),
@@ -843,7 +863,7 @@ impl Catalog {
                 }
                 Response::Done { created_id: None }
             }
-            Request::CreatePlaylist { title, description: _, video_ids } => {
+            Request::CreatePlaylist { title, description: _, video_ids, privacy: _ } => {
                 let id = format!("PLmock_user_{}", self.next_pl_num);
                 self.next_pl_num += 1;
                 let tracks: Vec<Track> = video_ids
