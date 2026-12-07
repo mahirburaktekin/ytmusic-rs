@@ -187,6 +187,8 @@ component LyricsView inherits VerticalLayout {
     lyr := ScrollView {
         vertical-stretch: 1;
         content-width: self.visible-width;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
         VerticalLayout {
             width: lyr.visible-width;
             spacing: 6px;
@@ -449,6 +451,8 @@ export component NowPlaying inherits Rectangle {
             vertical-stretch: 1;
             min-height: 60px;
             if App.np-tab == 0 && App.up-next.length > 0: ListView {
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                 for r[i] in App.up-next: QueueItem {
                     track: r;
                     index: i;
@@ -477,6 +481,8 @@ export component NowPlaying inherits Rectangle {
                 wrap: word-wrap;
             }
             if App.np-tab == 2 && App.related.length > 0: ListView {
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                 for c[i] in App.related: Rectangle {
                     height: 52px;
                     border-radius: 10px;
