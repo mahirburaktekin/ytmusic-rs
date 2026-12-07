@@ -311,8 +311,11 @@ impl StreamResolver {
             "-J",
             "-f",
             FORMAT,
-            &url,
         ]);
+        if let Some(cache_dir) = self.disk.as_ref().and_then(|p| p.parent()) {
+            cmd.arg("--cache-dir").arg(cache_dir.join("yt-dlp-cache"));
+        }
+        cmd.arg(&url);
         let (status, stdout, stderr) = run_with_timeout(&mut cmd, YT_DLP_TIMEOUT)?;
         if !status.success() {
             let err = String::from_utf8_lossy(&stderr);

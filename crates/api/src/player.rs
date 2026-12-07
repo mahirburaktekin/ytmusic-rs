@@ -2,7 +2,7 @@
 //! with clients that return plain (unsigned) googlevideo urls. One HTTP
 //! request (~0.3 s) instead of a yt-dlp run (several seconds).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -17,6 +17,10 @@ pub(crate) const PLAYER_URL: &str = "https://www.youtube.com/youtubei/v1/player?
 
 /// Index into [`CLIENTS`] of the last client that succeeded.
 static PREFERRED_CLIENT: AtomicUsize = AtomicUsize::new(0);
+/// Unix timestamp until which direct mobile/VR clients are skipped after all
+/// of them failed verification (e.g. HTTP 403 / bot check on this network).
+static DIRECT_COOLDOWN_UNTIL: AtomicU64 = AtomicU64::new(0);
+const DIRECT_COOLDOWN_SECS: u64 = 600;
 
 /// An InnerTube client identity for `/player`.
 pub(crate) struct PlayerClient {
@@ -242,7 +246,15 @@ fn resolve_with_clients(
 
 /// Fast path: resolve `video_id` starting from the last successful client,
 /// skipping HTTP probes for `IOS` and `ANDROID` (only `ANDROID_VR` is probed).
+/// If direct clients recently failed verification across the board (e.g. HTTP 403
+/// on this IP), skip immediately so yt-dlp resolves without a 2 s retry loop and
+/// background Preload succeeds.
 pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
+    if unix_now() < DIRECT_COOLDOWN_UNTIL.load(Ordering::Relaxed) {
+        return Err(ApiError::Parse(
+            "direct clients in cooldown on this network".into(),
+        ));
+    }
     let start = PREFERRED_CLIENT.load(Ordering::Relaxed);
     resolve_with_clients(http, video_id, start, false)
 }
@@ -251,7 +263,20 @@ pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, 
 /// and verify every candidate with a single-request tail/head probe.
 pub(crate) fn resolve_direct_verified(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
     let start = PREFERRED_CLIENT.load(Ordering::Relaxed).wrapping_add(1);
-    resolve_with_clients(http, video_id, start, true)
+    match resolve_with_clients(http, video_id, start, true) {
+        Ok(info) => {
+            DIRECT_COOLDOWN_UNTIL.store(0, Ordering::Relaxed);
+            Ok(info)
+        }
+        Err(e) => {
+            DIRECT_COOLDOWN_UNTIL.store(unix_now() + DIRECT_COOLDOWN_SECS, Ordering::Relaxed);
+            log::info!(
+                "all direct clients rejected on this network; skipping direct probe for {}s",
+                DIRECT_COOLDOWN_SECS
+            );
+            Err(e)
+        }
+    }
 }
 
 fn is_default_audio_track(fmt: &Value) -> bool {
