@@ -27,7 +27,7 @@ fn live_browse_flow() {
     );
     assert!(!home.shelves.is_empty());
 
-    let r = yt.search("lo-fi", SearchFilter::All).unwrap();
+    let r = yt.search("lo-fi", SearchFilter::All, None).unwrap();
     println!(
         "search: top={:?} songs={} albums={} artists={}",
         r.top_result.is_some(),
@@ -37,7 +37,7 @@ fn live_browse_flow() {
     );
     // Signed-out search may return only music videos (and an empty Songs
     // filter), so accept the first playable track of either kind.
-    let songs = yt.search("lo-fi", SearchFilter::Songs).unwrap().songs;
+    let songs = yt.search("lo-fi", SearchFilter::Songs, None).unwrap().songs;
     let song = songs
         .into_iter()
         .chain(r.songs.into_iter())

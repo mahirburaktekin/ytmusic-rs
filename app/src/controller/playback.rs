@@ -77,12 +77,71 @@ impl Controller {
         );
     }
 
+    /// Restore a previously saved queue and track position in paused state (no audio blast on startup).
+    pub(super) fn restore_session(&mut self, session: crate::config::SavedSession) {
+        self.queue = session.queue;
+        self.queue.repeat = self.prefs.repeat;
+        let Some(t) = self.queue.current().cloned() else { return };
+        let id = t.video_id.clone();
+        let dur = t.duration_secs.map(|s| Duration::from_secs(s as u64));
+        let pos = match dur {
+            Some(d) => Duration::from_secs(session.position_secs).min(d),
+            None => Duration::from_secs(session.position_secs),
+        };
+        self.position = pos;
+        self.duration = dur;
+        self.playing = false;
+        self.restored_paused = true;
+        self.restored_seek = Some(pos);
+        self.last_secs = u64::MAX;
+        self.last_bars = -1;
+        self.last_line = -2;
+        let status = self.liked.get(&id).copied().unwrap_or(t.like_status);
+        self.with_app(|a| {
+            a.set_has_track(true);
+            a.set_current_id(id.as_str().into());
+            a.set_np_title(t.title.as_str().into());
+            a.set_np_artist(t.artist_line().into());
+            a.set_np_cover(cover_index(&id));
+            a.set_np_has_art(false);
+            a.set_np_art(Image::default());
+            a.set_np_liked(status == LikeStatus::Like);
+            a.set_np_disliked(status == LikeStatus::Dislike);
+            a.set_playing(false);
+            a.set_buffering(false);
+            a.set_duration_text(duration_text(t.duration_secs));
+            a.set_buffered(0.0);
+            a.set_wave(ModelRc::new(VecModel::from(placeholder_wave(&id))));
+            a.set_shuffle(self.queue.is_shuffled());
+        });
+        self.current = Some(t.clone());
+        self.update_position_ui();
+        if !t.thumbnails.is_empty() {
+            let want = id.clone();
+            self.single_image(&t.thumbnails, PX_NOW, move |ui, img| {
+                let a = ui.global::<App>();
+                if a.get_current_id() == want.as_str() {
+                    let rgb = dominant_rgb(&img);
+                    a.set_np_art(img);
+                    a.set_np_has_art(true);
+                    dispatch(move |c| {
+                        c.cover_rgb = rgb;
+                        c.apply_tint();
+                    });
+                }
+            });
+        }
+        self.refresh_queue();
+    }
+
     pub(super) fn play_current(&mut self) {
         let Some(t) = self.queue.current().cloned() else {
             self.stop();
             return;
         };
         let id = t.video_id.clone();
+        self.restored_paused = false;
+        self.restored_seek = None;
         self.position = Duration::ZERO;
         self.duration = t.duration_secs.map(|s| Duration::from_secs(s as u64));
         self.last_secs = u64::MAX;
@@ -93,7 +152,9 @@ impl Controller {
         self.preloaded_current_next = false;
         self.synced.clear();
         self.related.clear();
-        let liked = self.liked.get(&id).copied().unwrap_or(t.like_status) == LikeStatus::Like;
+        let status = self.liked.get(&id).copied().unwrap_or(t.like_status);
+        let liked = status == LikeStatus::Like;
+        let disliked = status == LikeStatus::Dislike;
         self.with_app(|a| {
             a.set_has_track(true);
             a.set_current_id(id.as_str().into());
@@ -103,10 +164,13 @@ impl Controller {
             a.set_np_has_art(false);
             a.set_np_art(Image::default());
             a.set_np_liked(liked);
+            a.set_np_disliked(disliked);
             a.set_duration_text(duration_text(t.duration_secs));
             a.set_buffered(0.0);
             a.set_wave(ModelRc::new(VecModel::from(placeholder_wave(&id))));
             a.set_lyrics(ModelRc::default());
+            a.set_lyrics_synced(false);
+            a.set_lyrics_source(slint::SharedString::new());
             a.set_lyric_line(-1);
             a.set_lyrics_note("Sözler yükleniyor…".into());
             a.set_related(ModelRc::default());
@@ -130,6 +194,7 @@ impl Controller {
             });
         }
         self.refresh_queue();
+        self.save_session();
 
         if let Some(info) = self.valid_stream(&id) {
             self.load(&id, info);
@@ -312,6 +377,7 @@ impl Controller {
         let have: HashSet<String> = self.queue.tracks().map(|t| t.video_id.clone()).collect();
         self.queue.push_back(tracks.into_iter().filter(|t| !have.contains(&t.video_id)));
         self.refresh_queue();
+        self.save_session();
     }
 
     pub(super) fn refresh_queue(&mut self) {
@@ -319,6 +385,20 @@ impl Controller {
         let upcoming: Vec<Track> = self.queue.tracks().skip(start).cloned().collect();
         let m = self.track_model(S_QUEUE, &upcoming);
         self.with_app(|a| a.set_up_next(m));
+    }
+
+    pub(super) fn clear_queue(&mut self) {
+        if let Some(pos) = self.queue.position() {
+            while self.queue.len() > pos + 1 {
+                self.queue.remove(pos + 1);
+            }
+        } else {
+            self.queue.clear();
+        }
+        self.preloaded = None;
+        self.refresh_queue();
+        self.save_session();
+        self.toast("Sıra temizlendi");
     }
 
     pub(super) fn stop(&mut self) {
@@ -365,6 +445,27 @@ impl Controller {
             }
             return;
         }
+        if self.restored_paused {
+            self.restored_paused = false;
+            if let Some(id) = self.current_id().map(str::to_string) {
+                if let Some(info) = self.valid_stream(&id) {
+                    self.load(&id, info);
+                } else {
+                    self.active_load_id += 1;
+                    self.want_play = Some(id.clone());
+                    self.playing = false;
+                    self.player(PlayerCommand::Unload);
+                    self.with_app(|a| {
+                        a.set_buffering(true);
+                        a.set_playing(false);
+                        a.set_buffered(0.0);
+                    });
+                    self.request_stream(&id);
+                }
+                self.np_tab_needs();
+            }
+            return;
+        }
         if self.want_play.is_some() {
             // Cancel pending stream load cleanly.
             self.want_play = None;
@@ -380,9 +481,12 @@ impl Controller {
         self.playing = !self.playing;
         self.with_app(|a| a.set_playing(self.playing));
         self.player(if self.playing { PlayerCommand::Play } else { PlayerCommand::Pause });
+        if !self.playing {
+            self.save_session();
+        }
     }
 
-    fn seek_to(&mut self, to: Duration) {
+    pub(super) fn seek_to(&mut self, to: Duration) {
         if self.current.is_none() {
             return;
         }
@@ -391,7 +495,11 @@ impl Controller {
             None => to,
         };
         self.position = to;
-        self.player(PlayerCommand::Seek(to));
+        if self.restored_paused {
+            self.restored_seek = Some(to);
+        } else {
+            self.player(PlayerCommand::Seek(to));
+        }
         self.update_position_ui();
     }
 
@@ -425,17 +533,38 @@ impl Controller {
         self.with_app(|a| a.set_muted(self.muted));
     }
 
+    pub(super) fn toggle_autoplay(&mut self) {
+        self.autoplay = !self.autoplay;
+        self.prefs.autoplay = self.autoplay;
+        self.save_prefs();
+        let on = self.autoplay;
+        self.with_app(|a| a.set_autoplay(on));
+    }
+
+    pub(super) fn toggle_loudness_norm(&mut self) {
+        self.prefs.loudness_norm = !self.prefs.loudness_norm;
+        let on = self.prefs.loudness_norm;
+        self.save_prefs();
+        self.player(PlayerCommand::SetLoudnessNorm(on));
+        self.with_app(|a| a.set_loudness_norm(on));
+    }
+
     pub(super) fn toggle_shuffle(&mut self) {
         let on = !self.queue.is_shuffled();
         self.queue.set_shuffle(on);
+        self.prefs.shuffle = on;
+        self.save_prefs();
         self.preloaded = None;
         self.with_app(|a| a.set_shuffle(on));
         self.refresh_queue();
         self.after_load_if_loaded();
+        self.save_session();
     }
 
     pub(super) fn cycle_repeat(&mut self) {
         self.queue.repeat = self.queue.repeat.cycle();
+        self.prefs.repeat = self.queue.repeat;
+        self.save_prefs();
         let r = match self.queue.repeat {
             RepeatMode::Off => 0,
             RepeatMode::All => 1,
@@ -445,23 +574,38 @@ impl Controller {
         self.after_load_if_loaded();
     }
 
-    pub(super) fn rate(&mut self, t: &Track) {
+    pub(super) fn rate_as(&mut self, t: &Track, target: LikeStatus) {
         let prev_status = self.liked.get(&t.video_id).copied().unwrap_or(t.like_status);
-        let status = if prev_status == LikeStatus::Like { LikeStatus::Indifferent } else { LikeStatus::Like };
+        let status = if prev_status == target { LikeStatus::Indifferent } else { target };
         self.liked.insert(t.video_id.clone(), status);
         self.send(
             Request::Rate { video_id: t.video_id.clone(), status },
             Pending::Rate { video_id: t.video_id.clone(), prev_status },
         );
         if self.current_id() == Some(t.video_id.as_str()) {
-            self.with_app(|a| a.set_np_liked(status == LikeStatus::Like));
+            self.with_app(|a| {
+                a.set_np_liked(status == LikeStatus::Like);
+                a.set_np_disliked(status == LikeStatus::Dislike);
+            });
         }
-        self.toast(if status == LikeStatus::Like { "Favori şarkılara eklendi" } else { "Favorilerden çıkarıldı" });
+        let msg = match (status, prev_status) {
+            (LikeStatus::Like, _) => "Favori şarkılara eklendi",
+            (LikeStatus::Dislike, _) => "Beğenilmedi olarak işaretlendi",
+            (LikeStatus::Indifferent, LikeStatus::Dislike) => "Beğenmeme kaldırıldı",
+            (LikeStatus::Indifferent, _) => "Favorilerden çıkarıldı",
+        };
+        self.toast(msg);
     }
 
     pub(super) fn toggle_like(&mut self) {
         if let Some(t) = self.current.clone() {
-            self.rate(&t);
+            self.rate_as(&t, LikeStatus::Like);
+        }
+    }
+
+    pub(super) fn toggle_dislike(&mut self) {
+        if let Some(t) = self.current.clone() {
+            self.rate_as(&t, LikeStatus::Dislike);
         }
     }
 
@@ -527,6 +671,11 @@ impl Controller {
                     self.consecutive_failures = 0;
                     if let Some(id) = self.current_id().map(str::to_string) {
                         self.retried_stream.remove(&id);
+                    }
+                    if let Some(seek_pos) = self.restored_seek.take() {
+                        if !seek_pos.is_zero() {
+                            self.player(PlayerCommand::Seek(seek_pos));
+                        }
                     }
                     self.maybe_trigger_after_load();
                 }

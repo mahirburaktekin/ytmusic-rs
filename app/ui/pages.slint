@@ -1,5 +1,5 @@
 // Album, playlist, artist, library list, grid, shelves and info pages.
-import { ScrollView, ListView } from "std-widgets.slint";
+import { ScrollView, ListView, LineEdit } from "std-widgets.slint";
 import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader } from "theme.slint";
 
 component Header inherits HorizontalLayout {
@@ -88,6 +88,20 @@ component Header inherits HorizontalLayout {
                 text: root.page.extra;
                 clicked => {
                     App.page-extra();
+                }
+            }
+
+            if App.view == 3: PillButton {
+                text: App.artist-subscribed ? "Abone olundu" : "Abone ol";
+                clicked => {
+                    App.toggle-subscribe();
+                }
+            }
+
+            if App.view == 4 && App.page-owned: PillButton {
+                text: "Sil";
+                clicked => {
+                    App.delete-playlist();
                 }
             }
         }
@@ -230,8 +244,62 @@ export component TrackListView inherits VerticalLayout {
 
 /// Albums / artists / playlists / moods as a wrapping grid.
 export component GridView inherits VerticalLayout {
+    property <bool> creating-playlist: false;
     spacing: 14px;
-    ListTitle { }
+    HorizontalLayout {
+        spacing: 10px;
+        ListTitle {
+            horizontal-stretch: 1;
+        }
+
+        if App.show-create-playlist && !root.creating-playlist: HorizontalLayout {
+            alignment: end;
+            PillButton {
+                y: (parent.height - self.height) / 2;
+                text: "Yeni çalma listesi";
+                icon: Icons.plus;
+                primary: true;
+                clicked => {
+                    root.creating-playlist = true;
+                }
+            }
+        }
+    }
+
+    if App.show-create-playlist && root.creating-playlist: HorizontalLayout {
+        spacing: 10px;
+        new-title := LineEdit {
+            placeholder-text: "Çalma listesi adı…";
+            horizontal-stretch: 1;
+            accepted => {
+                if self.text != "" {
+                    App.create-playlist(self.text);
+                    self.text = "";
+                    root.creating-playlist = false;
+                }
+            }
+        }
+
+        PillButton {
+            text: "Oluştur";
+            primary: true;
+            clicked => {
+                if new-title.text != "" {
+                    App.create-playlist(new-title.text);
+                    new-title.text = "";
+                    root.creating-playlist = false;
+                }
+            }
+        }
+
+        PillButton {
+            text: "İptal";
+            clicked => {
+                new-title.text = "";
+                root.creating-playlist = false;
+            }
+        }
+    }
 
     if App.grid-chips.length > 0: Flickable {
         height: 34px;
@@ -266,6 +334,22 @@ export component GridView inherits VerticalLayout {
 export component ShelvesView inherits VerticalLayout {
     spacing: 14px;
     ListTitle { }
+
+    if App.show-charts-country: Flickable {
+        height: 34px;
+        interactive: true;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for c in ["Global", "TR", "US", "GB", "DE"]: Chip {
+                text: c;
+                active: App.charts-country == c;
+                clicked => {
+                    App.select-charts-country(c);
+                }
+            }
+        }
+    }
 
     sv := ScrollView {
         vertical-stretch: 1;
@@ -316,9 +400,10 @@ export component InfoView inherits VerticalLayout {
     }
 
     if App.empty-cta && !App.signed-in && App.signin-busy: Text {
-        text: "Tarayıcıda giriş bekleniyor…";
+        text: App.signin-status != "" ? App.signin-status : "Tarayıcıda giriş bekleniyor…";
         font-size: 12px;
         color: Theme.muted;
         horizontal-alignment: center;
+        wrap: word-wrap;
     }
 }

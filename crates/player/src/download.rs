@@ -1,7 +1,7 @@
 //! Chunked HTTP Range downloader that fills a [`SharedBuffer`].
 //!
 //! googlevideo throttles or rejects large single requests, so the file is
-//! fetched in `Range` requests: an initial 256 KiB chunk for fast playback
+//! fetched in `Range` requests: an initial 64 KiB chunk for fast playback
 //! start, followed by 2 MiB chunks to minimize request count. Between reads
 //! the downloader checks whether a reader is blocked on a byte this request
 //! will not deliver (e.g. symphonia seeking to a `moov` atom at the end); if
@@ -15,11 +15,11 @@ use std::time::Duration;
 use crate::buffer::{SharedBuffer, MAX_BUFFER_LEN};
 
 /// Size of the very first Range request at offset 0 for fast startup.
-pub const INITIAL_CHUNK: u64 = 256 * 1024;
+pub const INITIAL_CHUNK: u64 = 64 * 1024;
 /// Bytes per subsequent Range request.
 pub const CHUNK: u64 = 2 * 1024 * 1024;
 /// Bytes per socket read (and granularity of reader wake-ups / abort checks).
-const PIECE: usize = 16 * 1024;
+const PIECE: usize = 8 * 1024;
 const MAX_RETRIES: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]

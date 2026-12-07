@@ -5,7 +5,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, ModelRc, TimerMode};
 use ytm_core::{Request, SearchFilter, SearchResults, ShelfItem};
 
-use crate::convert::{card, item_thumbs, strings};
+use crate::convert::{card, item_thumbs, strings, track_row};
 use crate::App;
 
 use super::{dispatch, Controller, Pending, Route, S_SEARCH_SONGS, S_SEARCH_VIDEOS};
@@ -40,19 +40,26 @@ impl Controller {
         self.search_history.retain(|h| h != &q);
         self.search_history.insert(0, q.clone());
         self.search_history.truncate(8);
+        self.prefs.search_history = self.search_history.clone();
+        self.save_prefs();
         let hist = strings(self.search_history.iter().map(String::as_str));
         // Navigate first so show_route() doesn't reset loading=false over our spinner.
         if !matches!(self.route, Route::Search) {
             self.go(Route::Search, true);
         }
+        self.search_loading_more = false;
         self.with_app(|a| {
             a.set_search_history(hist);
             a.set_suggestions(ModelRc::default());
+            a.set_search_has_more(false);
             a.set_loading(true);
         });
         self.search_gen += 1;
         let g = self.search_gen;
-        self.send(Request::Search { query: q, filter: self.filter }, Pending::Search(g));
+        self.send(
+            Request::Search { query: q, filter: self.filter, continuation: None },
+            Pending::Search(g),
+        );
     }
 
     pub(super) fn select_filter(&mut self, i: i32) {
@@ -74,6 +81,7 @@ impl Controller {
     }
 
     pub(super) fn apply_search(&mut self, r: SearchResults) {
+        self.search_loading_more = false;
         // Speculatively resolve the first song only when nothing is actively waiting to play.
         if self.want_play.is_none() {
             if let Some(first) = r.songs.first() {
@@ -102,6 +110,7 @@ impl Controller {
                 });
             }
         }
+        let has_more = r.continuation.is_some();
         self.with_app(|a| {
             a.set_has_top(top.is_some());
             a.set_search_top(top.unwrap_or_default());
@@ -110,9 +119,70 @@ impl Controller {
             a.set_search_albums(albums);
             a.set_search_artists(artists);
             a.set_search_playlists(playlists);
+            a.set_search_has_more(has_more);
             a.set_has_results(true);
             a.set_loading(false);
         });
         self.search = r;
+    }
+
+    pub(super) fn load_more_search(&mut self) {
+        if self.search_loading_more {
+            return;
+        }
+        let Some(cont) = self.search.continuation.clone() else { return };
+        self.search_loading_more = true;
+        let g = self.search_gen;
+        self.send(
+            Request::Search { query: self.query.clone(), filter: self.filter, continuation: Some(cont) },
+            Pending::SearchMore(g),
+        );
+    }
+
+    pub(super) fn apply_search_more(&mut self, r: SearchResults) {
+        self.search_loading_more = false;
+        self.search.continuation = r.continuation;
+
+        if !r.songs.is_empty() {
+            let start = self.search.songs.len();
+            self.search.songs.extend(r.songs);
+            if let Some((m, data)) = self.row_models.get_mut(&S_SEARCH_SONGS) {
+                for t in &self.search.songs[start..] {
+                    m.push(track_row(t));
+                }
+                *data = self.search.songs.clone();
+            }
+        }
+        if !r.videos.is_empty() {
+            let start = self.search.videos.len();
+            self.search.videos.extend(r.videos);
+            if let Some((m, data)) = self.row_models.get_mut(&S_SEARCH_VIDEOS) {
+                for t in &self.search.videos[start..] {
+                    m.push(track_row(t));
+                }
+                *data = self.search.videos.clone();
+            }
+        }
+        if !r.albums.is_empty() {
+            self.search.albums.extend(r.albums);
+            let items: Vec<ShelfItem> = self.search.albums.iter().cloned().map(ShelfItem::Album).collect();
+            let m = Self::card_model(&items);
+            self.with_app(|a| a.set_search_albums(m));
+        }
+        if !r.artists.is_empty() {
+            self.search.artists.extend(r.artists);
+            let items: Vec<ShelfItem> = self.search.artists.iter().cloned().map(ShelfItem::Artist).collect();
+            let m = Self::card_model(&items);
+            self.with_app(|a| a.set_search_artists(m));
+        }
+        if !r.playlists.is_empty() {
+            self.search.playlists.extend(r.playlists);
+            let items: Vec<ShelfItem> =
+                self.search.playlists.iter().cloned().map(ShelfItem::Playlist).collect();
+            let m = Self::card_model(&items);
+            self.with_app(|a| a.set_search_playlists(m));
+        }
+        let has_more = self.search.continuation.is_some();
+        self.with_app(|a| a.set_search_has_more(has_more));
     }
 }

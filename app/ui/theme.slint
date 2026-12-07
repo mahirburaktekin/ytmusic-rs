@@ -139,6 +139,7 @@ export global App {
     in property <[Card]> home-artists;
     in property <[TrackRow]> home-recent;
     in property <[Shelf]> home-shelves;
+    in property <bool> home-has-more;
 
     // ---- search
     in-out property <string> query;
@@ -153,13 +154,19 @@ export global App {
     in property <[Card]> search-albums;
     in property <[Card]> search-artists;
     in property <[Card]> search-playlists;
+    in property <bool> search-has-more;
 
     // ---- album / artist / playlist / list / grid / shelves pages
     in property <PageHeader> page;
+    in property <bool> page-owned;
+    in property <bool> artist-subscribed;
     in property <[TrackRow]> page-tracks;
     in property <[Shelf]> page-sections;
     in property <string> list-title;
     in property <string> list-subtitle;
+    in property <bool> show-create-playlist;
+    in property <bool> show-charts-country;
+    in property <string> charts-country: "Global";
     in property <[string]> grid-chips;
     in-out property <int> grid-chip: -1;
     in property <[Card]> grid;
@@ -176,6 +183,7 @@ export global App {
     in property <image> np-art;
     in property <bool> np-has-art;
     in property <bool> np-liked;
+    in property <bool> np-disliked;
     in property <bool> playing;
     in property <bool> buffering;
     in property <string> time-text: "00:00";
@@ -193,14 +201,19 @@ export global App {
     in property <[string]> lyrics;
     in property <int> lyric-line: -1;
     in property <string> lyrics-note;
+    in property <string> lyrics-source;
+    in property <bool> lyrics-synced;
     in property <[Card]> related;
     in property <string> related-note;
 
-    // ---- context menu
+    // ---- context menu & playlist picker
     in property <[string]> menu-items;
     in property <length> menu-x;
     in property <length> menu-y;
     in property <int> menu-tick;
+    in property <[string]> picker-playlists;
+    in property <bool> picker-loading;
+    in property <int> picker-tick;
 
     // ---- callbacks (handled in Rust, src/controller.rs)
     callback navigate(int);
@@ -218,6 +231,13 @@ export global App {
     callback play-page(bool);
     callback page-extra();
     callback load-more();
+    callback create-playlist(string);
+    callback delete-playlist();
+    callback pick-playlist(int);
+    callback create-and-add-playlist(string);
+    callback add-current-to-playlist();
+    callback toggle-subscribe();
+    callback select-charts-country(string);
     callback search-edited(string);
     callback search-submit(string);
     callback select-filter(int);
@@ -226,25 +246,32 @@ export global App {
     callback previous();
     callback seek(float);
     callback seek-relative(int);
+    callback seek-lyric(int);
     callback set-volume(float);
     callback toggle-mute();
     callback toggle-shuffle();
     callback cycle-repeat();
     callback toggle-like();
+    callback toggle-dislike();
     callback select-np-tab(int);
     callback play-queue(int);
+    callback clear-queue();
     // a row with this (source, index) became visible and has no art yet
     callback want-art(int, int);
 
-    // ---- window, theme, account
+    // ---- window, theme, account, settings
     in property <color> tint: #b5a9a4;
     in property <bool> maximized;
     in property <bool> signed-in;
     in property <string> account-name;
     in property <string> signin-status;
     in property <bool> signin-busy;
+    in property <bool> autoplay: true;
+    in property <bool> loudness-norm: true;
     in property <int> settings-tick;
     callback toggle-night();
+    callback toggle-autoplay();
+    callback toggle-loudness-norm();
     callback sign-in-google();
     callback cancel-sign-in();
     callback sign-in-browser(string);
@@ -292,6 +319,7 @@ export global Icons {
     out property <string> volume: "M4 9h4l5 -4v14l-5 -4H4z M16.5 8.5a5 5 0 0 1 0 7";
     out property <string> mute: "M4 9h4l5 -4v14l-5 -4H4z M17 9l5 6 M22 9l-5 6";
     out property <string> heart: "M12 20s-7 -4.5 -9 -9a5 5 0 0 1 9 -3a5 5 0 0 1 9 3c-2 4.5 -9 9 -9 9z";
+    out property <string> thumbs-down: "M10 15v4a3 3 0 0 0 3 3l4 -9V2H5.72a2 2 0 0 0 -2 1.7l-1.38 9a2 2 0 0 0 2 2.3H10z M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1 -2.33 2H17";
     out property <string> close: "M6 6l12 12 M18 6L6 18";
     out property <string> more: "M5 12h.01 M12 12h.01 M19 12h.01";
 }

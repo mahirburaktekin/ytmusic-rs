@@ -14,6 +14,8 @@ impl Controller {
         let empty = self.track_model(S_PAGE_TRACKS, &[]);
         self.with_app(|a| {
             a.set_page(PageHeader { kicker: kicker.to_uppercase().into(), cover: 8, ..Default::default() });
+            a.set_page_owned(false);
+            a.set_artist_subscribed(false);
             a.set_page_tracks(empty);
             a.set_page_sections(ModelRc::default());
         });
@@ -97,11 +99,27 @@ impl Controller {
         }
         let m = Self::shelf_model(&shelves);
         self.home.shelves = shelves;
+        self.home.continuation = feed.continuation;
+        self.home.loading_more = false;
         self.home.loaded = true;
+        let has_more = self.home.continuation.is_some();
         self.with_app(|a| {
             a.set_home_shelves(m);
+            a.set_home_has_more(has_more);
             a.set_loading(false);
         });
+    }
+
+    pub(super) fn apply_home_more(&mut self, feed: HomeFeed) {
+        self.home.loading_more = false;
+        self.home.continuation = feed.continuation;
+        if !feed.shelves.is_empty() {
+            self.home.shelves.extend(feed.shelves);
+            let m = Self::shelf_model(&self.home.shelves);
+            self.with_app(|a| a.set_home_shelves(m));
+        }
+        let has_more = self.home.continuation.is_some();
+        self.with_app(|a| a.set_home_has_more(has_more));
     }
 
     fn set_banner(&mut self, item: Option<ShelfItem>) {
@@ -195,10 +213,12 @@ impl Controller {
                     let sub = format!("{count} şarkı · {dur}");
                     let pid = if p.id.is_empty() { "LM".to_string() } else { p.id.clone() };
                     self.page.playlist_id = Some(pid);
+                    self.page.owned = false;
                     self.page.continuation = p.continuation;
                     let m = self.track_model(S_PAGE_TRACKS, &p.tracks);
                     self.page.tracks = p.tracks;
                     self.with_app(|a| {
+                        a.set_page_owned(false);
                         a.set_page_tracks(m);
                         a.set_list_subtitle(sub.into());
                     });
@@ -225,10 +245,14 @@ impl Controller {
                     );
                     self.set_label(&p.title);
                     self.page.playlist_id = Some(p.id.clone());
+                    self.page.owned = p.owned;
                     self.page.continuation = p.continuation;
                     let m = self.track_model(S_PAGE_TRACKS, &p.tracks);
                     self.page.tracks = p.tracks;
-                    self.with_app(|a| a.set_page_tracks(m));
+                    self.with_app(|a| {
+                        a.set_page_owned(p.owned);
+                        a.set_page_tracks(m);
+                    });
                 }
             }
             Response::Artist(ar) => {
@@ -246,6 +270,8 @@ impl Controller {
                     &ar.thumbnails,
                 );
                 self.set_label(&ar.name);
+                self.page.artist_id = Some(ar.browse_id.clone());
+                self.page.artist_subscribed = ar.subscribed;
                 self.page.shuffle_id = ar.shuffle_playlist_id.clone();
                 self.page.radio_id = ar.radio_playlist_id.clone();
                 let top: Vec<Track> = ar.top_songs.iter().take(5).cloned().collect();
@@ -272,7 +298,9 @@ impl Controller {
                 }
                 let s = Self::shelf_model(&sections);
                 self.page.sections = sections;
+                let subscribed = ar.subscribed;
                 self.with_app(|a| {
+                    a.set_artist_subscribed(subscribed);
                     a.set_page_tracks(m);
                     a.set_page_sections(s);
                 });
@@ -289,7 +317,13 @@ impl Controller {
             }
             Response::Albums(v) => self.set_grid(v.into_iter().map(ShelfItem::Album).collect()),
             Response::Artists(v) => self.set_grid(v.into_iter().map(ShelfItem::Artist).collect()),
-            Response::Playlists(v) => self.set_grid(v.into_iter().map(ShelfItem::Playlist).collect()),
+            Response::Playlists(v) => {
+                if matches!(self.route, Route::Library(Lib::Playlists)) {
+                    self.user_playlists = v.clone();
+                    self.user_playlists_loaded = true;
+                }
+                self.set_grid(v.into_iter().map(ShelfItem::Playlist).collect());
+            }
             Response::MoodCategories(cats) => {
                 self.grid_chips = cats.into_iter().flat_map(|(_, chips)| chips).collect();
                 let chips = strings(self.grid_chips.iter().map(|c| c.title.as_str()));
@@ -366,15 +400,121 @@ impl Controller {
     }
 
     pub(super) fn load_more(&mut self) {
-        if !matches!(self.route, Route::Playlist(_) | Route::Library(Lib::Liked)) || self.page.loading_more {
+        match self.route {
+            Route::Home => {
+                if self.home.loading_more {
+                    return;
+                }
+                let Some(cont) = self.home.continuation.clone() else { return };
+                self.home.loading_more = true;
+                self.send(Request::Home { continuation: Some(cont) }, Pending::HomeMore);
+            }
+            Route::Search => self.load_more_search(),
+            Route::Playlist(_) | Route::Library(Lib::Liked) => {
+                if self.page.loading_more {
+                    return;
+                }
+                let (Some(id), Some(cont)) = (self.page.playlist_id.clone(), self.page.continuation.clone())
+                else {
+                    return;
+                };
+                self.page.loading_more = true;
+                let g = self.gen;
+                self.send(Request::Playlist { id, continuation: Some(cont) }, Pending::More(g));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn toggle_subscribe(&mut self) {
+        if !self.signed_in {
+            self.toast("Abone olmak için Google hesabınla giriş yap");
             return;
         }
-        let (Some(id), Some(cont)) = (self.page.playlist_id.clone(), self.page.continuation.clone()) else {
+        let Some(channel_id) = self.page.artist_id.clone() else { return };
+        let prev = self.page.artist_subscribed;
+        let next = !prev;
+        self.page.artist_subscribed = next;
+        self.with_app(|a| a.set_artist_subscribed(next));
+        self.send(
+            Request::Subscribe { channel_id: channel_id.clone(), subscribe: next },
+            Pending::Subscribe { channel_id, prev },
+        );
+        self.toast(if next { "Abone olundu" } else { "Abonelikten çıkıldı" });
+    }
+
+    pub(super) fn create_playlist(&mut self, title: String) {
+        let title = title.trim().to_string();
+        if title.is_empty() {
             return;
-        };
-        self.page.loading_more = true;
-        let g = self.gen;
-        self.send(Request::Playlist { id, continuation: Some(cont) }, Pending::More(g));
+        }
+        if !self.signed_in {
+            self.toast("Çalma listesi oluşturmak için Google hesabınla giriş yap");
+            return;
+        }
+        self.send(
+            Request::CreatePlaylist { title, description: String::new(), video_ids: Vec::new() },
+            Pending::CreatePlaylist { added_track: false },
+        );
+    }
+
+    pub(super) fn delete_playlist(&mut self) {
+        if !self.page.owned {
+            return;
+        }
+        let Some(playlist_id) = self.page.playlist_id.clone() else { return };
+        self.send(Request::DeletePlaylist { playlist_id }, Pending::DeletePlaylist);
+    }
+
+    pub(super) fn open_playlist_picker(&mut self, video_id: String) {
+        if !self.signed_in {
+            self.toast("Çalma listesine eklemek için Google hesabınla giriş yap");
+            return;
+        }
+        self.picker_video_id = Some(video_id);
+        if self.user_playlists_loaded {
+            let titles = strings(self.user_playlists.iter().map(|p| p.title.as_str()));
+            self.with_app(|a| {
+                a.set_picker_playlists(titles);
+                a.set_picker_loading(false);
+                a.set_picker_tick(a.get_picker_tick() + 1);
+            });
+        } else {
+            self.with_app(|a| {
+                a.set_picker_playlists(ModelRc::default());
+                a.set_picker_loading(true);
+                a.set_picker_tick(a.get_picker_tick() + 1);
+            });
+            self.send(Request::LibraryPlaylists, Pending::PickerPlaylists);
+        }
+    }
+
+    pub(super) fn add_current_to_playlist(&mut self) {
+        if let Some(id) = self.current_id().map(str::to_string) {
+            self.open_playlist_picker(id);
+        }
+    }
+
+    pub(super) fn pick_playlist(&mut self, idx: i32) {
+        let Some(video_id) = self.picker_video_id.take() else { return };
+        let Some(pl) = self.user_playlists.get(idx.max(0) as usize).cloned() else { return };
+        self.send(
+            Request::AddToPlaylist { playlist_id: pl.id, video_ids: vec![video_id] },
+            Pending::AddToPlaylist { title: pl.title },
+        );
+    }
+
+    pub(super) fn create_and_add_playlist(&mut self, title: String) {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let video_ids = self.picker_video_id.take().into_iter().collect::<Vec<_>>();
+        let added_track = !video_ids.is_empty();
+        self.send(
+            Request::CreatePlaylist { title, description: String::new(), video_ids },
+            Pending::CreatePlaylist { added_track },
+        );
     }
 
     pub(super) fn play_page(&mut self, shuffle: bool) {
@@ -408,6 +548,7 @@ impl Controller {
                     self.play_current();
                 } else {
                     self.after_load_if_loaded();
+                    self.save_session();
                 }
                 self.toast(&format!("{n} şarkı sıraya eklendi"));
             }

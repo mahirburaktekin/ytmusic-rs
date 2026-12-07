@@ -212,6 +212,7 @@ fn artist_page() {
     let a = artist::parse_artist("UCezhel", &fixture("artist.json")).unwrap();
     assert_eq!(a.name, "Ezhel");
     assert_eq!(a.subscribers.as_deref(), Some("3,1 Mn"));
+    assert!(!a.subscribed);
     assert_eq!(a.shuffle_playlist_id.as_deref(), Some("RDAOezhel_shuffle"));
     assert_eq!(a.radio_playlist_id.as_deref(), Some("RDEMezhel_radio"));
     assert_eq!(a.description.as_deref(), Some("Ezhel, Türk rapçi."));

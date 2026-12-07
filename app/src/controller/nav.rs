@@ -64,6 +64,8 @@ impl Controller {
             }
             a.set_loading(false);
             a.set_empty_cta(false);
+            a.set_show_create_playlist(false);
+            a.set_show_charts_country(false);
         });
         let view = |c: &mut Controller, v: i32| c.with_app(|a| a.set_view(v));
         let loading = |c: &mut Controller| c.with_app(|a| a.set_loading(true));
@@ -77,10 +79,18 @@ impl Controller {
                 }
             }
             Route::Explore => {
+                let country = self
+                    .prefs
+                    .charts_country
+                    .clone()
+                    .or_else(|| std::env::var("YTM_REGION").ok().filter(|s| !s.trim().is_empty()));
+                let active_label = self.prefs.charts_country.as_deref().unwrap_or("Global").to_string();
                 self.with_app(|a| {
                     a.set_tab(1);
                     a.set_list_title("Akış".into());
                     a.set_list_subtitle("Keşfet, yeni çıkanlar ve listeler".into());
+                    a.set_show_charts_country(true);
+                    a.set_charts_country(active_label.into());
                     a.set_shelves(ModelRc::default());
                 });
                 self.shelves.clear();
@@ -89,7 +99,7 @@ impl Controller {
                 loading(self);
                 self.send(Request::Explore, Pending::View(gen));
                 self.send(Request::NewReleases, Pending::View(gen));
-                self.send(Request::Charts { country: None }, Pending::View(gen));
+                self.send(Request::Charts { country }, Pending::View(gen));
             }
             Route::Search => {
                 view(self, V_SEARCH);
@@ -133,6 +143,9 @@ impl Controller {
                 };
                 self.clear_page("");
                 self.clear_grid(title);
+                if lib == Lib::Playlists {
+                    self.with_app(|a| a.set_show_create_playlist(true));
+                }
                 view(self, v);
                 self.set_label(title);
                 loading(self);
@@ -289,6 +302,22 @@ impl Controller {
         match i {
             1 => self.toast("Yeni bildirim yok"),
             _ => self.with_app(|a| a.set_settings_tick(a.get_settings_tick() + 1)),
+        }
+    }
+
+    pub(super) fn select_charts_country(&mut self, code: String) {
+        let trimmed = code.trim();
+        let next = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("Global") {
+            None
+        } else {
+            Some(trimmed.to_uppercase())
+        };
+        self.prefs.charts_country = next.clone();
+        self.save_prefs();
+        let label = next.as_deref().unwrap_or("Global").to_string();
+        self.with_app(|a| a.set_charts_country(label.into()));
+        if matches!(self.route, Route::Explore) {
+            self.show_route();
         }
     }
 }

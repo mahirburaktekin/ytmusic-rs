@@ -1,6 +1,6 @@
 // Window chrome: custom title bar, resize edges and the settings popup.
 import { Theme, App, Icon, Icons } from "theme.slint";
-import { LineEdit } from "std-widgets.slint";
+import { LineEdit, ListView } from "std-widgets.slint";
 
 component WinButton inherits Rectangle {
     in property <string> icon;
@@ -216,10 +216,47 @@ component Chip inherits Rectangle {
     }
 }
 
+component ToggleRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled();
+    spacing: 12px;
+    Text {
+        text: root.label;
+        font-size: 14px;
+        color: Theme.ink;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+
+    Rectangle {
+        width: 46px;
+        height: 26px;
+        y: 0;
+        border-radius: 13px;
+        background: root.checked ? Theme.accent : Theme.divider;
+        Rectangle {
+            x: root.checked ? parent.width - 23px : 3px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: root.checked ? Theme.dark : #ffffff;
+            animate x { duration: 150ms; }
+        }
+
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.toggled();
+            }
+        }
+    }
+}
+
 export component SettingsPopup inherits PopupWindow {
     property <bool> show-advanced: false;
     width: 390px;
-    height: App.signed-in ? 270px : (root.show-advanced ? 470px : 340px);
+    height: App.signed-in ? 350px : (root.show-advanced ? 550px : 420px);
     close-policy: PopupClosePolicy.close-on-click-outside;
     Rectangle {
         border-radius: 18px;
@@ -239,37 +276,27 @@ export component SettingsPopup inherits PopupWindow {
                 color: Theme.ink;
             }
 
-            HorizontalLayout {
-                spacing: 12px;
-                Text {
-                    text: "Koyu tema";
-                    font-size: 14px;
-                    color: Theme.ink;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
+            ToggleRow {
+                label: "Koyu tema";
+                checked: Theme.night;
+                toggled => {
+                    App.toggle-night();
                 }
+            }
 
-                Rectangle {
-                    width: 46px;
-                    height: 26px;
-                    y: 0;
-                    border-radius: 13px;
-                    background: Theme.night ? Theme.accent : Theme.divider;
-                    Rectangle {
-                        x: Theme.night ? parent.width - 23px : 3px;
-                        width: 20px;
-                        height: 20px;
-                        border-radius: 10px;
-                        background: Theme.night ? Theme.dark : #ffffff;
-                        animate x { duration: 150ms; }
-                    }
+            ToggleRow {
+                label: "Otomatik çalma";
+                checked: App.autoplay;
+                toggled => {
+                    App.toggle-autoplay();
+                }
+            }
 
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            App.toggle-night();
-                        }
-                    }
+            ToggleRow {
+                label: "Ses dengeleme";
+                checked: App.loudness-norm;
+                toggled => {
+                    App.toggle-loudness-norm();
                 }
             }
 
@@ -320,7 +347,7 @@ export component SettingsPopup inherits PopupWindow {
             if !App.signed-in && App.signin-busy: HorizontalLayout {
                 spacing: 10px;
                 Text {
-                    text: "Tarayıcıda giriş bekleniyor…";
+                    text: App.signin-status != "" ? App.signin-status : "Tarayıcıda giriş bekleniyor…";
                     font-size: 12px;
                     font-weight: 500;
                     color: Theme.ink;
@@ -449,6 +476,105 @@ export component SettingsPopup inherits PopupWindow {
 
             Rectangle {
                 vertical-stretch: 1;
+            }
+        }
+    }
+}
+
+export component PlaylistPickerPopup inherits PopupWindow {
+    width: 340px;
+    height: 360px;
+    close-policy: PopupClosePolicy.close-on-click-outside;
+    Rectangle {
+        border-radius: 18px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: #00000040;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: "Çalma listesine ekle";
+                font-size: 16px;
+                font-weight: 600;
+                color: Theme.ink;
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                if App.picker-loading: Text {
+                    text: "Listeler yükleniyor…";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+                if !App.picker-loading && App.picker-playlists.length == 0: Text {
+                    text: "Henüz çalma listen yok.";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+                if !App.picker-loading && App.picker-playlists.length > 0: ListView {
+                    for name[i] in App.picker-playlists: Rectangle {
+                        height: 40px;
+                        border-radius: 10px;
+                        background: pta.has-hover ? Theme.light : transparent;
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            height: parent.height;
+                            text: name;
+                            font-size: 14px;
+                            color: Theme.ink;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        pta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                App.pick-playlist(i);
+                                root.close();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                new-pl := LineEdit {
+                    placeholder-text: "Yeni liste adı…";
+                    horizontal-stretch: 1;
+                    accepted => {
+                        if self.text != "" {
+                            App.create-and-add-playlist(self.text);
+                            self.text = "";
+                            root.close();
+                        }
+                    }
+                }
+
+                Chip {
+                    text: "Oluştur";
+                    clicked => {
+                        if new-pl.text != "" {
+                            App.create-and-add-playlist(new-pl.text);
+                            new-pl.text = "";
+                            root.close();
+                        }
+                    }
+                }
             }
         }
     }

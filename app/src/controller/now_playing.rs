@@ -54,14 +54,23 @@ impl Controller {
         }
     }
 
+    pub(super) fn seek_lyric(&mut self, idx: i32) {
+        if let Some(&ms) = self.synced.get(idx.max(0) as usize) {
+            self.seek_to(std::time::Duration::from_millis(ms as u64));
+        }
+    }
+
     pub(super) fn apply_lyrics(&mut self, l: Option<Lyrics>) {
         self.last_line = -2;
         match l {
             Some(l) if !l.synced.is_empty() => {
                 self.synced = l.synced.iter().map(|s| s.start_ms).collect();
                 let lines = strings(l.synced.iter().map(|s| s.text.as_str()));
+                let src = l.source.unwrap_or_default();
                 self.with_app(|a| {
                     a.set_lyrics(lines);
+                    a.set_lyrics_synced(true);
+                    a.set_lyrics_source(src.into());
                     a.set_lyrics_note(SharedString::new());
                 });
                 self.update_position_ui();
@@ -69,8 +78,11 @@ impl Controller {
             Some(l) if !l.text.trim().is_empty() => {
                 self.synced.clear();
                 let lines = strings(l.text.lines());
+                let src = l.source.unwrap_or_default();
                 self.with_app(|a| {
                     a.set_lyrics(lines);
+                    a.set_lyrics_synced(false);
+                    a.set_lyrics_source(src.into());
                     a.set_lyric_line(-1);
                     a.set_lyrics_note(SharedString::new());
                 });
@@ -79,6 +91,8 @@ impl Controller {
                 self.synced.clear();
                 self.with_app(|a| {
                     a.set_lyrics(ModelRc::default());
+                    a.set_lyrics_synced(false);
+                    a.set_lyrics_source(SharedString::new());
                     a.set_lyrics_note("Bu şarkı için söz bulunamadı.".into());
                 });
             }
@@ -100,6 +114,8 @@ impl Controller {
             self.synced.clear();
             self.with_app(|a| {
                 a.set_lyrics(ModelRc::default());
+                a.set_lyrics_synced(false);
+                a.set_lyrics_source(SharedString::new());
                 a.set_lyrics_note("Sözler yüklenemedi.".into());
             });
         }

@@ -22,8 +22,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crossbeam_channel::Sender;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use ytm_core::{
-    Envelope, LikeStatus, MoodChip, PlayerCommand, Queue, Request, RequestId, Response,
-    SearchFilter, SearchResults, Shelf as CoreShelf, ShelfItem, StreamInfo, Thumbnail, Track,
+    Envelope, LikeStatus, MoodChip, PlayerCommand, PlaylistSummary, Queue, RepeatMode, Request,
+    RequestId, Response, SearchFilter, SearchResults, Shelf as CoreShelf, ShelfItem, StreamInfo,
+    Thumbnail, Track,
 };
 
 use crate::convert::{card, item_thumbs, strings, track_row};
@@ -87,6 +88,17 @@ pub fn dispatch(f: impl FnOnce(&mut Controller) + 'static) {
     });
 }
 
+/// Synchronously persist the current playback session (called on app exit).
+pub fn save_session_now() {
+    CTRL.with(|c| {
+        if let Some(ctrl) = c.borrow().as_ref() {
+            if let Ok(c) = ctrl.try_borrow() {
+                c.save_session();
+            }
+        }
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lib {
     Songs,
@@ -139,12 +151,14 @@ pub(super) enum Watch {
 #[derive(Debug)]
 pub(super) enum Pending {
     Home,
+    HomeMore,
     BannerDetails,
     HomeRecent,
     Account,
     SignIn,
     SignOut,
     Search(u64),
+    SearchMore(u64),
     Suggest(u64),
     /// Data for the current view (checked against the view generation).
     View(u64),
@@ -155,6 +169,12 @@ pub(super) enum Pending {
     Related(String),
     PlayTracks { shuffle: bool },
     Rate { video_id: String, prev_status: LikeStatus },
+    Subscribe { channel_id: String, prev: bool },
+    CreatePlaylist { added_track: bool },
+    DeletePlaylist,
+    PickerPlaylists,
+    AddToPlaylist { title: String },
+    RemoveFromPlaylist,
     Silent,
 }
 
@@ -163,9 +183,14 @@ pub(super) enum MenuAction {
     AddToQueue(Track),
     Radio(Track),
     Like(Track),
+    Dislike(Track),
+    AddToPlaylist(Track),
+    RemoveFromPlaylist { index: usize, track: Track },
+    CopyLink(String),
     GoArtist(String),
     GoAlbum(String),
     QueuePlay(usize),
+    QueueMove(usize, usize),
     QueueMoveNext(usize),
     QueueRemove(usize),
 }
@@ -178,6 +203,8 @@ pub(super) struct HomeData {
     pub(super) shelves: Vec<CoreShelf>,
     pub(super) chips: Vec<MoodChip>,
     pub(super) recent: Vec<Track>,
+    pub(super) continuation: Option<String>,
+    pub(super) loading_more: bool,
 }
 
 #[derive(Default)]
@@ -188,6 +215,9 @@ pub(super) struct PageData {
     pub(super) shuffle_id: Option<String>,
     pub(super) radio_id: Option<String>,
     pub(super) playlist_id: Option<String>,
+    pub(super) artist_id: Option<String>,
+    pub(super) artist_subscribed: bool,
+    pub(super) owned: bool,
     pub(super) continuation: Option<String>,
     pub(super) loading_more: bool,
 }
@@ -205,6 +235,9 @@ pub struct Controller {
     next_id: RequestId,
     pending: HashMap<RequestId, Pending>,
 
+    // persisted preferences
+    pub(super) prefs: crate::config::Prefs,
+
     // auth
     pub(super) signed_in: bool,
     pub(super) had_startup_cookie: bool,
@@ -219,6 +252,7 @@ pub struct Controller {
     pub(super) home: HomeData,
     pub(super) search: SearchResults,
     pub(super) search_gen: u64,
+    pub(super) search_loading_more: bool,
     pub(super) query: String,
     pub(super) filter: SearchFilter,
     pub(super) search_history: Vec<String>,
@@ -228,6 +262,11 @@ pub struct Controller {
     pub(super) shelves: Vec<CoreShelf>,
     pub(super) related: Vec<ShelfItem>,
     pub(super) row_models: HashMap<i32, (Rc<VecModel<TrackRow>>, Vec<Track>)>,
+
+    // playlist picker cache
+    pub(super) user_playlists: Vec<PlaylistSummary>,
+    pub(super) user_playlists_loaded: bool,
+    pub(super) picker_video_id: Option<String>,
 
     // playback
     pub(super) queue: Queue,
@@ -245,6 +284,8 @@ pub struct Controller {
     pub(super) advance_after_extend: bool,
     pub(super) autoplay: bool,
     pub(super) playing: bool,
+    pub(super) restored_paused: bool,
+    pub(super) restored_seek: Option<Duration>,
     pub(super) position: Duration,
     pub(super) duration: Option<Duration>,
     pub(super) volume: f32,
@@ -269,12 +310,19 @@ pub struct Controller {
 impl Controller {
     fn new(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sender<PlayerCommand>) -> Self {
         let had_cookie = crate::config::load_cookie().is_some();
+        let prefs = crate::config::load_prefs();
+        let mut queue = Queue::new();
+        queue.repeat = prefs.repeat;
+        queue.set_shuffle(prefs.shuffle);
+        let autoplay = prefs.autoplay;
+        let search_history = prefs.search_history.clone();
         Controller {
             ui: ui.as_weak(),
             req_tx,
             player_tx,
             next_id: 1,
             pending: HashMap::new(),
+            prefs,
             signed_in: had_cookie,
             had_startup_cookie: had_cookie,
             gen: 0,
@@ -284,16 +332,20 @@ impl Controller {
             home: HomeData::default(),
             search: SearchResults::default(),
             search_gen: 0,
+            search_loading_more: false,
             query: String::new(),
             filter: SearchFilter::All,
-            search_history: Vec::new(),
+            search_history,
             page: PageData::default(),
             grid: Vec::new(),
             grid_chips: Vec::new(),
             shelves: Vec::new(),
             related: Vec::new(),
             row_models: HashMap::new(),
-            queue: Queue::new(),
+            user_playlists: Vec::new(),
+            user_playlists_loaded: false,
+            picker_video_id: None,
+            queue,
             current: None,
             streams: HashMap::new(),
             stream_inflight: HashSet::new(),
@@ -306,8 +358,10 @@ impl Controller {
             preloaded_current_next: false,
             radio_inflight: false,
             advance_after_extend: false,
-            autoplay: true,
+            autoplay,
             playing: false,
+            restored_paused: false,
+            restored_seek: None,
             position: Duration::ZERO,
             duration: None,
             volume: crate::config::load_volume(),
@@ -360,6 +414,22 @@ impl Controller {
         });
     }
 
+    pub(super) fn save_prefs(&self) {
+        crate::config::save_prefs(&self.prefs);
+    }
+
+    pub(super) fn save_session(&self) {
+        if self.queue.is_empty() {
+            crate::config::save_session(None);
+        } else {
+            let session = crate::config::SavedSession {
+                queue: self.queue.clone(),
+                position_secs: self.position.as_secs(),
+            };
+            crate::config::save_session(Some(&session));
+        }
+    }
+
     fn start(&mut self) {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<Theme>().set_night(crate::config::load_night());
@@ -367,15 +437,35 @@ impl Controller {
         self.apply_tint();
         let volume = self.volume;
         let muted = self.muted;
+        let autoplay = self.prefs.autoplay;
+        let loudness_norm = self.prefs.loudness_norm;
+        let shuffle = self.queue.is_shuffled();
+        let repeat = match self.queue.repeat {
+            RepeatMode::Off => 0,
+            RepeatMode::All => 1,
+            RepeatMode::One => 2,
+        };
+        let charts_country = self.prefs.charts_country.as_deref().unwrap_or("Global").to_string();
+        let hist = strings(self.search_history.iter().map(String::as_str));
         self.with_app(|a| {
             a.set_volume(volume);
             a.set_muted(muted);
+            a.set_autoplay(autoplay);
+            a.set_loudness_norm(loudness_norm);
+            a.set_shuffle(shuffle);
+            a.set_repeat(repeat);
+            a.set_charts_country(charts_country.into());
+            a.set_search_history(hist);
             a.set_buffered(0.0);
             a.set_wave(ModelRc::new(VecModel::from(theme::placeholder_wave(""))));
             a.set_lyrics_note("Sözler için bir şarkı çalın.".into());
             a.set_related_note("İlgili içerik için bir şarkı çalın.".into());
         });
         self.player(PlayerCommand::SetVolume(if muted { 0.0 } else { volume }));
+        self.player(PlayerCommand::SetLoudnessNorm(loudness_norm));
+        if let Some(session) = crate::config::load_session() {
+            self.restore_session(session);
+        }
         self.send(Request::Home { continuation: None }, Pending::Home);
         self.send(Request::History, Pending::HomeRecent);
         self.send(Request::Account, Pending::Account);
@@ -453,6 +543,16 @@ impl Controller {
                 Pending::Watch(Watch::Meta(v)) => self.on_meta_error(&v),
                 Pending::Lyrics(v) => self.on_lyrics_error(&v),
                 Pending::Related(v) => self.on_related_error(&v),
+                Pending::HomeMore => {
+                    self.home.loading_more = false;
+                    self.toast(&friendly_error(message));
+                }
+                Pending::SearchMore(g) => {
+                    if g == self.search_gen {
+                        self.search_loading_more = false;
+                    }
+                    self.toast(&friendly_error(message));
+                }
                 Pending::More(g) => {
                     if g == self.gen {
                         self.page.loading_more = false;
@@ -463,8 +563,22 @@ impl Controller {
                 Pending::Rate { video_id, prev_status } => {
                     self.liked.insert(video_id.clone(), prev_status);
                     if self.current_id() == Some(video_id.as_str()) {
-                        self.with_app(|a| a.set_np_liked(prev_status == LikeStatus::Like));
+                        self.with_app(|a| {
+                            a.set_np_liked(prev_status == LikeStatus::Like);
+                            a.set_np_disliked(prev_status == LikeStatus::Dislike);
+                        });
                     }
+                    self.toast(&friendly_error(message));
+                }
+                Pending::Subscribe { channel_id, prev } => {
+                    if self.page.artist_id.as_deref() == Some(channel_id.as_str()) {
+                        self.page.artist_subscribed = prev;
+                        self.with_app(|a| a.set_artist_subscribed(prev));
+                    }
+                    self.toast(&friendly_error(message));
+                }
+                Pending::PickerPlaylists => {
+                    self.with_app(|a| a.set_picker_loading(false));
                     self.toast(&friendly_error(message));
                 }
                 Pending::View(g) => {
@@ -499,6 +613,7 @@ impl Controller {
         }
         match (pending, resp) {
             (Pending::Home, Response::Home(feed)) => self.apply_home(feed, true),
+            (Pending::HomeMore, Response::Home(feed)) => self.apply_home_more(feed),
             (Pending::View(g), Response::Home(feed)) if g == self.gen => self.apply_home(feed, false),
             (Pending::BannerDetails, Response::Playlist(p)) => self.apply_banner_details(p),
             (Pending::HomeRecent, Response::Tracks(t)) => {
@@ -525,6 +640,7 @@ impl Controller {
                 }
             }
             (Pending::Search(g), Response::Search(r)) if g == self.search_gen => self.apply_search(r),
+            (Pending::SearchMore(g), Response::Search(r)) if g == self.search_gen => self.apply_search_more(r),
             (Pending::Suggest(g), Response::SearchSuggestions(s)) if g == self.search_gen => {
                 let m = strings(s.iter().map(String::as_str));
                 self.with_app(|a| a.set_suggestions(m));
@@ -549,6 +665,38 @@ impl Controller {
             (Pending::PlayTracks { shuffle }, Response::Tracks(t)) => self.play_list(t, 0, shuffle),
             (Pending::PlayTracks { shuffle }, Response::Playlist(p)) => self.play_list(p.tracks, 0, shuffle),
             (Pending::Rate { .. }, Response::Done { .. }) => {}
+            (Pending::Subscribe { .. }, Response::Done { .. }) => {}
+            (Pending::CreatePlaylist { added_track }, Response::Done { .. }) => {
+                self.user_playlists.clear();
+                self.user_playlists_loaded = false;
+                self.toast(if added_track {
+                    "Yeni çalma listesi oluşturuldu ve şarkı eklendi"
+                } else {
+                    "Çalma listesi oluşturuldu"
+                });
+                if matches!(self.route, Route::Library(Lib::Playlists)) {
+                    self.show_route();
+                }
+            }
+            (Pending::DeletePlaylist, Response::Done { .. }) => {
+                self.user_playlists.clear();
+                self.user_playlists_loaded = false;
+                self.toast("Çalma listesi silindi");
+                self.back();
+            }
+            (Pending::PickerPlaylists, Response::Playlists(v)) => {
+                let titles = strings(v.iter().map(|p| p.title.as_str()));
+                self.user_playlists = v;
+                self.user_playlists_loaded = true;
+                self.with_app(|a| {
+                    a.set_picker_playlists(titles);
+                    a.set_picker_loading(false);
+                });
+            }
+            (Pending::AddToPlaylist { title }, Response::Done { .. }) => {
+                self.toast(&format!("\"{title}\" listesine eklendi"));
+            }
+            (Pending::RemoveFromPlaylist, Response::Done { .. }) => {}
             (p, r) => log::debug!("ignored response {p:?}: {}", resp_name(&r)),
         }
     }
@@ -645,6 +793,13 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_play_page(|s| dispatch(move |c| c.play_page(s)));
     a.on_page_extra(|| dispatch(|c| c.page_extra()));
     a.on_load_more(|| dispatch(|c| c.load_more()));
+    a.on_create_playlist(|t| dispatch(move |c| c.create_playlist(t.into())));
+    a.on_delete_playlist(|| dispatch(|c| c.delete_playlist()));
+    a.on_pick_playlist(|i| dispatch(move |c| c.pick_playlist(i)));
+    a.on_create_and_add_playlist(|t| dispatch(move |c| c.create_and_add_playlist(t.into())));
+    a.on_add_current_to_playlist(|| dispatch(|c| c.add_current_to_playlist()));
+    a.on_toggle_subscribe(|| dispatch(|c| c.toggle_subscribe()));
+    a.on_select_charts_country(|code| dispatch(move |c| c.select_charts_country(code.into())));
     a.on_search_edited(|t| dispatch(move |c| c.search_edited(t.into())));
     a.on_search_submit(|t| dispatch(move |c| c.search_submit(t.into())));
     a.on_select_filter(|i| dispatch(move |c| c.select_filter(i)));
@@ -653,15 +808,20 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_previous(|| dispatch(|c| c.previous()));
     a.on_seek(|f| dispatch(move |c| c.seek_fraction(f)));
     a.on_seek_relative(|s| dispatch(move |c| c.seek_relative(s)));
+    a.on_seek_lyric(|i| dispatch(move |c| c.seek_lyric(i)));
     a.on_set_volume(|v| dispatch(move |c| c.set_volume(v)));
     a.on_toggle_mute(|| dispatch(|c| c.toggle_mute()));
     a.on_toggle_shuffle(|| dispatch(|c| c.toggle_shuffle()));
     a.on_cycle_repeat(|| dispatch(|c| c.cycle_repeat()));
     a.on_toggle_like(|| dispatch(|c| c.toggle_like()));
+    a.on_toggle_dislike(|| dispatch(|c| c.toggle_dislike()));
     a.on_select_np_tab(|i| dispatch(move |c| c.select_np_tab(i)));
     a.on_play_queue(|i| dispatch(move |c| c.play_queue(i)));
+    a.on_clear_queue(|| dispatch(|c| c.clear_queue()));
     a.on_want_art(|s, i| dispatch(move |c| c.want_art(s, i)));
     a.on_toggle_night(|| dispatch(|c| c.toggle_night()));
+    a.on_toggle_autoplay(|| dispatch(|c| c.toggle_autoplay()));
+    a.on_toggle_loudness_norm(|| dispatch(|c| c.toggle_loudness_norm()));
     a.on_sign_in_google(|| dispatch(|c| c.sign_in_google()));
     a.on_cancel_sign_in(|| dispatch(|c| c.cancel_sign_in()));
     a.on_sign_in_browser(|b| dispatch(move |c| c.sign_in(Some(b.to_string()), None)));

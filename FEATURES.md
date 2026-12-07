@@ -12,65 +12,65 @@ Durum işaretleri:
 ## 1. Keşif ve ana sayfa
 - [x] Ana sayfa akışı: hızlı seçimler, senin için karışımlar, önerilen albümler, yeniden dinle
 - [x] Ruh hali / tür çipleri (Enerji, Rahatla, Odak, Antrenman, Yolculuk, Parti, Uyku...)
-- [~] Sonsuz kaydırma (devam token'ları) — çalma listeleri ve beğenilen şarkılarda aktif
+- [x] Sonsuz kaydırma (devam token'ları) — ana sayfa, arama, çalma listeleri ve beğenilen şarkılarda aktif
 - [x] Keşfet sayfası: yeni çıkanlar, listeler (charts), ruh halleri ve türler
-- [~] Ülkeye göre listeler: en iyi şarkılar, en iyi videolar, trendler, en iyi sanatçılar (`YTM_REGION` ile)
+- [x] Ülkeye göre listeler: en iyi şarkılar, en iyi videolar, trendler, en iyi sanatçılar (`Global`, `TR`, `US`, `GB`, `DE` seçici ve `YTM_REGION`)
 - [x] Ruh hali / tür kategorisine göre çalma listeleri
 - [x] Kişisel karışımlar: Senin Karışımın, Keşif Karışımı, Yeni Çıkanlar Karışımı (Giriş)
 
 ## 2. Arama
 - [x] Anlık arama önerileri
 - [x] Birleşik sonuçlar: en iyi sonuç, şarkılar, videolar, albümler, sanatçılar, çalma listeleri
-- [x] Filtreler: Şarkılar, Videolar, Albümler, Sanatçılar, Topluluk listeleri, Podcast'ler
-- [ ] Sonuçlarda daha fazlası yükleme
-- [x] Arama geçmişi (yerel)
+- [x] Filtreler: Şarkılar, Videolar, Albümler, Sanatçılar, Çalma listeleri, Topluluk listeleri, Podcast'ler
+- [x] Sonuçlarda daha fazlası yükleme
+- [x] Arama geçmişi (yerel, oturumlar arası kalıcı)
 
 ## 3. Sayfalar
 - [x] Albüm sayfası: kapak, yıl, tür (albüm/single/EP), şarkı listesi, süre, tümünü çal, karıştır
-- [~] Sanatçı sayfası: popüler şarkılar, albümler, single'lar, videolar, benzer sanatçılar, karıştır, radyo (abone ol API'de hazır, arayüzde eklenecek)
-- [x] Çalma listesi sayfası: açıklama, yazar, şarkı sayısı ve süre, sayfalı yükleme
+- [x] Sanatçı sayfası: popüler şarkılar, albümler, single'lar, videolar, benzer sanatçılar, karıştır, radyo, abone ol
+- [x] Çalma listesi sayfası: açıklama, yazar, şarkı sayısı ve süre, sayfalı yükleme, sahip olunan listeyi silme
 - [ ] Podcast ve bölüm sayfaları
 
 ## 4. Çalma ve oynatıcı
 - [x] Çal / duraklat, önceki / sonraki, ileri-geri sarma
-- [x] Ses seviyesi ve sessiz (oturumlar arası kalıcı)
+- [x] Ses seviyesi, sessiz, karıştırma, tekrar ve çalma oturumu (oturumlar arası kalıcı)
 - [x] Karıştırma (shuffle)
 - [x] Tekrar modları: kapalı, tümü, tek şarkı
-- [~] Sıra: sıradakine ekle, sıranın sonuna ekle, sıradakine taşı, sıradan çıkar (sürükleyerek yeniden sıralama henüz yok)
+- [~] Sıra: sıradakine ekle, sıranın sonuna ekle, sıradakine taşı, yukarı/aşağı taşı, sıradan çıkar, sırayı temizle (sürükleyerek yeniden sıralama henüz yok)
 - [x] Radyo başlat: şarkıdan, albümden, sanatçıdan, çalma listesinden
-- [x] Otomatik çalma: sıra bitince benzer şarkılarla devam
-- [x] Boşluksuz geçiş ve bir sonraki şarkıyı önceden yükleme
-- [x] Ses normalizasyonu (loudness)
+- [x] Otomatik çalma: sıra bitince benzer şarkılarla devam (ayarlardan açılıp kapatılabilir)
+- [~] Bir sonraki şarkıyı önceden yükleme (gerçek boşluksuz / gapless ses birleştirme henüz yok)
+- [x] Ses normalizasyonu (loudness, ayarlardan açılıp kapatılabilir)
 - [ ] Ses kalitesi seçimi (düşük / normal / yüksek)
 - [ ] Şarkı ↔ video geçişi (desteklenen şarkılarda)
 - [x] Ses dalgası / ilerleme çubuğu (önbellek ilerlemesiyle)
 
 ## 5. Şu an çalıyor
 - [x] Kapak, başlık, sanatçı, albüm
-- [x] Sıradaki sekmesi
-- [x] Şarkı sözleri (düz metin; destekleniyorsa zaman senkronlu)
+- [x] Sıradaki sekmesi (sıra temizleme ve yukarı/aşağı taşıma dahil)
+- [x] Şarkı sözleri (düz metin; destekleniyorsa zaman senkronlu, otomatik kaydırma, tıklayıp sarma ve kaynak bilgisi)
 - [x] İlgili sekmesi: benzer şarkılar, sanatçılar, listeler
 - [ ] Tam ekran şu an çalıyor görünümü
 
 ## 6. Kitaplık (Giriş)
-- [x] Çalma listeleri, şarkılar, albümler, sanatçılar, abonelikler
+- [~] Çalma listeleri, şarkılar, albümler, sanatçılar (abonelikler ayrı bir görünüm değil)
 - [x] Beğenilen şarkılar
 - [x] Geçmiş (son çalınanlar)
 - [ ] Yüklenen müzikler (kullanıcının kendi dosyaları)
 - [ ] Kitaplığa ekle / kitaplıktan çıkar
 
 ## 7. Etkileşim (Giriş)
-- [~] Beğen / beğeniyi kaldır (beğenme eylemi arayüzde eklenecek)
-- [~] Çalma listesi oluşturma, düzenleme, silme; şarkı ekleme ve çıkarma (`ytm-api`'de hazır, arayüzde eklenecek)
-- [~] Sanatçıya abone olma / abonelikten çıkma (`ytm-api`'de hazır, arayüzde eklenecek)
-- [ ] Paylaş (bağlantıyı kopyala)
+- [x] Beğen / beğenme / beğeniyi kaldır
+- [~] Çalma listesi oluşturma, silme; şarkı ekleme ve çıkarma (ad/açıklama düzenleme henüz yok)
+- [x] Sanatçıya abone olma / abonelikten çıkma
+- [x] Paylaş (bağlantıyı kopyala)
 
 ## 8. Hesap ve ayarlar
-- [x] Google hesabıyla giriş (tek tıkla tarayıcı penceresi, yerel tarayıcı çerezleri veya elle çerez)
+- [x] Google hesabıyla giriş (tarayıcı penceresiyle 2 aşamalı giriş, yerel tarayıcı çerezleri veya elle çerez)
 - [x] Hesap bilgisi ve avatar
-- [~] Dil ve bölge (`YTM_LANG` / `YTM_REGION` ortam değişkenleri)
+- [~] Dil ve bölge (Keşfet listelerinde ülke seçici; genel dil/bölge `YTM_LANG` / `YTM_REGION` ortam değişkenleri ile)
 - [ ] Gizli mod / geçmişi duraklat
-- [ ] Ses kalitesi, normalizasyon ve otomatik çalma ayarları
+- [~] Ses normalizasyonu ve otomatik çalma ayarları (ses kalitesi seçimi henüz yok)
 
 ## 9. Masaüstüne özel
 - [ ] Medya tuşları ve işletim sistemi medya kontrolleri (MPRIS / SMTC / Now Playing)

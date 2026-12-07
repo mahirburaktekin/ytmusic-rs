@@ -1,7 +1,7 @@
 // "Göz at" home: orange featured banner, popular artists, recent rows,
 // mood chips and the rest of the home feed shelves.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, PillButton } from "theme.slint";
 
 export component FeaturedBanner inherits Rectangle {
     in property <Banner> banner;
@@ -241,6 +241,23 @@ export component HomeView inherits Rectangle {
                 src: Src.home-shelves;
                 shelf-index: i;
             }
+            if App.home-has-more: HorizontalLayout {
+                alignment: center;
+                padding-top: 4px;
+                PillButton {
+                    text: "Daha fazla yükle";
+                    clicked => {
+                        App.load-more();
+                    }
+                }
+            }
+        }
+    }
+
+    property <bool> near-end: sv.content-height > sv.visible-height && (sv.visible-height - sv.content-y > sv.content-height - 300px);
+    changed near-end => {
+        if self.near-end {
+            App.load-more();
         }
     }
 }

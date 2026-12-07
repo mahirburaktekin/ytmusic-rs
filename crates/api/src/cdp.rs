@@ -24,8 +24,9 @@ const MAX_WS_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 const DEVTOOLS_PORT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEVTOOLS_PORT_POLL: Duration = Duration::from_millis(150);
+const PHASE1_POLL: Duration = Duration::from_millis(150);
+const EARLY_EXIT_THRESHOLD: Duration = Duration::from_millis(1500);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
-const TARGET_POLL_INTERVAL: Duration = Duration::from_millis(400);
 
 static NEXT_PROFILE_ID: AtomicU64 = AtomicU64::new(0);
 static WS_NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -596,9 +597,43 @@ fn has_session_cookie(header: &str) -> bool {
     })
 }
 
-/// Launch an isolated Chromium/Edge/Chrome window on Google Sign-In, wait for
-/// the user to land on `https://music.youtube.com`, extract cookies via CDP
-/// `Storage.getCookies`, and verify with `verify`.
+fn phase1_args(profile_dir: &Path, login_url: &str) -> Vec<String> {
+    vec![
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "--disable-background-mode".to_string(),
+        "--window-size=920,760".to_string(),
+        login_url.to_string(),
+    ]
+}
+
+fn phase2_args(profile_dir: &Path) -> Vec<String> {
+    vec![
+        "--headless=new".to_string(),
+        "--remote-debugging-port=0".to_string(),
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "--disable-background-mode".to_string(),
+        "about:blank".to_string(),
+    ]
+}
+
+fn profile_lock_exists(profile_dir: &Path) -> bool {
+    // Use symlink_metadata so Chromium's dangling `SingletonLock` symlink on
+    // Unix is detected just like Windows' regular `lockfile`.
+    ["lockfile", "SingletonLock"]
+        .iter()
+        .any(|name| std::fs::symlink_metadata(profile_dir.join(name)).is_ok())
+}
+
+/// 2-phase Google Sign-In on an isolated browser profile:
+/// - Phase 1 launches a normal browser with zero debugging/automation flags so
+///   Google does not reject the sign-in flow; waits until the user closes it.
+/// - Phase 2 launches the same browser offline (`about:blank`, `--headless=new`,
+///   `--remote-debugging-port=0`), reads YouTube cookies via CDP
+///   `Storage.getCookies`, verifies with `verify`, and cleans up `profile_dir`.
 pub fn sign_in_google(
     auth_dir: Option<&Path>,
     language: &str,
@@ -632,19 +667,12 @@ pub fn sign_in_google(
         "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F&hl={lang}"
     );
 
-    let child = Command::new(&browser)
-        .arg(format!("--app={login_url}"))
-        .arg(format!("--user-data-dir={}", profile_dir.display()))
-        .args([
-            "--remote-debugging-port=0",
-            "--window-size=520,720",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--disable-sync",
-            "--disable-default-apps",
-            "--disable-background-mode",
-        ])
+    // ---------------- Phase 1: normal browser, ZERO debug/automation flags ----------------
+    let phase1_started = Instant::now();
+    let deadline = phase1_started + SIGN_IN_TIMEOUT;
+
+    let child1 = Command::new(&browser)
+        .args(phase1_args(&profile_dir, &login_url))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -655,13 +683,71 @@ pub fn sign_in_google(
         })?;
 
     let mut guard = BrowserGuard {
-        child: Some(child),
+        child: Some(child1),
         profile_dir: profile_dir.clone(),
         ws_endpoint: None,
         closed_gracefully: false,
     };
 
-    // Wait for <profile_dir>/DevToolsActivePort (every 150 ms up to 15 s).
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ApiError::Rejected("sign-in cancelled".into()));
+        }
+        if Instant::now() >= deadline {
+            return Err(ApiError::Rejected("sign-in timed out".into()));
+        }
+        if let Some(child) = guard.child.as_mut() {
+            match child.try_wait() {
+                Ok(Some(_)) => {
+                    guard.child = None;
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    return Err(ApiError::Http(format!("browser wait failed: {e}")));
+                }
+            }
+        } else {
+            break;
+        }
+        std::thread::sleep(PHASE1_POLL);
+    }
+
+    // If the launcher process spawned a detached child and exited early (< 1.5 s)
+    // while the profile lock file still exists, wait until the lock is released.
+    if phase1_started.elapsed() < EARLY_EXIT_THRESHOLD && profile_lock_exists(&profile_dir) {
+        while profile_lock_exists(&profile_dir) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ApiError::Rejected("sign-in cancelled".into()));
+            }
+            if Instant::now() >= deadline {
+                return Err(ApiError::Rejected("sign-in timed out".into()));
+            }
+            std::thread::sleep(PHASE1_POLL);
+        }
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err(ApiError::Rejected("sign-in cancelled".into()));
+    }
+
+    // ---------------- Phase 2: offline headless CDP cookie extraction ----------------
+    let _ = std::fs::remove_file(profile_dir.join("DevToolsActivePort"));
+
+    let child2 = Command::new(&browser)
+        .args(phase2_args(&profile_dir))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            ApiError::Http(format!(
+                "failed to launch headless browser {}: {e}",
+                browser.display()
+            ))
+        })?;
+    guard.child = Some(child2);
+
     let port_deadline = Instant::now() + DEVTOOLS_PORT_TIMEOUT;
     let (port, ws_path) = loop {
         if cancel.load(Ordering::Relaxed) {
@@ -669,7 +755,9 @@ pub fn sign_in_google(
         }
         if let Some(child) = guard.child.as_mut() {
             if matches!(child.try_wait(), Ok(Some(_))) {
-                return Err(ApiError::Rejected("sign-in cancelled".into()));
+                return Err(ApiError::Http(
+                    "headless browser exited before exposing DevToolsActivePort".into(),
+                ));
             }
         }
         if let Some(ep) = read_devtools_active_port(&profile_dir) {
@@ -684,94 +772,27 @@ pub fn sign_in_google(
     };
     guard.ws_endpoint = Some((port, ws_path.clone()));
 
-    let local_agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .ip_family(ureq::config::IpFamily::Ipv4Only)
-        .proxy(None)
-        .timeout_connect(Some(Duration::from_secs(2)))
-        .timeout_global(Some(Duration::from_secs(2)))
-        .build()
-        .into();
+    let mut ws = WsClient::connect(port, &ws_path)?;
+    let result = ws.cdp_call(1, "Storage.getCookies")?;
+    let _ = ws.send_text(r#"{"id":2,"method":"Browser.close"}"#);
+    guard.closed_gracefully = true;
 
-    let list_url = format!("http://127.0.0.1:{port}/json/list");
-    let started = Instant::now();
-    let deadline = started + SIGN_IN_TIMEOUT;
-    let mut seen_page = false;
-    let mut last_verified_candidate: Option<(String, Instant)> = None;
+    let header = result
+        .get("cookies")
+        .and_then(Value::as_array)
+        .map(|arr| cookies_from_cdp(arr, unix_now()))
+        .unwrap_or_default();
 
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(ApiError::Rejected("sign-in cancelled".into()));
-        }
-        if let Some(child) = guard.child.as_mut() {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return Err(ApiError::Rejected("sign-in cancelled".into()));
-            }
-        }
-        if Instant::now() >= deadline {
-            return Err(ApiError::Rejected("sign-in timed out".into()));
-        }
-
-        if let Ok(mut resp) = local_agent.get(&list_url).call() {
-            if resp.status().as_u16() == 200 {
-                if let Ok(text) = resp.body_mut().read_to_string() {
-                    if let Ok(Value::Array(targets)) = serde_json::from_str::<Value>(&text) {
-                        let pages: Vec<&Value> = targets
-                            .iter()
-                            .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
-                            .collect();
-                        if !pages.is_empty() {
-                            seen_page = true;
-                        } else if seen_page || started.elapsed() > Duration::from_secs(3) {
-                            return Err(ApiError::Rejected("sign-in cancelled".into()));
-                        }
-
-                        let on_ytm = pages.iter().any(|t| {
-                            t.get("url")
-                                .and_then(Value::as_str)
-                                .is_some_and(|u| u.starts_with("https://music.youtube.com"))
-                        });
-
-                        if on_ytm {
-                            if let Ok(mut ws) = WsClient::connect(port, &ws_path) {
-                                if let Ok(result) = ws.cdp_call(1, "Storage.getCookies") {
-                                    if let Some(arr) =
-                                        result.get("cookies").and_then(Value::as_array)
-                                    {
-                                        let header = cookies_from_cdp(arr, unix_now());
-                                        if sapisid_from_cookie(&header).is_some()
-                                            && has_session_cookie(&header)
-                                        {
-                                            let should_try = match &last_verified_candidate {
-                                                Some((prev, at)) => {
-                                                    prev != &header
-                                                        || at.elapsed() >= Duration::from_secs(3)
-                                                }
-                                                None => true,
-                                            };
-                                            if should_try {
-                                                last_verified_candidate =
-                                                    Some((header.clone(), Instant::now()));
-                                                if verify(&header) {
-                                                    let _ = ws.send_text(
-                                                        r#"{"id":2,"method":"Browser.close"}"#,
-                                                    );
-                                                    guard.closed_gracefully = true;
-                                                    return Ok(header);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        std::thread::sleep(TARGET_POLL_INTERVAL);
+    if sapisid_from_cookie(&header).is_some()
+        && has_session_cookie(&header)
+        && verify(&header)
+    {
+        return Ok(header);
     }
+
+    Err(ApiError::Rejected(
+        "Google oturumu tamamlanamadı; giriş yaptıktan sonra pencereyi kapatın.".into(),
+    ))
 }
 
 #[cfg(test)]
@@ -960,5 +981,73 @@ mod tests {
             ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
             "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
         );
+    }
+
+    #[test]
+    fn phase1_args_have_zero_debug_or_automation_flags() {
+        let dir = Path::new("/tmp/ytm-profile");
+        let url = "https://accounts.google.com/ServiceLogin?hl=tr";
+        let args = phase1_args(dir, url);
+        assert_eq!(
+            args,
+            vec![
+                "--user-data-dir=/tmp/ytm-profile",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-mode",
+                "--window-size=920,760",
+                url,
+            ]
+        );
+        for a in &args {
+            assert!(!a.starts_with("--remote-debugging"), "unexpected flag: {a}");
+            assert!(!a.starts_with("--app="), "unexpected flag: {a}");
+            assert!(!a.contains("disable-extensions"), "unexpected flag: {a}");
+            assert!(!a.contains("automation"), "unexpected flag: {a}");
+        }
+    }
+
+    #[test]
+    fn phase2_args_are_headless_offline_cdp() {
+        let dir = Path::new("/tmp/ytm-profile");
+        let args = phase2_args(dir);
+        assert_eq!(
+            args,
+            vec![
+                "--headless=new",
+                "--remote-debugging-port=0",
+                "--user-data-dir=/tmp/ytm-profile",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-mode",
+                "about:blank",
+            ]
+        );
+    }
+
+    #[test]
+    fn detects_profile_lock_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "ytm-cdp-lock-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!profile_lock_exists(&dir));
+
+        std::fs::write(dir.join("lockfile"), b"").unwrap();
+        assert!(profile_lock_exists(&dir));
+        std::fs::remove_file(dir.join("lockfile")).unwrap();
+        assert!(!profile_lock_exists(&dir));
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("localhost-999999", dir.join("SingletonLock")).unwrap();
+            assert!(profile_lock_exists(&dir));
+            std::fs::remove_file(dir.join("SingletonLock")).unwrap();
+            assert!(!profile_lock_exists(&dir));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

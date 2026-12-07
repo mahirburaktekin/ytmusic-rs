@@ -13,7 +13,7 @@ import { SearchView } from "search.slint";
 import { CollectionView, ArtistView, TrackListView, GridView, ShelvesView, InfoView } from "pages.slint";
 import { NowPlaying } from "now_playing.slint";
 import { PlayerBar } from "player_bar.slint";
-import { TitleBar, ResizeEdges, SettingsPopup } from "chrome.slint";
+import { TitleBar, ResizeEdges, SettingsPopup, PlaylistPickerPopup } from "chrome.slint";
 
 export { Theme, App, Src }
 
@@ -79,6 +79,7 @@ export component AppWindow inherits Window {
     property <int> view: App.view;
     property <int> menu-tick: App.menu-tick;
     property <int> settings-tick: App.settings-tick;
+    property <int> picker-tick: App.picker-tick;
 
     changed view => {
         if view != 1 {
@@ -90,6 +91,9 @@ export component AppWindow inherits Window {
     }
     changed settings-tick => {
         settings.show();
+    }
+    changed picker-tick => {
+        playlist-picker.show();
     }
     init => {
         keys.focus();
@@ -285,6 +289,11 @@ export component AppWindow inherits Window {
         settings := SettingsPopup {
             x: root.width - self.width - 40px;
             y: 70px;
+        }
+
+        playlist-picker := PlaylistPickerPopup {
+            x: (root.width - self.width) / 2;
+            y: (root.height - root.top - self.height) / 2;
         }
     }
 

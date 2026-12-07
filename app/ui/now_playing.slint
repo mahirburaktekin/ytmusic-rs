@@ -106,6 +106,62 @@ component SmallTab inherits Rectangle {
     }
 }
 
+component LyricsView inherits VerticalLayout {
+    property <int> active-line: App.lyric-line;
+    spacing: 8px;
+    changed active-line => {
+        if self.active-line >= 0 && lyr.content-height > lyr.visible-height {
+            lyr.content-y = max(
+                lyr.visible-height - lyr.content-height,
+                min(0px, -(self.active-line * 30px) + lyr.visible-height * 0.35),
+            );
+        }
+    }
+
+    lyr := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: lyr.visible-width;
+            spacing: 4px;
+            padding-bottom: 8px;
+            for l[i] in App.lyrics: Rectangle {
+                min-height: 26px;
+                border-radius: 8px;
+                background: App.lyrics-synced && lta.has-hover ? Theme.hover : transparent;
+                lta := TouchArea {
+                    mouse-cursor: App.lyrics-synced ? pointer : default;
+                    clicked => {
+                        if App.lyrics-synced {
+                            App.seek-lyric(i);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-top: 3px;
+                    padding-bottom: 3px;
+                    Text {
+                        text: l;
+                        wrap: word-wrap;
+                        font-size: 14px;
+                        font-weight: i == App.lyric-line ? 600 : 400;
+                        color: App.lyric-line < 0 || i == App.lyric-line ? Theme.ink : Theme.muted;
+                    }
+                }
+            }
+            if App.lyrics-source != "": Text {
+                text: App.lyrics-source;
+                font-size: 11px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 export component NowPlaying inherits Rectangle {
     border-radius: 26px;
     background: Theme.panel;
@@ -164,9 +220,10 @@ export component NowPlaying inherits Rectangle {
         }
 
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 4px;
             VerticalLayout {
                 alignment: center;
+                horizontal-stretch: 1;
                 spacing: 3px;
                 Text {
                     text: App.has-track ? App.np-title : "Bir şarkı seçin";
@@ -184,12 +241,42 @@ export component NowPlaying inherits Rectangle {
                 }
             }
 
-            if App.has-track: IconButton {
-                icon: Icons.heart;
-                filled: App.np-liked;
-                tint: App.np-liked ? Theme.orange : Theme.icon;
-                clicked => {
-                    App.toggle-like();
+            if App.has-track: HorizontalLayout {
+                spacing: 0px;
+                alignment: end;
+                IconButton {
+                    width: 34px;
+                    height: 34px;
+                    icon: Icons.heart;
+                    icon-size: 18px;
+                    filled: App.np-liked;
+                    tint: App.np-liked ? Theme.orange : Theme.icon;
+                    clicked => {
+                        App.toggle-like();
+                    }
+                }
+
+                IconButton {
+                    width: 34px;
+                    height: 34px;
+                    icon: Icons.thumbs-down;
+                    icon-size: 17px;
+                    filled: App.np-disliked;
+                    tint: App.np-disliked ? Theme.orange : Theme.icon;
+                    clicked => {
+                        App.toggle-dislike();
+                    }
+                }
+
+                IconButton {
+                    width: 34px;
+                    height: 34px;
+                    icon: Icons.plus;
+                    icon-size: 17px;
+                    tint: Theme.icon;
+                    clicked => {
+                        App.add-current-to-playlist();
+                    }
                 }
             }
         }
@@ -210,6 +297,27 @@ export component NowPlaying inherits Rectangle {
             }
             Rectangle {
                 horizontal-stretch: 1;
+            }
+
+            if App.np-tab == 0 && App.up-next.length > 0: Rectangle {
+                height: 26px;
+                y: 2px;
+                width: clr-txt.preferred-width + 14px;
+                border-radius: 13px;
+                background: clr-ta.has-hover ? Theme.hover : transparent;
+                clr-txt := Text {
+                    text: "Temizle";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: clr-ta.has-hover ? Theme.ink : Theme.muted;
+                }
+
+                clr-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        App.clear-queue();
+                    }
+                }
             }
 
             // repeat: off / all / one
@@ -251,14 +359,9 @@ export component NowPlaying inherits Rectangle {
                 vertical-alignment: top;
                 wrap: word-wrap;
             }
-            if App.np-tab == 1 && App.lyrics.length > 0: lyr := ListView {
-                for l[i] in App.lyrics: Text {
-                    text: l;
-                    wrap: word-wrap;
-                    font-size: 14px;
-                    font-weight: i == App.lyric-line ? 600 : 400;
-                    color: App.lyric-line < 0 || i == App.lyric-line ? Theme.ink : Theme.muted;
-                }
+            if App.np-tab == 1 && App.lyrics.length > 0: LyricsView {
+                width: parent.width;
+                height: parent.height;
             }
             if App.np-tab == 1 && App.lyrics.length == 0: Text {
                 y: 4px;

@@ -35,6 +35,10 @@ pub fn parse_artist(browse_id: &str, resp: &Value) -> Option<Artist> {
         subscribers: sub.and_then(|s| {
             text(s.get("subscriberCountText")).or_else(|| text(s.get("longSubscriberCountText")))
         }),
+        subscribed: sub
+            .and_then(|s| s.get("subscribed"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         thumbnails: thumbnails(h),
         shuffle_playlist_id: button_playlist(h, "playButton"),
         radio_playlist_id: button_playlist(h, "startRadioButton"),
@@ -108,4 +112,55 @@ pub fn parse_artist(browse_id: &str, resp: &Value) -> Option<Artist> {
         artist.singles = std::mem::take(&mut artist.albums);
     }
     Some(artist)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_subscribed_state() {
+        let subscribed_resp = json!({
+            "header": {
+                "musicImmersiveHeaderRenderer": {
+                    "title": { "runs": [{ "text": "Test Artist" }] },
+                    "subscriptionButton": {
+                        "subscribeButtonRenderer": {
+                            "channelId": "UC123",
+                            "subscribed": true,
+                            "subscriberCountText": { "runs": [{ "text": "1M" }] }
+                        }
+                    }
+                }
+            }
+        });
+        let a = parse_artist("UC123", &subscribed_resp).unwrap();
+        assert!(a.subscribed);
+        assert_eq!(a.subscribers.as_deref(), Some("1M"));
+
+        let unsubscribed_resp = json!({
+            "header": {
+                "musicImmersiveHeaderRenderer": {
+                    "title": { "runs": [{ "text": "Test Artist" }] },
+                    "subscriptionButton": {
+                        "subscribeButtonRenderer": {
+                            "channelId": "UC123",
+                            "subscribed": false
+                        }
+                    }
+                }
+            }
+        });
+        assert!(!parse_artist("UC123", &unsubscribed_resp).unwrap().subscribed);
+
+        let missing_sub_resp = json!({
+            "header": {
+                "musicHeaderRenderer": {
+                    "title": { "runs": [{ "text": "No Sub Button" }] }
+                }
+            }
+        });
+        assert!(!parse_artist("UC999", &missing_sub_resp).unwrap().subscribed);
+    }
 }

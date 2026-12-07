@@ -2,6 +2,7 @@
 //! [`Request`] and a simulated audio player, so the UI is fully clickable
 //! without network. Used until the real `ytm-api` / `ytm-player` are wired in.
 
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender};
@@ -20,7 +21,7 @@ pub fn spawn_mock() -> Backend {
     std::thread::Builder::new()
         .name("mock-api".into())
         .spawn(move || {
-            let cat = Catalog::new();
+            let mut cat = Catalog::new();
             for env in req_rx {
                 std::thread::sleep(latency(&env.body));
                 let body = cat.answer(&env.body);
@@ -219,6 +220,10 @@ struct Catalog {
     albums: Vec<AlbumSummary>,
     songs: Vec<Track>,
     playlists: Vec<PlaylistSummary>,
+    subscribed: HashSet<String>,
+    owned_playlists: HashSet<String>,
+    custom_tracks: HashMap<String, Vec<Track>>,
+    next_pl_num: usize,
 }
 
 impl Catalog {
@@ -277,7 +282,16 @@ impl Catalog {
                 thumbnails: vec![],
             })
             .collect();
-        Catalog { artists, albums, songs, playlists }
+        Catalog {
+            artists,
+            albums,
+            songs,
+            playlists,
+            subscribed: HashSet::new(),
+            owned_playlists: HashSet::new(),
+            custom_tracks: HashMap::new(),
+            next_pl_num: 1,
+        }
     }
 
     fn playlist_len(i: usize) -> usize {
@@ -316,6 +330,9 @@ impl Catalog {
     }
 
     fn playlist_tracks(&self, id: &str) -> Vec<Track> {
+        if let Some(tracks) = self.custom_tracks.get(id) {
+            return tracks.clone();
+        }
         let i = self.playlists.iter().position(|p| p.id == id);
         match i {
             Some(0) => {
@@ -395,6 +412,7 @@ impl Catalog {
             name: a.name.clone(),
             description: Some(format!("{} şehrin gece seslerinden beslenen bir projedir.", a.name)),
             subscribers: a.subscribers.clone(),
+            subscribed: self.subscribed.contains(&a.browse_id),
             thumbnails: vec![],
             shuffle_playlist_id: Some(format!("RDAOmock_{}", slug(&a.name))),
             radio_playlist_id: Some(format!("RDEMmock_{}", slug(&a.name))),
@@ -406,7 +424,27 @@ impl Catalog {
         }
     }
 
-    fn home(&self, seed: &str) -> HomeFeed {
+    fn home(&self, seed: &str, continuation: Option<&str>) -> HomeFeed {
+        if continuation.is_some() {
+            return HomeFeed {
+                chips: vec![],
+                shelves: vec![
+                    Shelf {
+                        title: "Yeniden keşfet".into(),
+                        subtitle: None,
+                        more_browse_id: None,
+                        items: self.pick("more_home", 8, &[]).into_iter().map(ShelfItem::Track).collect(),
+                    },
+                    Shelf {
+                        title: "Sakin seçkiler".into(),
+                        subtitle: None,
+                        more_browse_id: None,
+                        items: self.playlists.iter().rev().take(5).cloned().map(ShelfItem::Playlist).collect(),
+                    },
+                ],
+                continuation: None,
+            };
+        }
         let chips = ["Enerji", "Rahatla", "Odak", "Antrenman", "Yolculuk", "Parti", "Uyku", "Romantik"]
             .iter()
             .map(|t| MoodChip { title: t.to_string(), params: format!("chip_{}", slug(t)) })
@@ -435,15 +473,45 @@ impl Catalog {
                     title: "Karışımların".into(),
                     subtitle: None,
                     more_browse_id: None,
-                    items: self.playlists[6..].iter().cloned().map(ShelfItem::Playlist).collect(),
+                    items: self.playlists.iter().skip(6).cloned().map(ShelfItem::Playlist).collect(),
                 },
             ],
-            continuation: None,
+            continuation: Some("more".into()),
         }
     }
 
-    fn search(&self, query: &str, filter: SearchFilter) -> SearchResults {
+    fn search(&self, query: &str, filter: SearchFilter, continuation: Option<&str>) -> SearchResults {
         let q = lower(query.trim());
+        if continuation.is_some() {
+            let more_songs = self.pick(&format!("{q}_page2"), 8, &[]);
+            return match filter {
+                SearchFilter::Songs => SearchResults { songs: more_songs, ..Default::default() },
+                SearchFilter::Videos => SearchResults {
+                    videos: more_songs
+                        .into_iter()
+                        .take(4)
+                        .map(|t| Track {
+                            video_id: format!("{}_mv2", t.video_id),
+                            title: format!("{} (Akustik)", t.title),
+                            is_video: true,
+                            ..t
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                SearchFilter::Albums => {
+                    SearchResults { albums: self.albums.iter().rev().take(4).cloned().collect(), ..Default::default() }
+                }
+                SearchFilter::Artists => SearchResults {
+                    artists: self.artists.iter().rev().take(4).cloned().collect(),
+                    ..Default::default()
+                },
+                SearchFilter::Playlists | SearchFilter::CommunityPlaylists | SearchFilter::Podcasts => {
+                    SearchResults { playlists: self.playlists.iter().rev().take(4).cloned().collect(), ..Default::default() }
+                }
+                SearchFilter::All => SearchResults { songs: more_songs, ..Default::default() },
+            };
+        }
         let hit = |s: &str| lower(s).contains(&q);
         let mut songs: Vec<Track> = self
             .songs
@@ -504,6 +572,7 @@ impl Catalog {
             .cloned()
             .map(ShelfItem::Artist)
             .or_else(|| songs.first().cloned().map(ShelfItem::Track));
+        let next_cont = Some("2".to_string());
         let all = SearchResults {
             top_result,
             songs: songs.clone(),
@@ -511,16 +580,16 @@ impl Catalog {
             albums,
             artists,
             playlists,
-            continuation: None,
+            continuation: next_cont.clone(),
         };
         match filter {
             SearchFilter::All => all,
-            SearchFilter::Songs => SearchResults { songs: all.songs, ..Default::default() },
-            SearchFilter::Videos => SearchResults { videos: all.videos, ..Default::default() },
-            SearchFilter::Albums => SearchResults { albums: all.albums, ..Default::default() },
-            SearchFilter::Artists => SearchResults { artists: all.artists, ..Default::default() },
+            SearchFilter::Songs => SearchResults { songs: all.songs, continuation: next_cont, ..Default::default() },
+            SearchFilter::Videos => SearchResults { videos: all.videos, continuation: next_cont, ..Default::default() },
+            SearchFilter::Albums => SearchResults { albums: all.albums, continuation: next_cont, ..Default::default() },
+            SearchFilter::Artists => SearchResults { artists: all.artists, continuation: next_cont, ..Default::default() },
             SearchFilter::Playlists | SearchFilter::CommunityPlaylists | SearchFilter::Podcasts => {
-                SearchResults { playlists: all.playlists, ..Default::default() }
+                SearchResults { playlists: all.playlists, continuation: next_cont, ..Default::default() }
             }
         }
     }
@@ -657,11 +726,13 @@ impl Catalog {
         }
     }
 
-    fn answer(&self, req: &Request) -> Response {
+    fn answer(&mut self, req: &Request) -> Response {
         match req {
-            Request::Home { .. } => Response::Home(self.home("")),
-            Request::HomeChip { params } => Response::Home(self.home(params)),
-            Request::Search { query, filter } => Response::Search(self.search(query, *filter)),
+            Request::Home { continuation } => Response::Home(self.home("", continuation.as_deref())),
+            Request::HomeChip { params } => Response::Home(self.home(params, None)),
+            Request::Search { query, filter, continuation } => {
+                Response::Search(self.search(query, *filter, continuation.as_deref()))
+            }
             Request::SearchSuggestions { query } => Response::SearchSuggestions(self.suggestions(query)),
             Request::Album { browse_id } => Response::Album(self.album(browse_id)),
             Request::Artist { browse_id } => Response::Artist(self.artist(browse_id)),
@@ -670,6 +741,7 @@ impl Catalog {
                     PlaylistSummary { id: id.clone(), title: "Çalma listesi".into(), ..Default::default() }
                 });
                 let desc = PLAYLISTS.iter().find(|(t, _)| *t == summary.title).map(|(_, d)| d.to_string());
+                let owned = self.owned_playlists.contains(id);
                 let all = self.playlist_tracks(id);
                 let total: u32 = all.iter().filter_map(|t| t.duration_secs).sum();
                 let start: usize = continuation.as_deref().and_then(|c| c.parse().ok()).unwrap_or(0);
@@ -688,7 +760,7 @@ impl Catalog {
                     thumbnails: vec![],
                     tracks: all[start.min(end)..end].to_vec(),
                     continuation: (end < all.len()).then(|| end.to_string()),
-                    owned: false,
+                    owned,
                 })
             }
             Request::WatchPlaylist { video_id, playlist_id, .. } => {
@@ -730,7 +802,10 @@ impl Catalog {
             ]),
             Request::MoodPlaylists { params } => {
                 let mut v = self.playlists.clone();
-                v.rotate_left((h64(params) % 8) as usize);
+                if !v.is_empty() {
+                    let rot = (h64(params) as usize) % v.len();
+                    v.rotate_left(rot);
+                }
                 Response::Playlists(v)
             }
             Request::Charts { .. } => Response::Shelves(self.shelves("charts")),
@@ -759,12 +834,76 @@ impl Catalog {
                 v.extend(self.pick("history", 27, &skip));
                 Response::Tracks(v)
             }
-            Request::Rate { .. }
-            | Request::AddToPlaylist { .. }
-            | Request::RemoveFromPlaylist { .. }
-            | Request::DeletePlaylist { .. }
-            | Request::Subscribe { .. } => Response::Done { created_id: None },
-            Request::CreatePlaylist { .. } => Response::Done { created_id: Some("PLmock_new".into()) },
+            Request::Rate { .. } => Response::Done { created_id: None },
+            Request::Subscribe { channel_id, subscribe } => {
+                if *subscribe {
+                    self.subscribed.insert(channel_id.clone());
+                } else {
+                    self.subscribed.remove(channel_id);
+                }
+                Response::Done { created_id: None }
+            }
+            Request::CreatePlaylist { title, description: _, video_ids } => {
+                let id = format!("PLmock_user_{}", self.next_pl_num);
+                self.next_pl_num += 1;
+                let tracks: Vec<Track> = video_ids
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, vid)| {
+                        self.songs.iter().find(|s| s.video_id == *vid).cloned().map(|mut t| {
+                            t.set_video_id = Some(format!("sv_{id}_{i}"));
+                            t
+                        })
+                    })
+                    .collect();
+                let summary = PlaylistSummary {
+                    id: id.clone(),
+                    title: title.clone(),
+                    subtitle: Some(format!("Çalma listesi · {} şarkı", tracks.len())),
+                    thumbnails: vec![],
+                };
+                self.playlists.insert(0, summary);
+                self.owned_playlists.insert(id.clone());
+                self.custom_tracks.insert(id.clone(), tracks);
+                Response::Done { created_id: Some(id) }
+            }
+            Request::DeletePlaylist { playlist_id } => {
+                self.playlists.retain(|p| p.id != *playlist_id);
+                self.owned_playlists.remove(playlist_id);
+                self.custom_tracks.remove(playlist_id);
+                Response::Done { created_id: None }
+            }
+            Request::AddToPlaylist { playlist_id, video_ids } => {
+                let existing = self.playlist_tracks(playlist_id);
+                let mut tracks = existing;
+                for vid in video_ids {
+                    if let Some(mut t) = self.songs.iter().find(|s| s.video_id == *vid).cloned() {
+                        t.set_video_id = Some(format!("sv_{playlist_id}_{}", tracks.len()));
+                        tracks.push(t);
+                    }
+                }
+                let count = tracks.len();
+                self.custom_tracks.insert(playlist_id.clone(), tracks);
+                if let Some(p) = self.playlists.iter_mut().find(|p| p.id == *playlist_id) {
+                    p.subtitle = Some(format!("Çalma listesi · {count} şarkı"));
+                }
+                Response::Done { created_id: None }
+            }
+            Request::RemoveFromPlaylist { playlist_id, tracks: to_remove } => {
+                let mut tracks = self.playlist_tracks(playlist_id);
+                tracks.retain(|t| {
+                    !to_remove.iter().any(|r| {
+                        (r.set_video_id.is_some() && r.set_video_id == t.set_video_id)
+                            || r.video_id == t.video_id
+                    })
+                });
+                let count = tracks.len();
+                self.custom_tracks.insert(playlist_id.clone(), tracks);
+                if let Some(p) = self.playlists.iter_mut().find(|p| p.id == *playlist_id) {
+                    p.subtitle = Some(format!("Çalma listesi · {count} şarkı"));
+                }
+                Response::Done { created_id: None }
+            }
             Request::Stream { video_id } | Request::StreamRefresh { video_id } => {
                 let secs = self
                     .songs
@@ -850,6 +989,7 @@ fn player_loop(cmd_rx: Receiver<PlayerCommand>, ev_tx: Sender<PlayerEvent>) {
                 send(PlayerEvent::Position { position: pos, duration: Some(duration) });
             }
             Ok(PlayerCommand::SetVolume(v)) => log::debug!("mock volume {v}"),
+            Ok(PlayerCommand::SetLoudnessNorm(on)) => log::debug!("mock loudness_norm {on}"),
             Ok(PlayerCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
         }

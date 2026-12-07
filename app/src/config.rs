@@ -3,6 +3,9 @@
 
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+use ytm_core::{Queue, RepeatMode};
+
 pub fn dir() -> Option<PathBuf> {
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA")
@@ -37,6 +40,95 @@ fn write(name: &str, value: Option<&str>) {
                     use std::os::unix::fs::PermissionsExt;
                     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
                 }
+            }
+        }
+    }
+}
+
+fn write_atomic(name: &str, value: Option<&str>) {
+    let Some(d) = dir() else { return };
+    let path = d.join(name);
+    match value {
+        None => {
+            let _ = std::fs::remove_file(path);
+        }
+        Some(v) => {
+            let _ = std::fs::create_dir_all(&d);
+            let tmp = d.join(format!("{name}.tmp"));
+            if std::fs::write(&tmp, v).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+                }
+                if std::fs::rename(&tmp, &path).is_err() {
+                    let _ = std::fs::write(&path, v);
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+        }
+    }
+}
+
+/// Persisted user preferences (`prefs.json`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    pub autoplay: bool,
+    pub loudness_norm: bool,
+    pub repeat: RepeatMode,
+    pub shuffle: bool,
+    pub charts_country: Option<String>,
+    pub search_history: Vec<String>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            autoplay: true,
+            loudness_norm: true,
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            charts_country: None,
+            search_history: Vec::new(),
+        }
+    }
+}
+
+pub fn load_prefs() -> Prefs {
+    read("prefs.json")
+        .and_then(|s| serde_json::from_str::<Prefs>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_prefs(prefs: &Prefs) {
+    if let Ok(json) = serde_json::to_string_pretty(prefs) {
+        write_atomic("prefs.json", Some(&json));
+    }
+}
+
+/// Persisted playback session (`session.json`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SavedSession {
+    pub queue: Queue,
+    pub position_secs: u64,
+}
+
+pub fn load_session() -> Option<SavedSession> {
+    let text = read("session.json")?;
+    let session: SavedSession = serde_json::from_str(&text).ok()?;
+    if session.queue.is_empty() {
+        return None;
+    }
+    Some(session)
+}
+
+pub fn save_session(session: Option<&SavedSession>) {
+    match session {
+        None => write_atomic("session.json", None),
+        Some(s) => {
+            if let Ok(json) = serde_json::to_string(s) {
+                write_atomic("session.json", Some(&json));
             }
         }
     }
@@ -129,5 +221,73 @@ pub fn init_log() {
     let logger = Box::new(FileLog { file: file.map(std::sync::Mutex::new), level });
     if log::set_boxed_logger(logger).is_ok() {
         log::set_max_level(level);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ytm_core::Track;
+
+    #[test]
+    fn prefs_default_values() {
+        let prefs = Prefs::default();
+        assert!(prefs.autoplay);
+        assert!(prefs.loudness_norm);
+        assert_eq!(prefs.repeat, RepeatMode::Off);
+        assert!(!prefs.shuffle);
+        assert_eq!(prefs.charts_country, None);
+        assert!(prefs.search_history.is_empty());
+    }
+
+    #[test]
+    fn prefs_serde_round_trip_and_partial_default() {
+        let prefs = Prefs {
+            autoplay: false,
+            loudness_norm: false,
+            repeat: RepeatMode::All,
+            shuffle: true,
+            charts_country: Some("US".to_owned()),
+            search_history: vec!["daft punk".to_owned(), "radiohead".to_owned()],
+        };
+        let json = serde_json::to_string_pretty(&prefs).expect("serialize Prefs");
+        let back: Prefs = serde_json::from_str(&json).expect("deserialize Prefs");
+        assert_eq!(back, prefs);
+
+        let from_empty: Prefs = serde_json::from_str("{}").expect("deserialize empty Prefs");
+        assert_eq!(from_empty, Prefs::default());
+
+        let partial: Prefs =
+            serde_json::from_str(r#"{"autoplay": false, "repeat": "One"}"#).expect("partial Prefs");
+        assert!(!partial.autoplay);
+        assert!(partial.loudness_norm);
+        assert_eq!(partial.repeat, RepeatMode::One);
+        assert!(!partial.shuffle);
+        assert_eq!(partial.charts_country, None);
+        assert!(partial.search_history.is_empty());
+    }
+
+    #[test]
+    fn saved_session_serde_round_trip() {
+        let mut queue = Queue::new();
+        queue.set(
+            vec![
+                Track { video_id: "vid1".into(), title: "Track One".into(), ..Default::default() },
+                Track { video_id: "vid2".into(), title: "Track Two".into(), ..Default::default() },
+            ],
+            1,
+        );
+        queue.repeat = RepeatMode::One;
+
+        let session = SavedSession { queue, position_secs: 42 };
+        let json = serde_json::to_string(&session).expect("serialize SavedSession");
+        let back: SavedSession = serde_json::from_str(&json).expect("deserialize SavedSession");
+
+        assert_eq!(back.position_secs, 42);
+        assert_eq!(back.queue.len(), 2);
+        assert_eq!(back.queue.position(), Some(1));
+        assert_eq!(back.queue.current().map(|t| t.video_id.as_str()), Some("vid2"));
+        assert_eq!(back.queue.repeat, RepeatMode::One);
+        assert!(!back.queue.is_shuffled());
     }
 }

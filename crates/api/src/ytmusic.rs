@@ -193,12 +193,21 @@ impl YtMusic {
     }
 
     /// Search. `SearchFilter::All` returns the mixed page with a top result.
-    pub fn search(&self, query: &str, filter: SearchFilter) -> Result<SearchResults, ApiError> {
+    /// Pass the previous page's `continuation` to load more results.
+    pub fn search(
+        &self,
+        query: &str,
+        filter: SearchFilter,
+        continuation: Option<&str>,
+    ) -> Result<SearchResults, ApiError> {
         let mut body = json!({"query": query});
         if let Some(p) = parse::search::filter_params(filter) {
             body["params"] = json!(p);
         }
-        let resp = self.http.post("search", body, "")?;
+        let resp = match continuation {
+            Some(c) => self.http.post("search", body, &continuation_query(c))?,
+            None => self.http.post("search", body, "")?,
+        };
         Ok(parse::search::parse_search(&resp))
     }
 
@@ -530,10 +539,14 @@ impl YtMusic {
         self.streams.resolve(video_id, Some(&direct))
     }
 
-    /// Evict any cached stream url for `video_id` and resolve a fresh one.
+    /// Evict any cached stream url for `video_id` and resolve a fresh, verified one.
+    pub fn stream_fresh(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
+        self.streams.resolve_fresh(&self.http, video_id)
+    }
+
+    /// Evict any cached stream url for `video_id` and resolve a fresh, verified one.
     pub fn stream_refresh(&self, video_id: &str) -> Result<StreamInfo, ApiError> {
-        self.streams.invalidate(video_id);
-        self.stream(video_id)
+        self.stream_fresh(video_id)
     }
 
     // ------------------------------------------------------------ dispatch
@@ -571,7 +584,11 @@ impl YtMusic {
             }
             Q::Home { continuation } => R::Home(self.home(continuation.as_deref())?),
             Q::HomeChip { params } => R::Home(self.home_chip(&params)?),
-            Q::Search { query, filter } => R::Search(self.search(&query, filter)?),
+            Q::Search {
+                query,
+                filter,
+                continuation,
+            } => R::Search(self.search(&query, filter, continuation.as_deref())?),
             Q::SearchSuggestions { query } => {
                 R::SearchSuggestions(self.search_suggestions(&query)?)
             }
@@ -629,7 +646,7 @@ impl YtMusic {
                 R::Stream { video_id, info }
             }
             Q::StreamRefresh { video_id } => {
-                let info = self.stream_refresh(&video_id)?;
+                let info = self.stream_fresh(&video_id)?;
                 R::Stream { video_id, info }
             }
         })

@@ -118,6 +118,7 @@ pub(crate) struct Engine {
     preloaded: VecDeque<Preloaded>,
     user_volume: f32,
     track_norm: f32,
+    loudness_enabled: bool,
     gain: Arc<AtomicU32>,
     next_id: u64,
     idle_since: Option<Instant>,
@@ -164,6 +165,7 @@ impl Engine {
             preloaded: VecDeque::new(),
             user_volume: 1.0,
             track_norm: 1.0,
+            loudness_enabled: true,
             gain: Arc::new(AtomicU32::new(1f32.to_bits())),
             next_id: 1,
             idle_since: None,
@@ -263,7 +265,8 @@ impl Engine {
     }
 
     fn update_gain(&self) {
-        let g = decoder::volume_to_gain(self.user_volume) * self.track_norm;
+        let norm = if self.loudness_enabled { self.track_norm } else { 1.0 };
+        let g = decoder::volume_to_gain(self.user_volume) * norm;
         self.gain.store(g.to_bits(), Ordering::Relaxed);
     }
 
@@ -311,6 +314,10 @@ impl Engine {
             PlayerCommand::Seek(d) => self.seek(d),
             PlayerCommand::SetVolume(v) => {
                 self.user_volume = v;
+                self.update_gain();
+            }
+            PlayerCommand::SetLoudnessNorm(enabled) => {
+                self.loudness_enabled = enabled;
                 self.update_gain();
             }
             PlayerCommand::Shutdown => {}
@@ -1008,5 +1015,45 @@ mod tests {
         assert_eq!(loudness_norm(Some(f32::INFINITY)), 1.0);
         assert!((loudness_norm(Some(6.0)) - 10f32.powf(-6.0 / 20.0)).abs() < 1e-6);
         assert_eq!(loudness_norm(Some(30.0)), 0.15);
+    }
+
+    #[test]
+    fn loudness_norm_toggle_updates_gain() {
+        let (evt_tx, _evt_rx) = unbounded();
+        let mut engine = Engine::new(&PlayerConfig::default(), evt_tx, NullOut::factory(0.0));
+        let gain_of = |e: &Engine| f32::from_bits(e.gain.load(Ordering::Relaxed));
+
+        assert!(engine.loudness_enabled);
+        assert!((gain_of(&engine) - 1.0).abs() < 1e-6);
+
+        // Simulate a loud track (+6 dB -> ~0.5012x attenuation).
+        let expected_norm = loudness_norm(Some(6.0));
+        engine.track_norm = expected_norm;
+        engine.update_gain();
+        assert!((gain_of(&engine) - expected_norm).abs() < 1e-6);
+
+        // Disabling loudness norm restores full user volume immediately.
+        engine.command(PlayerCommand::SetLoudnessNorm(false));
+        assert!(!engine.loudness_enabled);
+        assert!((gain_of(&engine) - 1.0).abs() < 1e-6);
+
+        // Loading another loud track while disabled keeps norm bypassed.
+        let path = temp_wav("loudnorm", 0.2);
+        engine.command(PlayerCommand::Load {
+            url: path.clone(),
+            content_length: None,
+            autoplay: false,
+            user_agent: None,
+            loudness_db: Some(6.0),
+            load_id: 1,
+        });
+        assert!((gain_of(&engine) - 1.0).abs() < 1e-6);
+
+        // Re-enabling loudness norm immediately applies the loaded track's attenuation.
+        engine.command(PlayerCommand::SetLoudnessNorm(true));
+        assert!((gain_of(&engine) - expected_norm).abs() < 1e-6);
+
+        engine.unload();
+        std::fs::remove_file(path).ok();
     }
 }

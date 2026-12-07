@@ -2,6 +2,7 @@
 //! with clients that return plain (unsigned) googlevideo urls. One HTTP
 //! request (~0.3 s) instead of a yt-dlp run (several seconds).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -13,6 +14,9 @@ use crate::error::ApiError;
 use crate::stream::expire_param;
 
 pub(crate) const PLAYER_URL: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+
+/// Index into [`CLIENTS`] of the last client that succeeded.
+static PREFERRED_CLIENT: AtomicUsize = AtomicUsize::new(0);
 
 /// An InnerTube client identity for `/player`.
 pub(crate) struct PlayerClient {
@@ -145,8 +149,8 @@ fn post_player(body: &Value, c: &PlayerClient) -> Result<Value, ApiError> {
     Ok(serde_json::from_str(&text)?)
 }
 
-/// Probe a 1-byte range and optionally return the total size from `Content-Range`.
-fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<Option<u64>, String> {
+/// Probe a 1-byte range using the resolving client's User-Agent.
+fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<(), String> {
     let resp = probe_agent()
         .get(url)
         .header("User-Agent", user_agent)
@@ -157,53 +161,68 @@ fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<Option<u64>, 
     if !(200..300).contains(&status) {
         return Err(format!("HTTP {status}"));
     }
-    let total = resp
-        .headers()
-        .get("content-range")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.rsplit_once('/'))
-        .and_then(|(_, tot)| tot.trim().parse::<u64>().ok());
-    Ok(total)
+    Ok(())
 }
 
-/// Verify both head (`bytes=0-0`) and tail (`bytes=(len-1)-(len-1)`) of a stream
-/// url using the resolving client's User-Agent. Catches dead/throttled URLs
-/// (e.g. ANDROID_VR returning 206 on byte 0 and 403 on the tail) in ~150 ms.
-fn probe_stream(url: &str, user_agent: &str, content_length: Option<u64>) -> bool {
-    let head_total = match probe_range(url, user_agent, "bytes=0-0") {
-        Ok(total) => total,
+/// Choose a single-request 1-byte range probe: tail byte when `content_length`
+/// is known (> 1), otherwise byte 0.
+fn single_probe_range(content_length: Option<u64>) -> String {
+    match content_length.filter(|&l| l > 1) {
+        Some(len) => format!("bytes={}-{}", len - 1, len - 1),
+        None => "bytes=0-0".to_string(),
+    }
+}
+
+/// Single-request probe to verify a stream URL is downloadable.
+fn probe_stream_single(url: &str, user_agent: &str, content_length: Option<u64>) -> bool {
+    let range = single_probe_range(content_length);
+    match probe_range(url, user_agent, &range) {
+        Ok(()) => true,
         Err(e) => {
-            log::warn!("stream head probe failed: {e}");
-            return false;
-        }
-    };
-    let len = content_length.or(head_total);
-    if let Some(len) = len.filter(|&l| l > 1) {
-        let tail = format!("bytes={}-{}", len - 1, len - 1);
-        if let Err(e) = probe_range(url, user_agent, &tail) {
-            log::warn!("stream tail probe ({tail}) failed: {e}");
-            return false;
+            log::warn!("stream probe ({range}) failed: {e}");
+            false
         }
     }
-    true
 }
 
-/// Resolve `video_id` with each client in turn; the first answer whose url
-/// passes both head and tail range probes with its client UA wins.
-pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
+/// Iterate [`CLIENTS`] starting at `start % CLIENTS.len()` and wrapping around.
+fn client_order(start: usize) -> impl Iterator<Item = (usize, &'static PlayerClient)> {
+    let n = CLIENTS.len();
+    let base = start % n;
+    (0..n).map(move |offset| {
+        let idx = (base + offset) % n;
+        (idx, &CLIENTS[idx])
+    })
+}
+
+/// On the fast path, `IOS` and `ANDROID` skip probing completely to save
+/// ~600-1200 ms; only `ANDROID_VR` runs a single tail/head probe.
+fn needs_fast_probe(client_name: &str) -> bool {
+    client_name == "ANDROID_VR"
+}
+
+fn resolve_with_clients(
+    http: &Http,
+    video_id: &str,
+    start: usize,
+    always_probe: bool,
+) -> Result<StreamInfo, ApiError> {
     let mut last = ApiError::Parse("no player client tried".into());
-    for c in CLIENTS {
+    for (idx, c) in client_order(start) {
         let t0 = std::time::Instant::now();
         // Never pass WEB_REMIX visitorData into mobile/VR /player requests.
         let body = request_body(c, video_id, &http.cfg.language, &http.cfg.region, None);
         let res = post_player(&body, c).and_then(|v| parse_player_response(&v));
         match res {
             Ok(mut info) => {
-                if !probe_stream(&info.url, c.user_agent, info.content_length) {
-                    log::warn!("{} url for {video_id} failed head/tail probe", c.name);
+                if (always_probe || needs_fast_probe(c.name))
+                    && !probe_stream_single(&info.url, c.user_agent, info.content_length)
+                {
+                    log::warn!("{} url for {video_id} failed probe", c.name);
                     last = ApiError::Parse(format!("{} url not downloadable", c.name));
                     continue;
                 }
+                PREFERRED_CLIENT.store(idx, Ordering::Relaxed);
                 info.user_agent = Some(c.user_agent.to_string());
                 log::info!(
                     "{} resolved {video_id} in {} ms",
@@ -219,6 +238,20 @@ pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, 
         }
     }
     Err(last)
+}
+
+/// Fast path: resolve `video_id` starting from the last successful client,
+/// skipping HTTP probes for `IOS` and `ANDROID` (only `ANDROID_VR` is probed).
+pub(crate) fn resolve_direct(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
+    let start = PREFERRED_CLIENT.load(Ordering::Relaxed);
+    resolve_with_clients(http, video_id, start, false)
+}
+
+/// Verified/refresh path: rotate starting client by +1 from `PREFERRED_CLIENT`
+/// and verify every candidate with a single-request tail/head probe.
+pub(crate) fn resolve_direct_verified(http: &Http, video_id: &str) -> Result<StreamInfo, ApiError> {
+    let start = PREFERRED_CLIENT.load(Ordering::Relaxed).wrapping_add(1);
+    resolve_with_clients(http, video_id, start, true)
 }
 
 fn is_default_audio_track(fmt: &Value) -> bool {
@@ -416,5 +449,31 @@ mod tests {
         assert_eq!(b_vr["context"]["client"]["clientName"], "ANDROID_VR");
         assert_eq!(b_vr["context"]["client"]["androidSdkVersion"], 32);
         assert_eq!(b_vr["context"]["client"]["visitorData"], "vd");
+    }
+
+    #[test]
+    fn client_order_wraps_around() {
+        let names = |start| {
+            client_order(start)
+                .map(|(i, c)| (i, c.name))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(0), vec![(0, "IOS"), (1, "ANDROID"), (2, "ANDROID_VR")]);
+        assert_eq!(names(1), vec![(1, "ANDROID"), (2, "ANDROID_VR"), (0, "IOS")]);
+        assert_eq!(names(2), vec![(2, "ANDROID_VR"), (0, "IOS"), (1, "ANDROID")]);
+        assert_eq!(names(3), vec![(0, "IOS"), (1, "ANDROID"), (2, "ANDROID_VR")]);
+    }
+
+    #[test]
+    fn fast_probe_policy_and_range() {
+        assert!(!needs_fast_probe("IOS"));
+        assert!(!needs_fast_probe("ANDROID"));
+        assert!(needs_fast_probe("ANDROID_VR"));
+
+        assert_eq!(single_probe_range(Some(1000)), "bytes=999-999");
+        assert_eq!(single_probe_range(Some(2)), "bytes=1-1");
+        assert_eq!(single_probe_range(Some(1)), "bytes=0-0");
+        assert_eq!(single_probe_range(Some(0)), "bytes=0-0");
+        assert_eq!(single_probe_range(None), "bytes=0-0");
     }
 }

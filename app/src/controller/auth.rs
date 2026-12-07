@@ -29,7 +29,9 @@ impl Controller {
     pub(super) fn sign_in_google(&mut self) {
         self.with_app(|a| {
             a.set_signin_busy(true);
-            a.set_signin_status("Tarayıcıda giriş penceresi açılıyor…".into());
+            a.set_signin_status(
+                "Açılan tarayıcıda Google hesabına giriş yap, YouTube Music açılınca pencereyi kapat…".into(),
+            );
         });
         self.send(Request::SignInGoogle, Pending::SignIn);
     }
@@ -59,6 +61,8 @@ impl Controller {
         crate::config::save_cookie(Some(&cookie));
         self.signed_in = true;
         self.had_startup_cookie = false;
+        self.user_playlists.clear();
+        self.user_playlists_loaded = false;
         self.with_app(|a| {
             a.set_signin_busy(false);
             a.set_signin_status("Giriş yapıldı".into());
@@ -82,6 +86,8 @@ impl Controller {
         crate::config::save_cookie(None);
         self.signed_in = false;
         self.had_startup_cookie = false;
+        self.user_playlists.clear();
+        self.user_playlists_loaded = false;
         if let Some(ui) = self.ui.upgrade() {
             ui.set_has_avatar(false);
         }

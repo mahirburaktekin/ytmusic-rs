@@ -137,6 +137,8 @@ pub struct Artist {
     pub name: String,
     pub description: Option<String>,
     pub subscribers: Option<String>,
+    #[serde(default)]
+    pub subscribed: bool,
     pub thumbnails: Vec<Thumbnail>,
     /// Playlist id for "shuffle" / "radio" of this artist.
     pub shuffle_playlist_id: Option<String>,

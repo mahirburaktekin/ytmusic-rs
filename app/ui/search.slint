@@ -1,6 +1,6 @@
 // Search: input with live suggestions, filter chips and sectioned results.
 import { ScrollView, ListView } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, IconButton, Chip, SectionHeader, TrackRowItem, CardRow, CardGrid, CardTile } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, IconButton, Chip, PillButton, SectionHeader, TrackRowItem, CardRow, CardGrid, CardTile } from "theme.slint";
 
 export component SearchView inherits Rectangle {
     property <int> tick: App.focus-search-tick;
@@ -279,15 +279,46 @@ export component SearchView inherits Rectangle {
                             index: i;
                         }
                     }
+                    if App.search-has-more: HorizontalLayout {
+                        alignment: center;
+                        padding-top: 4px;
+                        PillButton {
+                            text: "Daha fazla yükle";
+                            clicked => {
+                                App.load-more();
+                            }
+                        }
+                    }
                 }
             }
 
-            // songs / videos: virtualised list
-            if App.has-results && !root.filter-empty && (App.search-filter == 1 || App.search-filter == 2): ListView {
-                for r[i] in (App.search-filter == 2 ? App.search-videos : App.search-songs): TrackRowItem {
-                    track: r;
-                    src: App.search-filter == 2 ? Src.search-videos : Src.search-songs;
-                    index: i;
+            // songs / videos: virtualised list with near-end pagination
+            if App.has-results && !root.filter-empty && (App.search-filter == 1 || App.search-filter == 2): VerticalLayout {
+                spacing: 8px;
+                slist := ListView {
+                    vertical-stretch: 1;
+                    for r[i] in (App.search-filter == 2 ? App.search-videos : App.search-songs): TrackRowItem {
+                        track: r;
+                        src: App.search-filter == 2 ? Src.search-videos : Src.search-songs;
+                        index: i;
+                    }
+                }
+
+                if App.search-has-more: HorizontalLayout {
+                    alignment: center;
+                    PillButton {
+                        text: "Daha fazla yükle";
+                        clicked => {
+                            App.load-more();
+                        }
+                    }
+                }
+
+                property <bool> near-end: slist.visible-height - slist.content-y > slist.content-height - 400px;
+                changed near-end => {
+                    if self.near-end {
+                        App.load-more();
+                    }
                 }
             }
 
@@ -296,10 +327,20 @@ export component SearchView inherits Rectangle {
                 content-width: self.visible-width;
                 VerticalLayout {
                     width: sv2.visible-width;
+                    spacing: 16px;
                     padding-bottom: 12px;
                     CardGrid {
                         items: App.search-filter == 3 ? App.search-albums : (App.search-filter == 4 ? App.search-artists : App.search-playlists);
                         src: App.search-filter == 3 ? Src.search-albums : (App.search-filter == 4 ? Src.search-artists : Src.search-playlists);
+                    }
+                    if App.search-has-more: HorizontalLayout {
+                        alignment: center;
+                        PillButton {
+                            text: "Daha fazla yükle";
+                            clicked => {
+                                App.load-more();
+                            }
+                        }
                     }
                 }
             }

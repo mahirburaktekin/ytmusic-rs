@@ -26,6 +26,8 @@ ytm-api.workspace = true
 ytm-player.workspace = true
 log = { workspace = true, features = ["std"] }
 crossbeam-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 # Slint: winit backend only, femtovg (GL) renderer by default plus the
 # software renderer as a fallback for machines without usable OpenGL
 # (select with SLINT_BACKEND=winit-software).

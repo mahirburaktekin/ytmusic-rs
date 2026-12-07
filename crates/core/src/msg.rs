@@ -17,7 +17,7 @@ pub enum Request {
     Home { continuation: Option<String> },
     /// Home feed filtered by a mood chip.
     HomeChip { params: String },
-    Search { query: String, filter: SearchFilter },
+    Search { query: String, filter: SearchFilter, continuation: Option<String> },
     SearchSuggestions { query: String },
     Album { browse_id: String },
     Artist { browse_id: String },
@@ -122,6 +122,8 @@ pub enum PlayerCommand {
     Seek(Duration),
     /// 0.0 ..= 1.0
     SetVolume(f32),
+    /// Enable or disable per-track loudness normalization.
+    SetLoudnessNorm(bool),
     Shutdown,
 }
 

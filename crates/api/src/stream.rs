@@ -333,6 +333,28 @@ impl StreamResolver {
         self.store(video_id, &info);
         Ok(info)
     }
+
+    /// Evict any cached url for `video_id` and resolve a fresh one using `direct`,
+    /// falling back to `yt-dlp`.
+    pub(crate) fn resolve_fresh_with(
+        &self,
+        video_id: &str,
+        direct: Option<&dyn Fn(&str) -> Result<StreamInfo, ApiError>>,
+    ) -> Result<StreamInfo, ApiError> {
+        self.invalidate(video_id);
+        self.resolve(video_id, direct)
+    }
+
+    /// Evict any cached url for `video_id` and resolve a fresh, verified one
+    /// via `player::resolve_direct_verified`, falling back to `yt-dlp`.
+    pub(crate) fn resolve_fresh(
+        &self,
+        http: &crate::client::Http,
+        video_id: &str,
+    ) -> Result<StreamInfo, ApiError> {
+        let direct = |id: &str| crate::player::resolve_direct_verified(http, id);
+        self.resolve_fresh_with(video_id, Some(&direct))
+    }
 }
 
 #[cfg(test)]
@@ -439,5 +461,46 @@ mod tests {
         assert!(r3.cached("a").is_none());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn resolve_fresh_evicts_cache_and_uses_fresh_resolver() {
+        let r = StreamResolver::new(Some("/nonexistent/yt-dlp".into()));
+        let first = |_: &str| -> Result<StreamInfo, ApiError> {
+            Ok(StreamInfo {
+                url: "https://x/old?expire=9999999999".into(),
+                expires_at: Some(9_999_999_999),
+                ..Default::default()
+            })
+        };
+        let second = |_: &str| -> Result<StreamInfo, ApiError> {
+            Ok(StreamInfo {
+                url: "https://x/new?expire=9999999999".into(),
+                expires_at: Some(9_999_999_999),
+                ..Default::default()
+            })
+        };
+
+        assert_eq!(
+            r.resolve("dQw4w9WgXcQ", Some(&first)).unwrap().url,
+            "https://x/old?expire=9999999999"
+        );
+        // Normal resolve returns the cached entry without calling `second`.
+        assert_eq!(
+            r.resolve("dQw4w9WgXcQ", Some(&second)).unwrap().url,
+            "https://x/old?expire=9999999999"
+        );
+        // Fresh resolve invalidates cache and returns `second`'s URL.
+        assert_eq!(
+            r.resolve_fresh_with("dQw4w9WgXcQ", Some(&second))
+                .unwrap()
+                .url,
+            "https://x/new?expire=9999999999"
+        );
+        // Subsequent resolve sees the newly cached entry.
+        assert_eq!(
+            r.resolve("dQw4w9WgXcQ", Some(&first)).unwrap().url,
+            "https://x/new?expire=9999999999"
+        );
     }
 }
