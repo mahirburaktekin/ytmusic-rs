@@ -36,6 +36,41 @@ impl Controller {
         t.set_accent(accent);
         t.set_accent_ink(accent_ink);
         ui.global::<App>().set_tint(tint);
+        crate::visualizer::set_palette(self.cover_rgb, night);
+    }
+
+    /// Push the music-reactive background settings to the UI and the effect.
+    pub(super) fn apply_viz_settings(&mut self) {
+        let p = &self.prefs;
+        crate::visualizer::set_settings(crate::visualizer::Settings {
+            enabled: p.viz_enabled,
+            quality: crate::visualizer::Quality::parse(&p.viz_quality),
+            intensity: crate::visualizer::intensity_factor(&p.viz_intensity),
+        });
+        let (on, q, i) = (p.viz_enabled, p.viz_quality.clone(), p.viz_intensity.clone());
+        self.with_app(|a| {
+            a.set_viz_enabled(on);
+            a.set_viz_quality(q.into());
+            a.set_viz_intensity(i.into());
+        });
+    }
+
+    pub(super) fn toggle_viz(&mut self) {
+        self.prefs.viz_enabled = !self.prefs.viz_enabled;
+        self.save_prefs();
+        self.apply_viz_settings();
+    }
+
+    pub(super) fn set_viz_quality(&mut self, q: String) {
+        self.prefs.viz_quality = q;
+        self.save_prefs();
+        self.apply_viz_settings();
+    }
+
+    pub(super) fn set_viz_intensity(&mut self, i: String) {
+        self.prefs.viz_intensity = i;
+        self.save_prefs();
+        self.apply_viz_settings();
     }
 }
 

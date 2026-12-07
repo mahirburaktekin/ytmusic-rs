@@ -31,6 +31,7 @@ use symphonia::core::units::{Time, TimeBase};
 
 use crate::buffer::{is_interrupted, Interrupt};
 use crate::eq::{EqProcessor, EqState};
+use crate::levels::LevelMeter;
 
 /// Capacity of the PCM chunk channel (one chunk = one codec packet, ~23 ms
 /// for AAC at 44.1 kHz), i.e. ~1.5 s of audio for jitter resilience.
@@ -500,6 +501,7 @@ pub struct PcmSource {
     /// Remaining zero samples to finish a silent frame.
     silence: u16,
     eq: EqProcessor,
+    meter: LevelMeter,
     /// Fade-in / fade-out length in frames (`0` disables crossfade envelope).
     fade_frames: u64,
     /// Total track length in frames when container duration is known.
@@ -521,6 +523,7 @@ impl PcmSource {
             cur_start: 0,
             silence: 0,
             eq: EqProcessor::new(Arc::new(EqState::new()), rate_nz.get()),
+            meter: LevelMeter::new(rate_nz.get()),
             fade_frames: 0,
             total_frames: None,
         }
@@ -627,6 +630,7 @@ impl Iterator for PcmSource {
                 self.cur.clear();
                 self.idx = 0;
                 self.eq.reset();
+                self.meter.reset();
             }
             if self.shared.paused.load(Ordering::Relaxed) {
                 return self.silent();
@@ -656,6 +660,7 @@ impl Iterator for PcmSource {
         let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
         let fade = self.crossfade_gain(frame);
         let eqed = self.eq.process_sample(ch_idx, self.cur[self.idx]);
+        self.meter.push(ch_idx, ch, eqed * fade);
         let v = eqed * gain * fade;
         self.idx += 1;
         if self.idx.is_multiple_of(ch) {

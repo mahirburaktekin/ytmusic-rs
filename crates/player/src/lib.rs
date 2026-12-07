@@ -25,6 +25,7 @@ pub mod decoder;
 pub mod download;
 mod engine;
 pub mod eq;
+pub mod levels;
 pub mod output;
 pub mod waveform;
 

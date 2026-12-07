@@ -519,6 +519,7 @@ impl Controller {
         let restricted_mode = self.prefs.restricted_mode;
         let minimize_to_tray = self.prefs.minimize_to_tray;
         let start_maximized = self.prefs.start_maximized;
+        self.apply_viz_settings();
         let audio_quality = self.prefs.audio_quality.clone();
         let crossfade_secs = self.prefs.crossfade_secs;
         let eq_enabled = self.prefs.eq_enabled;
@@ -1097,6 +1098,9 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_toggle_restricted_mode(|| dispatch(|c| c.toggle_restricted_mode()));
     a.on_toggle_minimize_to_tray(|| dispatch(|c| c.toggle_minimize_to_tray()));
     a.on_toggle_start_maximized(|| dispatch(|c| c.toggle_start_maximized()));
+    a.on_toggle_viz(|| dispatch(|c| c.toggle_viz()));
+    a.on_set_viz_quality(|q| dispatch(move |c| c.set_viz_quality(q.into())));
+    a.on_set_viz_intensity(|q| dispatch(move |c| c.set_viz_intensity(q.into())));
     a.on_set_audio_quality(|q| dispatch(move |c| c.set_audio_quality(q.into())));
     a.on_set_crossfade(|s| dispatch(move |c| c.set_crossfade(s)));
     a.on_toggle_eq(|| dispatch(|c| c.toggle_eq()));

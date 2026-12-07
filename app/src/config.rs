@@ -87,6 +87,11 @@ pub struct Prefs {
     pub minimize_to_tray: bool,
     /// Open the window maximized (full screen, taskbar stays visible) on launch.
     pub start_maximized: bool,
+    /// Music-reactive background on/off, quality ("low"/"medium"/"high")
+    /// and reaction strength ("low"/"medium"/"high").
+    pub viz_enabled: bool,
+    pub viz_quality: String,
+    pub viz_intensity: String,
     pub crossfade_secs: u8,
     pub eq_enabled: bool,
     pub eq_bands: Vec<f32>,
@@ -113,6 +118,9 @@ impl Default for Prefs {
             pause_search_history: false,
             minimize_to_tray: false,
             start_maximized: true,
+            viz_enabled: true,
+            viz_quality: "medium".to_owned(),
+            viz_intensity: "medium".to_owned(),
             crossfade_secs: 0,
             eq_enabled: false,
             eq_bands: vec![0.0; 15],
@@ -359,6 +367,9 @@ mod tests {
             pause_search_history: true,
             minimize_to_tray: true,
             start_maximized: false,
+            viz_enabled: false,
+            viz_quality: "high".to_owned(),
+            viz_intensity: "low".to_owned(),
             crossfade_secs: 5,
             eq_enabled: true,
             eq_bands: vec![
