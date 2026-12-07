@@ -79,16 +79,6 @@ component FocusScrubber inherits Rectangle {
 }
 
 component FocusLyricsView inherits VerticalLayout {
-    property <int> active-line: App.lyric-line;
-    changed active-line => {
-        if self.active-line >= 0 && lyr.content-height > lyr.visible-height {
-            lyr.content-y = max(
-                lyr.visible-height - lyr.content-height,
-                min(0px, -(lyr.content-height * self.active-line / max(1, App.lyrics.length)) + lyr.visible-height * 0.36),
-            );
-        }
-    }
-
     lyr := ScrollView {
         vertical-stretch: 1;
         content-width: self.visible-width;
@@ -99,13 +89,21 @@ component FocusLyricsView inherits VerticalLayout {
         VerticalLayout {
             width: lyr.visible-width;
             spacing: 8px;
-            padding-top: 24px;
-            padding-bottom: 48px;
+            padding-top: 32px;
+            padding-bottom: 64px;
             padding-right: 12px;
 
             for l[i] in App.lyrics: Rectangle {
                 property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
                 property <bool> is-past: App.lyric-line >= 0 && i < App.lyric-line;
+                changed is-active => {
+                    if self.is-active && lyr.content-height > lyr.visible-height {
+                        lyr.content-y = max(
+                            lyr.visible-height - lyr.content-height,
+                            min(0px, -self.y + max(48px, lyr.visible-height * 0.32)),
+                        );
+                    }
+                }
                 width: 100%;
                 border-radius: 14px;
                 background: is-active ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) : (App.lyrics-synced && lta.has-hover ? Theme.hover : transparent);

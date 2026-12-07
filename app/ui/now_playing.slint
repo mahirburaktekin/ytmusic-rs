@@ -212,16 +212,7 @@ component SegTab inherits Rectangle {
 }
 
 component LyricsView inherits VerticalLayout {
-    property <int> active-line: App.lyric-line;
     spacing: 8px;
-    changed active-line => {
-        if self.active-line >= 0 && lyr.content-height > lyr.visible-height {
-            lyr.content-y = max(
-                lyr.visible-height - lyr.content-height,
-                min(0px, -(lyr.content-height * self.active-line / max(1, App.lyrics.length)) + lyr.visible-height * 0.35),
-            );
-        }
-    }
 
     lyr := ScrollView {
         vertical-stretch: 1;
@@ -231,12 +222,20 @@ component LyricsView inherits VerticalLayout {
         animate content-y { duration: 420ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
         VerticalLayout {
             width: lyr.visible-width;
-            spacing: 4px;
-            padding-top: 6px;
-            padding-bottom: 20px;
+            spacing: 6px;
+            padding-top: 20px;
+            padding-bottom: 36px;
             for l[i] in App.lyrics: Rectangle {
                 property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
                 property <bool> is-past: App.lyric-line >= 0 && i < App.lyric-line;
+                changed is-active => {
+                    if self.is-active && lyr.content-height > lyr.visible-height {
+                        lyr.content-y = max(
+                            lyr.visible-height - lyr.content-height,
+                            min(0px, -self.y + max(32px, lyr.visible-height * 0.28)),
+                        );
+                    }
+                }
                 width: 100%;
                 border-radius: 10px;
                 background: is-active ? Theme.accent.with-alpha(Theme.night ? 0.14 : 0.12) : (App.lyrics-synced && lta.has-hover ? Theme.hover : transparent);
