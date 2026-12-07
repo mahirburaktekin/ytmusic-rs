@@ -50,6 +50,17 @@ pub fn install(ui: &AppWindow) {
             }
         }
         use winit::event::WindowEvent;
+        match event {
+            WindowEvent::Occluded(hidden) => crate::visualizer::set_window_active(!*hidden),
+            WindowEvent::Resized(size) => {
+                let minimized = size.width == 0
+                    || size.height == 0
+                    || win.with_winit_window(|w| w.is_minimized()).flatten() == Some(true);
+                crate::visualizer::set_window_active(!minimized);
+            }
+            WindowEvent::Focused(true) => crate::visualizer::set_window_active(true),
+            _ => {}
+        }
         if matches!(
             event,
             WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_)
@@ -104,6 +115,7 @@ pub fn install(ui: &AppWindow) {
     a.on_win_minimize(move || {
         if let Some(ui) = w.upgrade() {
             ui.window().set_minimized(true);
+            crate::visualizer::set_window_active(false);
         }
     });
 
@@ -126,6 +138,7 @@ pub fn install(ui: &AppWindow) {
                     ui.window().with_winit_window(|win: &winit::window::Window| {
                         win.set_visible(false);
                     });
+                    crate::visualizer::set_window_active(false);
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
@@ -190,5 +203,6 @@ pub fn show_window(ui: &AppWindow) {
         win.set_minimized(false);
         win.focus_window();
     });
+    crate::visualizer::set_window_active(true);
 }
 
