@@ -92,6 +92,10 @@ pub struct Prefs {
     pub eq_bands: Vec<f32>,
     pub eq_preset: String,
     pub local_dir: Option<String>,
+    /// Show a translation under each lyric line.
+    pub lyrics_translate: bool,
+    /// Target language code for lyric translations ("tr", "en", ...).
+    pub translate_lang: String,
 }
 
 impl Default for Prefs {
@@ -114,6 +118,8 @@ impl Default for Prefs {
             eq_bands: vec![0.0; 15],
             eq_preset: "flat".to_owned(),
             local_dir: None,
+            lyrics_translate: false,
+            translate_lang: "tr".to_owned(),
         }
     }
 }
@@ -334,6 +340,8 @@ mod tests {
         assert_eq!(prefs.eq_bands, vec![0.0; 15]);
         assert_eq!(prefs.eq_preset, "flat");
         assert_eq!(prefs.local_dir, None);
+        assert!(!prefs.lyrics_translate);
+        assert_eq!(prefs.translate_lang, "tr");
     }
 
     #[test]
@@ -358,6 +366,8 @@ mod tests {
             ],
             eq_preset: "rock".to_owned(),
             local_dir: Some("/music/offline".to_owned()),
+            lyrics_translate: true,
+            translate_lang: "en".to_owned(),
         };
         let json = serde_json::to_string_pretty(&prefs).expect("serialize Prefs");
         let back: Prefs = serde_json::from_str(&json).expect("deserialize Prefs");

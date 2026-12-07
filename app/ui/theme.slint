@@ -252,6 +252,11 @@ export global App {
     in property <string> lyrics-note;
     in property <string> lyrics-source;
     in property <bool> lyrics-synced;
+    // Lyric translations, aligned with `lyrics` ("" = none for that line).
+    in property <[string]> lyrics-tr;
+    in property <string> lyrics-tr-status;
+    in property <bool> lyrics-translate: false;
+    in property <string> translate-lang: "tr";
     in property <[Card]> related;
     in property <string> related-note;
     in property <[CommentItem]> comments;
@@ -339,6 +344,8 @@ export global App {
     callback open-stat-artist(string);
     callback clear-stats();
     callback ensure-lyrics();
+    callback toggle-lyrics-translate();
+    callback set-translate-lang(string);
 
     // ---- window, theme, account, settings
     in property <color> tint: #24221E;
@@ -625,6 +632,38 @@ export component PillButton inherits Rectangle {
                 root.clicked();
             }
         }
+    }
+}
+
+/// Lyrics header: "Çeviri" on/off pill plus the translation status.
+export component LyricsTranslateBar inherits HorizontalLayout {
+    spacing: 8px;
+    alignment: start;
+    height: 26px;
+    pill := Rectangle {
+        width: label.preferred-width + 22px;
+        border-radius: 13px;
+        background: App.lyrics-translate ? Theme.accent : (ta.has-hover ? Theme.hover : transparent);
+        border-width: 1px;
+        border-color: App.lyrics-translate ? Theme.accent : (ta.has-hover ? Theme.border-hover : Theme.border-hairline);
+        animate background { duration: 140ms; easing: ease-out; }
+        label := Text {
+            text: "Çeviri";
+            font-size: 12px;
+            font-weight: 600;
+            color: App.lyrics-translate ? Theme.accent-ink : Theme.ink-secondary;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { App.toggle-lyrics-translate(); }
+        }
+    }
+    if App.lyrics-translate && App.lyrics-tr-status != "": Text {
+        text: App.lyrics-tr-status;
+        font-size: 11.5px;
+        color: Theme.ink-muted;
+        vertical-alignment: center;
+        overflow: elide;
     }
 }
 

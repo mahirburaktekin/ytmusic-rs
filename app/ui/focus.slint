@@ -1,7 +1,7 @@
 // Full-window Karaoke / Focus Mode overlay: atmospheric cover-tinted backdrop,
 // large album art + transport controls on the left, expressive synced lyrics on the right.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, App, Icon, Icons, IconButton, Cover } from "theme.slint";
+import { Theme, App, Icon, Icons, IconButton, Cover, LyricsTranslateBar } from "theme.slint";
 
 component FocusScrubber inherits Rectangle {
     property <float> drag: -1;
@@ -79,6 +79,8 @@ component FocusScrubber inherits Rectangle {
 }
 
 component FocusLyricsView inherits VerticalLayout {
+    spacing: 8px;
+    LyricsTranslateBar { }
     lyr := ScrollView {
         vertical-stretch: 1;
         content-width: self.visible-width;
@@ -143,6 +145,7 @@ component FocusLyricsView inherits VerticalLayout {
                 }
 
                 VerticalLayout {
+                    spacing: 4px;
                     width: 100%;
                     padding-left: 16px;
                     padding-right: 12px;
@@ -155,6 +158,16 @@ component FocusLyricsView inherits VerticalLayout {
                         font-size: 23px;
                         font-weight: 600;
                         color: App.lyric-line < 0 ? Theme.ink-primary : (is-active ? Theme.ink : (is-past ? Theme.ink-muted : Theme.ink-secondary));
+                        animate color { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    }
+                    if App.lyrics-translate && i < App.lyrics-tr.length && App.lyrics-tr[i] != "": Text {
+                        width: 100%;
+                        text: App.lyrics-tr[i];
+                        wrap: word-wrap;
+                        font-size: 17px;
+                        font-weight: 400;
+                        font-italic: true;
+                        color: is-active ? Theme.ink-secondary : Theme.ink-muted;
                         animate color { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                     }
                 }
