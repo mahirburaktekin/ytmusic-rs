@@ -40,8 +40,8 @@ fn live_browse_flow() {
     let songs = yt.search("lo-fi", SearchFilter::Songs, None).unwrap().songs;
     let song = songs
         .into_iter()
-        .chain(r.songs.into_iter())
-        .chain(r.videos.into_iter())
+        .chain(r.songs)
+        .chain(r.videos)
         .next()
         .expect("a song or video");
 

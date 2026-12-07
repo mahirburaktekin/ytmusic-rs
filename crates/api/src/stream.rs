@@ -236,6 +236,8 @@ struct WarmProcess {
     /// Lines read from the worker's stdout by a helper thread, so every read
     /// can time out instead of blocking forever on a hung Python process.
     lines: std::sync::mpsc::Receiver<String>,
+    /// When the worker last finished starting up or answering a request.
+    last_used: Instant,
 }
 
 impl Drop for WarmProcess {
@@ -323,6 +325,7 @@ impl WarmProcess {
                 child,
                 stdin,
                 lines: rx,
+                last_used: Instant::now(),
             };
             match proc.lines.recv_timeout(WARM_STARTUP_TIMEOUT) {
                 Ok(line) if line.trim() == "READY" => {
@@ -338,6 +341,7 @@ impl WarmProcess {
     fn resolve(&mut self, video_id: &str, timeout: Duration) -> Result<Value, WarmError> {
         use std::io::Write;
         use std::sync::mpsc::RecvTimeoutError;
+        self.last_used = Instant::now();
         writeln!(self.stdin, "{video_id}")
             .and_then(|_| self.stdin.flush())
             .map_err(|e| WarmError::Broken(ApiError::YtDlp(format!("warm yt_dlp write failed: {e}"))))?;
@@ -355,6 +359,7 @@ impl WarmProcess {
                 )))
             }
         };
+        self.last_used = Instant::now();
         let v: Value = serde_json::from_str(&line)
             .map_err(|e| WarmError::Broken(ApiError::YtDlp(e.to_string())))?;
         if let Some(ok) = v.get("ok") {
@@ -383,6 +388,16 @@ const WARM_POOL_SIZE: usize = 2;
 const URGENT_SLOT: usize = 0;
 /// Warm slot that [`Lane::Background`] prefetches queue on (one at a time).
 const BACKGROUND_SLOT: usize = 1;
+
+/// A warm worker idle this long is shut down (each one holds ~40-60 MB of
+/// Python + yt_dlp). The urgent slot is kept longer so a Play click after a
+/// short pause still finds it running; it is respawned on demand anyway.
+const URGENT_IDLE: Duration = Duration::from_secs(10 * 60);
+/// Idle limit of the background prefetch slot.
+const BACKGROUND_IDLE: Duration = Duration::from_secs(2 * 60);
+
+/// The fast path tried before yt-dlp (InnerTube `/player`).
+pub(crate) type DirectResolve<'a> = &'a dyn Fn(&str) -> Result<StreamInfo, ApiError>;
 
 /// Resolves and caches stream urls.
 pub(crate) struct StreamResolver {
@@ -517,6 +532,32 @@ impl StreamResolver {
         }
     }
 
+    /// Shut down warm workers idle longer than their limit. Never waits: a
+    /// slot that is busy resolving right now is skipped. Returns how many
+    /// workers were stopped. The next request respawns a stopped worker.
+    pub(crate) fn reap_idle(&self) -> usize {
+        self.reap_idle_with([URGENT_IDLE, BACKGROUND_IDLE])
+    }
+
+    fn reap_idle_with(&self, limits: [Duration; WARM_POOL_SIZE]) -> usize {
+        let mut stopped = 0;
+        for (slot, limit) in self.warm.iter().zip(limits) {
+            let Ok(mut guard) = slot.try_lock() else {
+                continue;
+            };
+            if let WarmState::Ready(p) = &*guard {
+                if p.last_used.elapsed() >= limit {
+                    *guard = WarmState::Uninitialized;
+                    stopped += 1;
+                }
+            }
+        }
+        if stopped > 0 {
+            log::info!("stopped {stopped} idle warm yt_dlp worker(s)");
+        }
+        stopped
+    }
+
     /// Urgent: the reserved slot, else the background one if it is idle and
     /// already running, else wait for the reserved slot (only other urgent
     /// requests ever hold it). Background: always the background slot.
@@ -568,7 +609,7 @@ impl StreamResolver {
     pub(crate) fn resolve(
         &self,
         video_id: &str,
-        direct: Option<&dyn Fn(&str) -> Result<StreamInfo, ApiError>>,
+        direct: Option<DirectResolve<'_>>,
         lane: Lane,
     ) -> Result<StreamInfo, ApiError> {
         if video_id.is_empty()
@@ -664,7 +705,7 @@ impl StreamResolver {
     pub(crate) fn resolve_fresh_with(
         &self,
         video_id: &str,
-        direct: Option<&dyn Fn(&str) -> Result<StreamInfo, ApiError>>,
+        direct: Option<DirectResolve<'_>>,
     ) -> Result<StreamInfo, ApiError> {
         self.invalidate(video_id);
         self.resolve(video_id, direct, Lane::Urgent)
@@ -697,7 +738,7 @@ mod tests {
             .unwrap();
         let stdin = child.stdin.take().unwrap();
         let (_tx, rx) = std::sync::mpsc::channel::<String>();
-        let mut proc = WarmProcess { child, stdin, lines: rx };
+        let mut proc = WarmProcess { child, stdin, lines: rx, last_used: Instant::now() };
         let t0 = Instant::now();
         let res = proc.resolve("dQw4w9WgXcQ", Duration::from_millis(200));
         assert!(matches!(res, Err(WarmError::Broken(_))));
@@ -720,6 +761,38 @@ mod tests {
             *r.warm[URGENT_SLOT].lock().unwrap(),
             WarmState::Uninitialized
         ));
+    }
+
+    #[cfg(unix)]
+    fn sleeping_worker() -> WarmProcess {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (_tx, rx) = std::sync::mpsc::channel::<String>();
+        WarmProcess { child, stdin, lines: rx, last_used: Instant::now() }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_warm_workers_are_stopped_busy_ones_are_not() {
+        let r = StreamResolver::new(None);
+        *r.warm[URGENT_SLOT].lock().unwrap() = WarmState::Ready(sleeping_worker());
+        *r.warm[BACKGROUND_SLOT].lock().unwrap() = WarmState::Ready(sleeping_worker());
+        // Fresh workers survive the real limits.
+        assert_eq!(r.reap_idle(), 0);
+        // A slot in use is skipped even when past its limit.
+        {
+            let _busy = r.warm[URGENT_SLOT].lock().unwrap();
+            assert_eq!(r.reap_idle_with([Duration::ZERO; WARM_POOL_SIZE]), 1);
+        }
+        assert!(matches!(*r.warm[BACKGROUND_SLOT].lock().unwrap(), WarmState::Uninitialized));
+        assert!(matches!(*r.warm[URGENT_SLOT].lock().unwrap(), WarmState::Ready(_)));
+        assert_eq!(r.reap_idle_with([Duration::ZERO; WARM_POOL_SIZE]), 1);
+        assert!(matches!(*r.warm[URGENT_SLOT].lock().unwrap(), WarmState::Uninitialized));
     }
 
     #[test]

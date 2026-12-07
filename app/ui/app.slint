@@ -349,6 +349,66 @@ export component AppWindow inherits Window {
             }
         }
 
+        if App.session-expired: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - root.bar-h - 104px;
+            width: expired-row.preferred-width + 28px;
+            height: 48px;
+            border-radius: 24px;
+            background: Theme.bg-elevated;
+            border-width: 1px;
+            border-color: Theme.accent;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: #00000055;
+            expired-row := HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 8px;
+                spacing: 12px;
+                alignment: center;
+                Text {
+                    vertical-alignment: center;
+                    text: "Oturumunun süresi dolmuş. Kitaplığın için yeniden giriş yap.";
+                    font-size: 12.5px;
+                    font-weight: 500;
+                    color: Theme.ink-primary;
+                }
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 32px;
+                    width: relogin-text.preferred-width + 28px;
+                    border-radius: 16px;
+                    background: relogin-ta.pressed ? Theme.accent.darker(15%) : (relogin-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent);
+                    relogin-text := Text {
+                        text: "Yeniden giriş yap";
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: Theme.accent-ink;
+                    }
+                    relogin-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { App.relogin(); }
+                    }
+                }
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: close-ta.has-hover ? #ffffff18 : transparent;
+                    Text {
+                        text: "✕";
+                        font-size: 13px;
+                        color: Theme.ink-muted;
+                    }
+                    close-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { App.dismiss-session-expired(); }
+                    }
+                }
+            }
+        }
+
         if App.shortcuts-open: ShortcutsPopup {
             width: parent.width;
             height: parent.height;

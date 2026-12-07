@@ -90,11 +90,10 @@ impl Queue {
 
     /// Insert right after the current track ("Play next").
     pub fn play_next(&mut self, tracks: impl IntoIterator<Item = Track>) {
-        let mut at = self.pos.map_or(0, |p| p + 1);
-        for t in tracks {
+        let start = self.pos.map_or(0, |p| p + 1);
+        for (at, t) in (start..).zip(tracks) {
             self.tracks.push(t);
             self.order.insert(at, self.tracks.len() - 1);
-            at += 1;
         }
         if self.pos.is_none() && !self.tracks.is_empty() {
             self.pos = Some(0);
@@ -169,6 +168,7 @@ impl Queue {
     }
 
     /// User pressed "next": like `advance` but repeat-one does not stick.
+    #[allow(clippy::should_implement_trait)] // a cursor move, not an iterator
     pub fn next(&mut self) -> Option<&Track> {
         let p = self.pos?;
         let n = if p + 1 < self.order.len() {

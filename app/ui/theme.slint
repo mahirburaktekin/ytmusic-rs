@@ -350,6 +350,8 @@ export global App {
     in property <string> account-name;
     in property <string> signin-status;
     in property <bool> signin-busy;
+    /// The saved Google session stopped working: show the re-login banner.
+    in property <bool> session-expired;
     in property <bool> autoplay: true;
     in property <bool> loudness-norm: true;
     in property <bool> remember-session: true;
@@ -394,6 +396,8 @@ export global App {
     callback sign-in-browser(string);
     callback sign-in-cookie(string);
     callback sign-out();
+    callback relogin();
+    callback dismiss-session-expired();
     callback win-drag();
     callback win-minimize();
     callback win-maximize();

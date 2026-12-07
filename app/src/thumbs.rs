@@ -21,6 +21,17 @@ use crate::{Card, TrackRow};
 const CACHE_CAP: usize = 600;
 const WORKERS: usize = 8;
 const MAX_BYTES: u64 = 8 << 20;
+/// Upper bound for the on-disk thumbnail cache (`<config>/thumbs`).
+const DISK_CAP: u64 = 200 << 20;
+/// When over the cap, the oldest files go until the cache is this small, so
+/// the folder is not rescanned after every new download.
+const DISK_TARGET: u64 = 150 << 20;
+/// Files not used for this long are removed whatever the total size.
+const DISK_MAX_AGE: Duration = Duration::from_secs(60 * 24 * 60 * 60);
+/// Re-check the disk cache after this many new files.
+const PRUNE_EVERY: usize = 400;
+
+static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 type Key = (String, u32);
 type Waiter = Box<dyn FnOnce(Image)>;
@@ -69,6 +80,9 @@ fn fnv1a_64(s: &str, px: u32) -> u64 {
 pub fn init(scale_factor: f32) {
     let (tx, rx) = unbounded::<Job>();
     let disk_dir = thumb_cache_dir();
+    if let Some(dir) = disk_dir.clone() {
+        spawn_prune(dir);
+    }
     for i in 0..WORKERS {
         let rx = rx.clone();
         let disk_dir = disk_dir.clone();
@@ -179,10 +193,18 @@ fn fetch_decode(
     let cache_path = disk_dir.map(|d| d.join(format!("{:016x}.img", fnv1a_64(url, px))));
     let bytes = if let Some(ref p) = cache_path {
         if let Ok(b) = std::fs::read(p) {
+            touch(p);
             b
         } else {
             let b = download_bytes(agent, url)?;
-            let _ = std::fs::write(p, &b);
+            if std::fs::write(p, &b).is_ok()
+                && WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % PRUNE_EVERY
+                    == PRUNE_EVERY - 1
+            {
+                if let Some(dir) = p.parent() {
+                    spawn_prune(dir.to_path_buf());
+                }
+            }
             b
         }
     } else {
@@ -196,6 +218,59 @@ fn fetch_decode(
     };
     let (w, h) = rgba.dimensions();
     Ok(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), w, h))
+}
+
+/// Mark a cached file as just used (its mtime drives the pruning order;
+/// access times are unreliable on Windows).
+fn touch(p: &std::path::Path) {
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(p) {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
+fn spawn_prune(dir: std::path::PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("thumbs-prune".into())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            let (n, freed) = prune_disk_cache(&dir, DISK_CAP, DISK_TARGET, DISK_MAX_AGE);
+            if n > 0 {
+                log::info!("thumbnail cache: removed {n} files ({} KiB)", freed >> 10);
+            }
+        });
+}
+
+/// Delete `*.img` files in `dir` older than `max_age`, then the least recently
+/// used ones until the total is at most `target` (only when it exceeds `cap`).
+/// Returns (files removed, bytes freed).
+fn prune_disk_cache(dir: &std::path::Path, cap: u64, target: u64, max_age: Duration) -> (usize, u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return (0, 0) };
+    let now = std::time::SystemTime::now();
+    let mut files: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "img"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (m.modified().unwrap_or(now), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    let (mut removed, mut freed) = (0, 0);
+    // oldest first
+    files.sort_by_key(|f| f.0);
+    let over = total > cap;
+    for (mtime, len, path) in files {
+        let stale = now.duration_since(mtime).is_ok_and(|age| age > max_age);
+        if !stale && !(over && total > target) {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
+            removed += 1;
+            freed += len;
+        }
+    }
+    (removed, freed)
 }
 
 fn download_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
@@ -253,5 +328,41 @@ pub fn load_row<T: HasArt>(model: &Rc<VecModel<T>>, idx: usize, thumbs: &[Thumbn
         let mut r = row;
         r.set_art(img);
         model.set_row_data(idx, r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    fn write(dir: &std::path::Path, name: &str, len: usize, age_secs: u64) {
+        let p = dir.join(name);
+        std::fs::write(&p, vec![0u8; len]).unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(age_secs)).unwrap();
+    }
+
+    #[test]
+    fn prune_removes_stale_then_oldest_until_target() {
+        let dir = std::env::temp_dir().join(format!("ytm-thumbs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write(&dir, "a.img", 100, 400); // oldest
+        write(&dir, "b.img", 100, 300);
+        write(&dir, "c.img", 100, 200);
+        write(&dir, "d.img", 100, 100); // newest
+        write(&dir, "keep.txt", 1000, 1000); // not ours
+        // Under the cap: nothing goes.
+        assert_eq!(prune_disk_cache(&dir, 1000, 200, Duration::from_secs(10_000)), (0, 0));
+        // Over the cap: oldest go until <= target.
+        assert_eq!(prune_disk_cache(&dir, 350, 200, Duration::from_secs(10_000)), (2, 200));
+        assert!(!dir.join("a.img").exists() && !dir.join("b.img").exists());
+        assert!(dir.join("c.img").exists() && dir.join("d.img").exists());
+        // Stale files go even under the cap.
+        assert_eq!(prune_disk_cache(&dir, 1000, 500, Duration::from_secs(150)), (1, 100));
+        assert!(!dir.join("c.img").exists() && dir.join("d.img").exists());
+        assert!(dir.join("keep.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

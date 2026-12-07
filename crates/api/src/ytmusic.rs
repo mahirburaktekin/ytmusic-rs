@@ -13,6 +13,34 @@ use crate::nav::{arr, find_all};
 use crate::parse::{self, common::*};
 use crate::stream::StreamResolver;
 
+/// True when the response says it was served to a signed-out user
+/// (`responseContext.serviceTrackingParams[].params[]` has `logged_in = "0"`).
+/// Missing data means "unknown", never "signed out".
+fn served_signed_out(resp: &Value) -> bool {
+    nav!(resp, "responseContext", "serviceTrackingParams")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.get("params").and_then(Value::as_array))
+        .flatten()
+        .any(|p| {
+            p.get("key").and_then(Value::as_str) == Some("logged_in")
+                && p.get("value").and_then(Value::as_str) == Some("0")
+        })
+}
+
+/// Called only after `require_auth`: a cookie was sent, so a signed-out
+/// answer means it no longer works. Without this check the library would
+/// simply come back empty.
+fn check_session(resp: &Value) -> Result<(), ApiError> {
+    if served_signed_out(resp) {
+        log::warn!("cookie was sent but YouTube answered signed out: session expired");
+        Err(ApiError::SessionExpired)
+    } else {
+        Ok(())
+    }
+}
+
 /// Maximum number of continuation pages fetched for library lists.
 const MAX_LIBRARY_PAGES: usize = 20;
 
@@ -376,6 +404,7 @@ impl YtMusic {
     pub fn account(&self) -> Result<Option<UserAccount>, ApiError> {
         self.http.require_auth()?;
         let resp = self.http.post("account/account_menu", json!({}), "")?;
+        check_session(&resp)?;
         Ok(parse::library::parse_account(&resp))
     }
 
@@ -384,6 +413,7 @@ impl YtMusic {
         self.http.require_auth()?;
         let body = json!({"browseId": browse_id});
         let resp = self.browse(body.clone())?;
+        check_session(&resp)?;
         let mut items = parse::library::library_items(&resp);
         let mut token = first_continuation(&resp);
         let mut pages = 1;
@@ -445,6 +475,7 @@ impl YtMusic {
     pub fn history(&self) -> Result<Vec<Track>, ApiError> {
         self.http.require_auth()?;
         let resp = self.browse(json!({"browseId": "FEmusic_history"}))?;
+        check_session(&resp)?;
         Ok(parse::library::tracks(parse::library::library_items(&resp)))
     }
 
@@ -596,6 +627,12 @@ impl YtMusic {
     /// Pre-warm a persistent Python `yt_dlp` worker so the first track starts faster.
     pub fn prewarm_streams(&self) {
         self.streams.prewarm();
+    }
+
+    /// Stop warm `yt_dlp` workers that sat idle for a while to free memory;
+    /// they are started again on demand. Call it periodically.
+    pub fn reap_idle_streams(&self) -> usize {
+        self.streams.reap_idle()
     }
 
     /// Resolve a playable audio url via direct InnerTube `/player` or `yt-dlp`
@@ -882,6 +919,21 @@ fn check_status(resp: &Value) -> Result<(), ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_signed_out_answers_only_when_explicit() {
+        let out = json!({"responseContext": {"serviceTrackingParams": [
+            {"service": "CSI", "params": [{"key": "c", "value": "WEB_REMIX"}]},
+            {"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "0"}]}
+        ]}});
+        let ok = json!({"responseContext": {"serviceTrackingParams": [
+            {"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "1"}]}
+        ]}});
+        assert!(matches!(check_session(&out), Err(ApiError::SessionExpired)));
+        assert!(check_session(&ok).is_ok());
+        assert!(check_session(&json!({})).is_ok());
+        assert!(check_session(&json!({"responseContext": {}})).is_ok());
+    }
 
     #[test]
     fn auth_methods_need_cookie() {

@@ -555,7 +555,7 @@ impl Catalog {
             }
             v
         };
-        let playlists: Vec<PlaylistSummary> = self.playlists.iter().cloned().collect();
+        let playlists: Vec<PlaylistSummary> = self.playlists.to_vec();
         let videos: Vec<Track> = songs
             .iter()
             .take(6)
@@ -658,7 +658,7 @@ impl Catalog {
             _ => self.pick("radio", 16, &[]),
         };
         let first = video_id.map(str::to_string).or_else(|| tracks.first().map(|t| t.video_id.clone()));
-        let lyrics = first.as_ref().filter(|v| h64(v) % 5 != 0).map(|v| format!("MPLYt_{v}"));
+        let lyrics = first.as_ref().filter(|v| !h64(v).is_multiple_of(5)).map(|v| format!("MPLYt_{v}"));
         WatchPlaylist {
             playlist_id: Some(format!("RDAMVM{}", first.clone().unwrap_or_default())),
             lyrics_browse_id: lyrics,
@@ -680,7 +680,7 @@ impl Catalog {
                 }
             })
             .collect();
-        let synced = if h % 2 == 0 {
+        let synced = if h.is_multiple_of(2) {
             lines
                 .iter()
                 .enumerate()

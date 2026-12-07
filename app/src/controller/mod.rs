@@ -661,6 +661,13 @@ impl Controller {
         let resp = env.body;
         if let Response::Error { message } = &resp {
             log::warn!("request failed ({pending:?}): {message}");
+            // The saved cookie stopped working mid-session (or at startup):
+            // say so once and offer a one-click re-login instead of showing
+            // an empty library. The branches below then show the signed-out
+            // state, since an expired session counts as not authenticated.
+            if is_session_expired(message) && (self.signed_in || self.had_startup_cookie) {
+                self.handle_expired_session();
+            }
             match pending {
                 Pending::Stream(v) => self.on_stream_error(v, message),
                 Pending::StreamNow(v) => {
@@ -887,7 +894,15 @@ impl Controller {
 
 pub(super) fn is_not_authenticated(message: &str) -> bool {
     let m = message.to_lowercase();
-    m.contains("requires signing in") || m.contains("notauthenticated") || m.contains("http 401")
+    m.contains("requires signing in")
+        || m.contains("notauthenticated")
+        || m.contains("http 401")
+        || is_session_expired(message)
+}
+
+/// `ApiError::SessionExpired`: a cookie was sent but YouTube answered signed out.
+pub(super) fn is_session_expired(message: &str) -> bool {
+    message.to_lowercase().contains("session expired")
 }
 
 /// Translate common backend / `ApiError` messages cleanly into Turkish.
@@ -1052,6 +1067,8 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_sign_in_browser(|b| dispatch(move |c| c.sign_in(Some(b.to_string()), None)));
     a.on_sign_in_cookie(|k| dispatch(move |c| c.sign_in(None, Some(k.to_string()))));
     a.on_sign_out(|| dispatch(|c| c.sign_out()));
+    a.on_relogin(|| dispatch(|c| c.relogin()));
+    a.on_dismiss_session_expired(|| dispatch(|c| c.set_session_expired(false)));
 
     dispatch(|c| c.start());
 }
@@ -1059,6 +1076,14 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_session_is_recognised_and_counts_as_signed_out() {
+        let msg = ytm_api::ApiError::SessionExpired.to_string();
+        assert!(is_session_expired(&msg));
+        assert!(is_not_authenticated(&msg));
+        assert!(!is_session_expired(&ytm_api::ApiError::NotAuthenticated.to_string()));
+    }
 
     #[test]
     fn translates_common_api_errors() {
