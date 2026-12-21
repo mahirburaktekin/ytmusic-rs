@@ -348,16 +348,30 @@ component CommentCard inherits Rectangle {
 }
 
 export component NowPlaying inherits Rectangle {
-    background: Theme.bg-panel;
+    // Apple-style Liquid Glass surface over the shared music-reactive backdrop
+    background: Theme.night ? #0e0e145c : #ffffff78;
     clip: true;
 
-    // 1px crisp left hairline border
+    // Subtle Liquid Glass diagonal specular sheen + depth tint
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.night
+            ? @linear-gradient(150deg, #ffffff18 0%, #ffffff06 28%, #00000000 58%, #ffffff08 100%)
+            : @linear-gradient(150deg, #ffffff70 0%, #ffffff22 36%, #ffffff00 68%, #ffffff28 100%);
+    }
+
+    // Luminous 1px left glass specular rim
     Rectangle {
         x: 0;
         y: 0;
         width: 1px;
         height: parent.height;
-        background: Theme.border-hairline;
+        background: Theme.night
+            ? @linear-gradient(180deg, #ffffff38 0%, #ffffff16 45%, #ffffff22 100%)
+            : @linear-gradient(180deg, #ffffffcc 0%, #00000014 55%, #ffffff88 100%);
     }
 
     // Fixed inner 296px layout so width animation clips cleanly at 144Hz without text reflow
@@ -372,11 +386,13 @@ export component NowPlaying inherits Rectangle {
         padding-bottom: 12px;
         spacing: 12px;
 
-        // Compact "Şu An Çalıyor" card (clicking cover/title opens Detailed Player)
+        // Compact frosted Liquid Glass "Şu An Çalıyor" pill card
         Rectangle {
             height: 60px;
-            border-radius: 10px;
-            background: Theme.hover;
+            border-radius: 12px;
+            background: Theme.night ? #ffffff10 : #ffffff88;
+            border-width: 1px;
+            border-color: Theme.night ? #ffffff1f : #ffffffcc;
 
             HorizontalLayout {
                 padding: 8px;

@@ -105,6 +105,19 @@ pub struct Prefs {
     pub sponsorblock: bool,
     /// SponsorBlock categories to skip (API codes).
     pub sponsorblock_categories: Vec<String>,
+    /// Left navigation sidebar width in logical pixels (clamped to 170..=360).
+    pub sidebar_width: f32,
+}
+
+pub const SIDEBAR_WIDTH_DEFAULT: f32 = 230.0;
+pub const SIDEBAR_WIDTH_MIN: f32 = 170.0;
+pub const SIDEBAR_WIDTH_MAX: f32 = 360.0;
+
+pub fn clamp_sidebar_width(width: f32) -> f32 {
+    if !width.is_finite() {
+        return SIDEBAR_WIDTH_DEFAULT;
+    }
+    width.clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX).round()
 }
 
 impl Default for Prefs {
@@ -134,6 +147,7 @@ impl Default for Prefs {
             translate_lang: "tr".to_owned(),
             sponsorblock: true,
             sponsorblock_categories: crate::sponsorblock::default_categories(),
+            sidebar_width: SIDEBAR_WIDTH_DEFAULT,
         }
     }
 }
@@ -391,6 +405,7 @@ mod tests {
             translate_lang: "en".to_owned(),
             sponsorblock: false,
             sponsorblock_categories: vec!["intro".to_owned()],
+            sidebar_width: 264.0,
         };
         let json = serde_json::to_string_pretty(&prefs).expect("serialize Prefs");
         let back: Prefs = serde_json::from_str(&json).expect("deserialize Prefs");
@@ -429,6 +444,10 @@ mod tests {
         assert_eq!(partial.eq_bands, vec![0.0; 15]);
         assert_eq!(partial.eq_preset, "flat");
         assert_eq!(partial.local_dir, None);
+        assert_eq!(partial.sidebar_width, SIDEBAR_WIDTH_DEFAULT);
+        assert_eq!(clamp_sidebar_width(80.0), SIDEBAR_WIDTH_MIN);
+        assert_eq!(clamp_sidebar_width(900.0), SIDEBAR_WIDTH_MAX);
+        assert_eq!(clamp_sidebar_width(f32::NAN), SIDEBAR_WIDTH_DEFAULT);
     }
 
     #[test]

@@ -13,17 +13,18 @@ component KaraokeLyricsView inherits VerticalLayout {
         content-width: self.visible-width;
         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-        animate content-y { duration: 420ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+        animate content-y { duration: 720ms; easing: cubic-bezier(0.25, 0.0, 0.15, 1.0); }
 
         VerticalLayout {
             width: lyr.visible-width;
-            spacing: 12px;
+            spacing: 14px;
             padding-top: 96px;
             padding-bottom: 120px;
             padding-right: 12px;
 
             for l[i] in App.lyrics: row := Rectangle {
                 property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
+                property <bool> is-past: App.lyric-line >= 0 && i < App.lyric-line;
                 property <length> row-y: self.y;
                 property <bool> layout-ready: self.is-active && lyr.visible-height > 0px && lyr.content-height > lyr.visible-height;
                 changed layout-ready => {
@@ -43,35 +44,49 @@ component KaraokeLyricsView inherits VerticalLayout {
                     }
                 }
                 width: 100%;
-                height: row-col.preferred-height + 16px;
-                border-radius: 14px;
-                background: App.lyrics-synced && lta.has-hover ? #FFFFFF10 : transparent;
-                animate background { duration: 120ms; easing: ease-out; }
+                height: row-col.preferred-height + 18px;
+                border-radius: 16px;
+                background: row.is-active ? #FFFFFF0C : (App.lyrics-synced && lta.has-hover ? #FFFFFF0E : transparent);
+                opacity: App.lyric-line < 0 ? 0.92 : (row.is-active ? 1.0 : (row.is-past ? 0.32 : (App.lyrics-synced && lta.has-hover ? 0.78 : 0.48)));
+                animate background { duration: 540ms; easing: ease-in-out; }
+                animate opacity { duration: 540ms; easing: ease-in-out; }
+
+                Rectangle {
+                    x: 4px;
+                    y: 12px;
+                    width: 3px;
+                    height: max(0px, parent.height - 24px);
+                    border-radius: 1.5px;
+                    background: Theme.accent;
+                    opacity: row.is-active ? 1.0 : 0.0;
+                    animate opacity { duration: 540ms; easing: ease-in-out; }
+                }
 
                 row-col := VerticalLayout {
-                    x: 8px;
-                    y: 8px;
-                    width: parent.width - 16px;
-                    spacing: 4px;
+                    x: row.is-active ? 18px : 10px;
+                    y: 9px;
+                    width: parent.width - 28px;
+                    spacing: 5px;
+                    animate x { duration: 540ms; easing: cubic-bezier(0.25, 0.0, 0.15, 1.0); }
 
                     Text {
                         width: 100%;
                         text: l;
-                        font-size: row.is-active ? 36px : 30px;
+                        font-size: 33px;
                         font-weight: 700;
-                        color: row.is-active ? #FFFFFF : #FFFFFF44;
-                        animate color { duration: 280ms; easing: ease-out; }
+                        color: row.is-active ? #FFFFFF : #FFFFFFCC;
+                        animate color { duration: 540ms; easing: ease-in-out; }
                         wrap: word-wrap;
                     }
 
                     if App.lyrics-translate && i < App.lyrics-tr.length && App.lyrics-tr[i] != "": Text {
                         width: 100%;
                         text: App.lyrics-tr[i];
-                        font-size: row.is-active ? 20px : 17px;
+                        font-size: 18px;
                         font-weight: 500;
                         font-italic: true;
-                        color: row.is-active ? #FFFFFFBB : #FFFFFF30;
-                        animate color { duration: 280ms; easing: ease-out; }
+                        color: row.is-active ? #FFFFFFCC : #FFFFFF88;
+                        animate color { duration: 540ms; easing: ease-in-out; }
                         wrap: word-wrap;
                     }
                 }

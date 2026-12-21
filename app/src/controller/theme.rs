@@ -25,6 +25,14 @@ impl Controller {
         self.with_app(|a| a.set_start_maximized(on));
     }
 
+    /// Persist user-dragged left sidebar width (clamped to a safe range).
+    pub(super) fn save_sidebar_width(&mut self, width: f32) {
+        let clamped = crate::config::clamp_sidebar_width(width);
+        self.prefs.sidebar_width = clamped;
+        self.save_prefs();
+        self.with_app(|a| a.set_sidebar_width(clamped));
+    }
+
     /// Window ambient tint and dynamic signature accent colour derived from the
     /// current cover art.
     pub(super) fn apply_tint(&mut self) {

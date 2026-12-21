@@ -218,11 +218,63 @@ export component AppWindow inherits Window {
                 spacing: 0px;
 
                 Sidebar {
-                    width: 230px;
+                    width: App.sidebar-width;
                     horizontal-stretch: 0;
                 }
 
-                // Center stage: pure black base + music-reactive soft colour-blob gradient (App.viz)
+                // Drag handle to resize the left sidebar (double-click resets to 230px)
+                Rectangle {
+                    width: 5px;
+                    horizontal-stretch: 0;
+                    background: Theme.bg-base;
+                    property <bool> dragging: false;
+                    property <length> drag-start-abs-x: 0px;
+                    property <length> drag-start-w: 230px;
+
+                    Rectangle {
+                        x: 1px;
+                        y: 0px;
+                        width: 2px;
+                        height: parent.height;
+                        background: (parent.dragging || resize-ta.has-hover) ? Theme.accent.with-alpha(parent.dragging ? 0.72 : 0.42) : transparent;
+                        animate background { duration: 120ms; easing: ease-out; }
+                    }
+
+                    resize-ta := TouchArea {
+                        mouse-cursor: col-resize;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                parent.dragging = true;
+                                parent.drag-start-abs-x = self.absolute-position.x + self.mouse-x;
+                                parent.drag-start-w = App.sidebar-width;
+                            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && parent.dragging {
+                                parent.dragging = false;
+                                App.save-sidebar-width(App.sidebar-width / 1px);
+                            } else if e.kind == PointerEventKind.cancel {
+                                parent.dragging = false;
+                            }
+                        }
+                        moved => {
+                            if parent.dragging {
+                                App.sidebar-width = max(
+                                    170px,
+                                    min(
+                                        360px,
+                                        parent.drag-start-w + (self.absolute-position.x + self.mouse-x - parent.drag-start-abs-x),
+                                    ),
+                                );
+                            }
+                        }
+                        double-clicked => {
+                            parent.dragging = false;
+                            App.sidebar-width = 230px;
+                            App.save-sidebar-width(230);
+                        }
+                    }
+                }
+
+                // Shared ambient canvas: music-reactive soft colour blobs flow seamlessly
+                // behind BOTH the main stage and the Apple-style Liquid Glass right panel.
                 Rectangle {
                     horizontal-stretch: 1;
                     min-width: 340px;
@@ -240,105 +292,119 @@ export component AppWindow inherits Window {
                         image-rendering: smooth;
                     }
 
-                    if !App.detail-open: VerticalLayout {
-                        padding-top: 12px;
-                        padding-left: 24px;
-                        padding-right: 24px;
-                        // Content runs to the player bar; the fade below softens the edge.
-                        padding-bottom: 0px;
-                        spacing: 16px;
-
-                        TopBar {
-                            avatar: root.avatar;
-                            has-avatar: root.has-avatar;
-                        }
-
-                        content := Rectangle {
-                            vertical-stretch: 1;
-                            if App.view == 0: HomeView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.view == 1: SearchView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.view == 2 || App.view == 4: CollectionView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.view == 3: ArtistView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.view == 5: TrackListView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.view == 6: ShelvesView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.view == 7: GridView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.view == 8: InfoView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.view == 9: StatsView {
-                                width: content.width;
-                                height: content.height;
-                            }
-                            if App.loading && !(
-                                ((App.view == 2 || App.view == 4 || App.view == 5) && App.page-tracks.length == 0)
-                                || (App.view == 3 && App.page-tracks.length == 0 && App.page-sections.length == 0)
-                                || (App.view == 6 && App.shelves.length == 0)
-                                || (App.view == 7 && App.grid.length == 0)
-                            ): Rectangle {
-                                x: (parent.width - self.width) / 2;
-                                y: 8px;
-                                width: 128px;
-                                height: 32px;
-                                border-radius: 16px;
-                                background: Theme.bg-elevated;
-                                border-width: 1px;
-                                border-color: Theme.border-hover;
-                                Text {
-                                    text: "Yükleniyor…";
-                                    color: Theme.accent;
-                                    font-size: 12.5px;
-                                    font-weight: 500;
-                                }
-                            }
-                        }
-                    }
-
-                    if App.detail-open: DetailView {
+                    HorizontalLayout {
                         width: parent.width;
                         height: parent.height;
-                    }
+                        spacing: 0px;
 
-                    // Soft bottom fade over the full stage width, ending flush on
-                    // the player bar in the bar's own colour, so scrolled cards
-                    // dissolve smoothly into the player bar.
-                    Rectangle {
-                        x: 0;
-                        y: parent.height - self.height;
-                        width: parent.width;
-                        height: 56px;
-                        property <color> bar: Theme.bg-glass.with-alpha(1).mix(Theme.bg-base, Theme.night ? 0.878 : 0.922);
-                        background: @linear-gradient(180deg, self.bar.with-alpha(0) 0%, self.bar.with-alpha(0.55) 45%, self.bar.with-alpha(0.9) 80%, self.bar 100%);
-                    }
-                }
+                        // Center stage over the shared reactive backdrop
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-width: 340px;
+                            background: transparent;
+                            clip: true;
 
-                // Collapsible Right Panel (180ms ease-out glide at 144Hz)
-                NowPlaying {
-                    width: App.right-panel-open ? 296px : 0px;
-                    animate width { duration: 180ms; easing: ease-out; }
-                    horizontal-stretch: 0;
-                    clip: true;
+                            if !App.detail-open: VerticalLayout {
+                                padding-top: 12px;
+                                padding-left: 24px;
+                                padding-right: 24px;
+                                // Content runs to the player bar; the fade below softens the edge.
+                                padding-bottom: 0px;
+                                spacing: 16px;
+
+                                TopBar {
+                                    avatar: root.avatar;
+                                    has-avatar: root.has-avatar;
+                                }
+
+                                content := Rectangle {
+                                    vertical-stretch: 1;
+                                    if App.view == 0: HomeView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.view == 1: SearchView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.view == 2 || App.view == 4: CollectionView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.view == 3: ArtistView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.view == 5: TrackListView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.view == 6: ShelvesView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.view == 7: GridView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.view == 8: InfoView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.view == 9: StatsView {
+                                        width: content.width;
+                                        height: content.height;
+                                    }
+                                    if App.loading && !(
+                                        ((App.view == 2 || App.view == 4 || App.view == 5) && App.page-tracks.length == 0)
+                                        || (App.view == 3 && App.page-tracks.length == 0 && App.page-sections.length == 0)
+                                        || (App.view == 6 && App.shelves.length == 0)
+                                        || (App.view == 7 && App.grid.length == 0)
+                                    ): Rectangle {
+                                        x: (parent.width - self.width) / 2;
+                                        y: 8px;
+                                        width: 128px;
+                                        height: 32px;
+                                        border-radius: 16px;
+                                        background: Theme.bg-elevated;
+                                        border-width: 1px;
+                                        border-color: Theme.border-hover;
+                                        Text {
+                                            text: "Yükleniyor…";
+                                            color: Theme.accent;
+                                            font-size: 12.5px;
+                                            font-weight: 500;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if App.detail-open: DetailView {
+                                width: parent.width;
+                                height: parent.height;
+                            }
+
+                            // Soft bottom fade over the full stage width, ending flush on
+                            // the player bar in the bar's own colour, so scrolled cards
+                            // dissolve smoothly into the player bar.
+                            Rectangle {
+                                x: 0;
+                                y: parent.height - self.height;
+                                width: parent.width;
+                                height: 56px;
+                                property <color> bar: Theme.bg-glass.with-alpha(1).mix(Theme.bg-base, Theme.night ? 0.878 : 0.922);
+                                background: @linear-gradient(180deg, self.bar.with-alpha(0) 0%, self.bar.with-alpha(0.55) 45%, self.bar.with-alpha(0.9) 80%, self.bar 100%);
+                            }
+                        }
+
+                        // Collapsible Right Panel — Apple-style Liquid Glass over the shared reactive backdrop
+                        NowPlaying {
+                            width: App.right-panel-open ? 296px : 0px;
+                            animate width { duration: 180ms; easing: ease-out; }
+                            horizontal-stretch: 0;
+                            clip: true;
+                        }
+                    }
                 }
             }
 
@@ -349,11 +415,11 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Transparent frameless window drag + Min/Max/Close overlay (does not push sidebar down)
+        // Transparent frameless window drag + Min/Max/Close overlay (tracks resizable sidebar)
         if !App.focus-open: TitleBar {
-            x: 230px;
+            x: App.sidebar-width + 5px;
             y: 0px;
-            width: max(0px, root.width - 230px);
+            width: max(0px, root.width - App.sidebar-width - 5px);
         }
 
         if App.focus-open: FocusOverlay {

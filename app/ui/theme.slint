@@ -381,6 +381,7 @@ export global App {
     in property <bool> restricted-mode: false;
     in property <bool> minimize-to-tray: false;
     in property <bool> start-maximized: true;
+    in-out property <length> sidebar-width: 230px;
     // music-reactive background (see src/visualizer.rs)
     in property <image> viz;
     in property <bool> viz-on;
@@ -408,6 +409,7 @@ export global App {
     callback toggle-restricted-mode();
     callback toggle-minimize-to-tray();
     callback toggle-start-maximized();
+    callback save-sidebar-width(float);
     callback toggle-viz();
     callback set-viz-quality(string);
     callback set-viz-intensity(string);

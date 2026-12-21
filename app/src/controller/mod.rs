@@ -523,6 +523,7 @@ impl Controller {
         let restricted_mode = self.prefs.restricted_mode;
         let minimize_to_tray = self.prefs.minimize_to_tray;
         let start_maximized = self.prefs.start_maximized;
+        let sidebar_width = crate::config::clamp_sidebar_width(self.prefs.sidebar_width);
         self.apply_viz_settings();
         let audio_quality = self.prefs.audio_quality.clone();
         let crossfade_secs = self.prefs.crossfade_secs;
@@ -552,6 +553,7 @@ impl Controller {
             a.set_restricted_mode(restricted_mode);
             a.set_minimize_to_tray(minimize_to_tray);
             a.set_start_maximized(start_maximized);
+            a.set_sidebar_width(sidebar_width);
             a.set_audio_quality(audio_quality.as_str().into());
             a.set_crossfade_secs(crossfade_secs as i32);
             a.set_eq_enabled(eq_enabled);
@@ -1110,6 +1112,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_toggle_restricted_mode(|| dispatch(|c| c.toggle_restricted_mode()));
     a.on_toggle_minimize_to_tray(|| dispatch(|c| c.toggle_minimize_to_tray()));
     a.on_toggle_start_maximized(|| dispatch(|c| c.toggle_start_maximized()));
+    a.on_save_sidebar_width(|w| dispatch(move |c| c.save_sidebar_width(w)));
     a.on_toggle_viz(|| dispatch(|c| c.toggle_viz()));
     a.on_set_viz_quality(|q| dispatch(move |c| c.set_viz_quality(q.into())));
     a.on_set_viz_intensity(|q| dispatch(move |c| c.set_viz_intensity(q.into())));
