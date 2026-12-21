@@ -37,13 +37,11 @@ impl Quality {
         }
     }
     /// (buffer width, height, frames per second, blob count)
-    /// Stretched with smooth bilinear GPU filtering, so tiny buffers produce
-    /// an ultra-soft blur while keeping CPU render and texture upload negligible.
     fn params(self) -> (usize, usize, u32, usize) {
         match self {
-            Self::Low => (48, 27, 15, 4),
-            Self::Medium => (64, 36, 18, 5),
-            Self::High => (96, 54, 24, 5),
+            Self::Low => (128, 72, 20, 4),
+            Self::Medium => (192, 108, 24, 5),
+            Self::High => (256, 144, 30, 5),
         }
     }
 }
@@ -140,14 +138,59 @@ pub struct Settings {
     pub intensity: f32,
 }
 
+struct RenderJob {
+    w: usize,
+    h: usize,
+    blobs: [RenderBlob; 5],
+    count: usize,
+}
+
+/// Dedicated background renderer so full-quality 256×144 @ 30fps pixel math
+/// never blocks the UI thread during scrolling or interaction.
+struct RenderWorker {
+    job_tx: crossbeam_channel::Sender<RenderJob>,
+    done_rx: crossbeam_channel::Receiver<SharedPixelBuffer<Rgba8Pixel>>,
+}
+
+impl RenderWorker {
+    fn spawn() -> Self {
+        let (job_tx, job_rx) = crossbeam_channel::bounded::<RenderJob>(1);
+        let (done_tx, done_rx) = crossbeam_channel::bounded::<SharedPixelBuffer<Rgba8Pixel>>(1);
+        let _ = std::thread::Builder::new()
+            .name("viz-render".into())
+            .spawn(move || {
+                let mut bufs: Vec<SharedPixelBuffer<Rgba8Pixel>> = Vec::new();
+                let mut cur = 0usize;
+                while let Ok(job) = job_rx.recv() {
+                    if bufs
+                        .first()
+                        .is_none_or(|b| b.width() as usize != job.w || b.height() as usize != job.h)
+                    {
+                        bufs = vec![
+                            SharedPixelBuffer::new(job.w as u32, job.h as u32),
+                            SharedPixelBuffer::new(job.w as u32, job.h as u32),
+                        ];
+                    }
+                    cur ^= 1;
+                    let buf = &mut bufs[cur];
+                    render(buf.make_mut_slice(), job.w, job.h, &job.blobs[..job.count]);
+                    // Non-blocking send: if UI hasn't consumed the previous frame, skip cleanly.
+                    let _ = done_tx.try_send(buf.clone());
+                }
+            });
+        Self { job_tx, done_rx }
+    }
+}
+
 struct Viz {
     ui: slint::Weak<AppWindow>,
     timer: Timer,
     settings: Settings,
     /// quality in use (settings, or Low on battery)
     active_q: Option<Quality>,
-    bufs: Vec<SharedPixelBuffer<Rgba8Pixel>>,
-    cur: usize,
+    /// off-thread renderer (spawned lazily when enabled, dropped when disabled)
+    worker: Option<RenderWorker>,
+    has_frame: bool,
     colors: [[f32; 3]; 5],
     alpha: f32,
     playing: bool,
@@ -158,8 +201,8 @@ struct Viz {
     peak: [f32; 3],
     phase: [f32; 5],
     last: Option<Instant>,
-    /// Pause texture redraws briefly while the user is actively scrolling so
-    /// scroll frames stay silky smooth with zero GPU texture contention.
+    /// Brief 90 ms yield on GPU texture upload while wheel is actively spinning
+    /// (background thread keeps advancing phases smoothly; zero visible freeze).
     pause_until: Option<Instant>,
     battery: bool,
     battery_checked: Option<Instant>,
@@ -193,8 +236,8 @@ pub fn install(ui: &AppWindow) {
             intensity: 1.0,
         },
         active_q: None,
-        bufs: Vec::new(),
-        cur: 0,
+        worker: None,
+        has_frame: false,
         colors: palette(None, false).0,
         alpha: 0.8,
         playing: demo,
@@ -213,11 +256,11 @@ pub fn install(ui: &AppWindow) {
     VIZ.with(|v| *v.borrow_mut() = Some(viz));
 }
 
-/// Called from scrollable views on scroll movement so reactive background
-/// texture uploads yield to scroll frames for 220 ms.
+/// Called from scrollable views on scroll movement so GPU texture uploads
+/// briefly yield to scroll frames (90 ms) while phases keep advancing smoothly.
 pub fn notify_scroll() {
     with(|v| {
-        v.pause_until = Some(Instant::now() + Duration::from_millis(220));
+        v.pause_until = Some(Instant::now() + Duration::from_millis(90));
     });
 }
 
@@ -257,8 +300,8 @@ pub fn set_palette(cover_rgb: Option<[f32; 3]>, night: bool) {
         v.colors = c;
         v.alpha = a;
         // repaint the resting frame with the new colours
-        if v.settings.enabled && !v.timer.running() && !v.bufs.is_empty() {
-            v.draw();
+        if v.settings.enabled && !v.timer.running() && v.has_frame {
+            v.draw_sync();
         }
     });
 }
@@ -309,11 +352,15 @@ impl Viz {
             ytm_player::levels::set_enabled(false);
             ui.global::<App>().set_viz_on(false);
             ui.global::<App>().set_viz(Image::default());
-            self.bufs = Vec::new(); // give the memory back
+            self.worker = None; // shut down background worker & free its buffers
+            self.has_frame = false;
             self.active_q = None;
             self.activity = 0.0;
             self.last = None;
             return;
+        }
+        if self.worker.is_none() {
+            self.worker = Some(RenderWorker::spawn());
         }
         ytm_player::levels::set_enabled(self.playing && self.window_ok);
         if self.should_run() {
@@ -325,28 +372,17 @@ impl Viz {
             self.timer.stop();
             self.last = None;
         }
-        if self.bufs.is_empty() {
+        if !self.has_frame {
             // first frame (also when paused): a calm resting gradient
             let q = self.quality();
-            self.alloc(q);
-            self.draw();
+            self.active_q = Some(q);
+            self.draw_sync();
         }
         ui.global::<App>().set_viz_on(true);
     }
 
-    fn alloc(&mut self, q: Quality) {
-        let (w, h, _, _) = q.params();
-        if self.bufs.first().is_none_or(|b| b.width() as usize != w) {
-            self.bufs = vec![
-                SharedPixelBuffer::new(w as u32, h as u32),
-                SharedPixelBuffer::new(w as u32, h as u32),
-            ];
-        }
-        self.active_q = Some(q);
-    }
-
     fn start(&mut self, q: Quality) {
-        self.alloc(q);
+        self.active_q = Some(q);
         let fps = q.params().2;
         self.last = None;
         self.timer.start(
@@ -356,6 +392,23 @@ impl Viz {
                 with(Viz::tick);
             },
         );
+    }
+
+    fn build_blobs(&self, count: usize) -> [RenderBlob; 5] {
+        let level: [f32; 3] =
+            std::array::from_fn(|b| self.smooth[b] * self.activity * self.settings.intensity);
+        std::array::from_fn(|i| {
+            let b = &BLOBS[i];
+            let ph = self.phase[i];
+            let l = if i < count { level[b.band] } else { 0.0 };
+            RenderBlob {
+                x: b.bx + b.ox * ph.sin(),
+                y: b.by + b.oy * (ph * 1.3 + 0.7).cos(),
+                r: b.r * (1.0 + 0.22 * l),
+                a: (self.alpha * (0.72 + 0.28 * l)).min(1.0),
+                color: lighten(self.colors[i], 0.10 * l),
+            }
+        })
     }
 
     fn tick(&mut self) {
@@ -369,9 +422,6 @@ impl Viz {
             return;
         }
         let now = Instant::now();
-        if self.pause_until.is_some_and(|until| now < until) {
-            return;
-        }
         let dt = self
             .last
             .map_or(0.0, |l| now.duration_since(l).as_secs_f32())
@@ -407,7 +457,25 @@ impl Viz {
             let k = 0.35 + 0.65 * self.activity + 0.8 * energy * self.settings.intensity;
             *p = (*p + dt * BLOBS[i].speed * k * self.activity.max(0.05)) % TAU;
         }
-        self.draw();
+
+        let scrolling = self.pause_until.is_some_and(|until| now < until);
+        if let Some(worker) = &self.worker {
+            // 1. Present the most recent off-thread frame (unless actively mid-scroll).
+            if !scrolling {
+                if let Ok(buf) = worker.done_rx.try_recv() {
+                    ui.global::<App>().set_viz(Image::from_rgba8(buf));
+                    self.has_frame = true;
+                }
+            }
+            // 2. Kick off the next full-quality frame on the background CPU core.
+            let (w, h, _, n) = q.params();
+            let _ = worker.job_tx.try_send(RenderJob {
+                w,
+                h,
+                blobs: self.build_blobs(n),
+                count: n,
+            });
+        }
 
         if !self.playing && self.activity <= 0.01 {
             // eased to rest: keep the last frame, stop the timer
@@ -418,32 +486,17 @@ impl Viz {
         }
     }
 
-    fn draw(&mut self) {
+    /// Synchronous single-frame paint used only for the initial resting frame
+    /// or cover-palette change while paused.
+    fn draw_sync(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let q = self.active_q.unwrap_or(self.settings.quality);
-        let n = q.params().3;
-        let level: [f32; 3] =
-            std::array::from_fn(|b| self.smooth[b] * self.activity * self.settings.intensity);
-        let blobs: Vec<RenderBlob> = BLOBS[..n]
-            .iter()
-            .zip(self.phase)
-            .enumerate()
-            .map(|(i, (b, ph))| {
-                let l = level[b.band];
-                RenderBlob {
-                    x: b.bx + b.ox * ph.sin(),
-                    y: b.by + b.oy * (ph * 1.3 + 0.7).cos(),
-                    r: b.r * (1.0 + 0.22 * l),
-                    a: (self.alpha * (0.72 + 0.28 * l)).min(1.0),
-                    color: lighten(self.colors[i], 0.10 * l),
-                }
-            })
-            .collect();
-        self.cur ^= 1;
-        let buf = &mut self.bufs[self.cur];
-        let (w, h) = (buf.width() as usize, buf.height() as usize);
-        render(buf.make_mut_slice(), w, h, &blobs);
-        ui.global::<App>().set_viz(Image::from_rgba8(buf.clone()));
+        let (w, h, _, n) = q.params();
+        let blobs = self.build_blobs(n);
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32);
+        render(buf.make_mut_slice(), w, h, &blobs[..n]);
+        ui.global::<App>().set_viz(Image::from_rgba8(buf));
+        self.has_frame = true;
     }
 }
 
@@ -464,6 +517,7 @@ fn demo_levels(t: f32) -> [f32; 3] {
     ]
 }
 
+#[derive(Clone, Copy)]
 struct RenderBlob {
     x: f32,
     y: f32,
@@ -479,22 +533,32 @@ struct RenderBlob {
 fn render(px: &mut [Rgba8Pixel], w: usize, h: usize, blobs: &[RenderBlob]) {
     let aspect = w as f32 / h as f32;
     let inv_h = 1.0 / h as f32;
-    let prep: Vec<(f32, f32, f32, f32, [f32; 3])> = blobs
-        .iter()
-        .map(|b| (b.x * aspect, b.y, 1.0 / (b.r * b.r), b.a, b.color))
-        .collect();
+    let mut prep = [(0f32, 0f32, 0f32, 0f32, [0f32; 3]); 5];
+    let n = blobs.len().min(5);
+    for (dst, b) in prep.iter_mut().zip(blobs.iter()) {
+        *dst = (b.x * aspect, b.y, 1.0 / (b.r * b.r), b.a, b.color);
+    }
+    let active = &prep[..n];
     for y in 0..h {
         let v = (y as f32 + 0.5) * inv_h;
         let row = &mut px[y * w..(y + 1) * w];
+        // Precompute vertical distance² * inv_r² once per scanline.
+        let mut dy2 = [0f32; 5];
+        for (i, &( _, by, inv_r2, _, _)) in active.iter().enumerate() {
+            let d = v - by;
+            dy2[i] = d * d * inv_r2;
+        }
         for (x, p) in row.iter_mut().enumerate() {
             let u = (x as f32 + 0.5) * inv_h;
             let (mut cr, mut cg, mut cb, mut wsum, mut clear) = (0f32, 0f32, 0f32, 0f32, 1f32);
-            for &(bx, by, inv_r2, a, c) in &prep {
-                let t = ((u - bx) * (u - bx) + (v - by) * (v - by)) * inv_r2;
+            for (i, &(bx, _, inv_r2, a, c)) in active.iter().enumerate() {
+                let dx = u - bx;
+                let t = dx * dx * inv_r2 + dy2[i];
                 if t >= 1.0 {
                     continue;
                 }
-                let f = (1.0 - t) * (1.0 - t) * a;
+                let one_minus_t = 1.0 - t;
+                let f = one_minus_t * one_minus_t * a;
                 cr += c[0] * f;
                 cg += c[1] * f;
                 cb += c[2] * f;
