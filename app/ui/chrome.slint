@@ -24,7 +24,7 @@ component WinButton inherits Rectangle {
 }
 
 export component TitleBar inherits Rectangle {
-    height: 36px;
+    height: 48px;
     background: transparent;
 
     // Start the OS move loop only once the mouse really moves while pressed:
@@ -292,6 +292,7 @@ component SettingsTabItem inherits Rectangle {
 export component SettingsPopup inherits PopupWindow {
     property <int> active-tab: 0;
     property <bool> show-advanced: false;
+    property <int> log-subtab: 0;
     width: 600px;
     height: 470px;
     close-policy: PopupClosePolicy.close-on-click-outside;
@@ -376,7 +377,7 @@ export component SettingsPopup inherits PopupWindow {
                         spacing: 4px;
                         alignment: start;
 
-                        for t[i] in ["Hesap", "Genel", "Oynatma", "Gizlilik", "Dil & Konum", "Hakkında", "Günlük"]: SettingsTabItem {
+                        for t[i] in ["Genel", "Oynatma", "Gizlilik", "Dil & Konum", "Hakkında", "Hesap", "Günlük"]: SettingsTabItem {
                             label: t;
                             active: root.active-tab == i;
                             clicked => {
@@ -414,8 +415,8 @@ export component SettingsPopup inherits PopupWindow {
                             spacing: 12px;
                             alignment: start;
 
-                            // ---- TAB 0: HESAP
-                            if root.active-tab == 0: VerticalLayout {
+                            // ---- TAB 5: HESAP
+                            if root.active-tab == 5: VerticalLayout {
                                 spacing: 12px;
 
                                 SettingsSection {
@@ -601,8 +602,8 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 1: GENEL
-                            if root.active-tab == 1: VerticalLayout {
+                            // ---- TAB 0: GENEL
+                            if root.active-tab == 0: VerticalLayout {
                                 spacing: 14px;
 
                                 SettingsSection {
@@ -734,8 +735,8 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 2: OYNATMA
-                            if root.active-tab == 2: VerticalLayout {
+                            // ---- TAB 1: OYNATMA
+                            if root.active-tab == 1: VerticalLayout {
                                 spacing: 14px;
 
                                 SettingsSection {
@@ -1174,8 +1175,8 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 3: GİZLİLİK
-                            if root.active-tab == 3: VerticalLayout {
+                            // ---- TAB 2: GİZLİLİK
+                            if root.active-tab == 2: VerticalLayout {
                                 spacing: 14px;
 
                                 SettingsSection {
@@ -1220,8 +1221,8 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 4: DİL & KONUM
-                            if root.active-tab == 4: VerticalLayout {
+                            // ---- TAB 3: DİL & KONUM
+                            if root.active-tab == 3: VerticalLayout {
                                 spacing: 14px;
 
                                 SettingsSection {
@@ -1255,8 +1256,8 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 5: HAKKINDA
-                            if root.active-tab == 5: VerticalLayout {
+                            // ---- TAB 4: HAKKINDA
+                            if root.active-tab == 4: VerticalLayout {
                                 spacing: 14px;
 
                                 SettingsSection {
@@ -1355,15 +1356,36 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 6: GÜNLÜK
+                            // ---- TAB 6: GÜNLÜK & BAŞLATMA SÜRELERİ
                             if root.active-tab == 6: VerticalLayout {
-                                spacing: 12px;
-
-                                SettingsSection {
-                                    text: "GÜNLÜK";
-                                }
+                                spacing: 10px;
 
                                 HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+
+                                    Chip {
+                                        text: "Günlük";
+                                        chip-height: 28px;
+                                        active: root.log-subtab == 0;
+                                        clicked => {
+                                            root.log-subtab = 0;
+                                            App.refresh-logs();
+                                        }
+                                    }
+
+                                    Chip {
+                                        text: "Başlatma Süreleri";
+                                        chip-height: 28px;
+                                        active: root.log-subtab == 1;
+                                        clicked => {
+                                            root.log-subtab = 1;
+                                            App.refresh-logs();
+                                        }
+                                    }
+                                }
+
+                                if root.log-subtab == 0: HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
 
@@ -1386,8 +1408,42 @@ export component SettingsPopup inherits PopupWindow {
                                     }
                                 }
 
+                                if root.log-subtab == 1: HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: space-between;
+
+                                    Text {
+                                        text: App.start-times-summary != "" ? App.start-times-summary : "Henüz kayıt yok.";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: Theme.ink-secondary;
+                                        vertical-alignment: center;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Chip {
+                                            text: "Yenile";
+                                            chip-height: 28px;
+                                            clicked => { App.refresh-logs(); }
+                                        }
+
+                                        Chip {
+                                            text: "Kopyala";
+                                            chip-height: 28px;
+                                            clicked => { App.copy-start-times(); }
+                                        }
+
+                                        Chip {
+                                            text: "Temizle";
+                                            chip-height: 28px;
+                                            clicked => { App.clear-start-times(); }
+                                        }
+                                    }
+                                }
+
                                 Rectangle {
-                                    height: 310px;
+                                    height: 300px;
                                     border-radius: 10px;
                                     background: Theme.night ? #111111 : #18181b;
                                     border-width: 1px;
@@ -1404,11 +1460,19 @@ export component SettingsPopup inherits PopupWindow {
                                             padding: 10px;
                                             alignment: start;
 
-                                            Text {
+                                            if root.log-subtab == 0: Text {
                                                 text: App.log-text != "" ? App.log-text : "Henüz kayıt yok.";
                                                 font-family: "monospace";
                                                 font-size: 11px;
                                                 color: App.log-text != "" ? #d4d4d8 : #71717a;
+                                                wrap: word-wrap;
+                                            }
+
+                                            if root.log-subtab == 1: Text {
+                                                text: App.start-times-text != "" ? App.start-times-text : "Bir şarkı çaldığında başlatma süresi burada listelenir.";
+                                                font-family: "monospace";
+                                                font-size: 11.5px;
+                                                color: App.start-times-text != "" ? #e4e4e7 : #71717a;
                                                 wrap: word-wrap;
                                             }
                                         }

@@ -332,7 +332,13 @@ impl Controller {
 
     pub(super) fn refresh_logs(&self) {
         let text = crate::config::recent_logs();
-        self.with_app(|a| a.set_log_text(text.into()));
+        let entries = crate::config::load_start_times();
+        let (st_text, st_summary) = crate::config::format_start_times(&entries);
+        self.with_app(|a| {
+            a.set_log_text(text.into());
+            a.set_start_times_text(st_text.into());
+            a.set_start_times_summary(st_summary.into());
+        });
     }
 
     pub(super) fn copy_logs(&mut self) {
@@ -352,6 +358,30 @@ impl Controller {
         crate::config::clear_logs();
         self.with_app(|a| a.set_log_text(slint::SharedString::new()));
         self.toast("Günlük temizlendi");
+    }
+
+    pub(super) fn copy_start_times(&mut self) {
+        let entries = crate::config::load_start_times();
+        let (text, summary) = crate::config::format_start_times(&entries);
+        if text.is_empty() {
+            self.toast("Kopyalanacak süre kaydı yok");
+            return;
+        }
+        let full = format!("{summary}\n\n{text}");
+        if copy_to_clipboard(&full) {
+            self.toast("Başlatma süreleri kopyalandı");
+        } else {
+            self.toast("Pano aracı bulunamadı");
+        }
+    }
+
+    pub(super) fn clear_start_times(&mut self) {
+        crate::config::clear_start_times();
+        self.with_app(|a| {
+            a.set_start_times_text(slint::SharedString::new());
+            a.set_start_times_summary("Henüz kayıt yok.".into());
+        });
+        self.toast("Başlatma süreleri temizlendi");
     }
 }
 

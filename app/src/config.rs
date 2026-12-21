@@ -290,6 +290,66 @@ pub fn clear_logs() {
     }
 }
 
+const START_TIMES_CAP: usize = 200;
+
+/// Recorded playback startup latency for a single song play (`start_times.json`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartTimeEntry {
+    pub title: String,
+    pub artist: String,
+    pub secs: f32,
+}
+
+pub fn load_start_times() -> Vec<StartTimeEntry> {
+    read("start_times.json")
+        .and_then(|s| serde_json::from_str::<Vec<StartTimeEntry>>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn record_start_time(title: &str, artist: &str, secs: f32) {
+    if !secs.is_finite() || secs < 0.0 {
+        return;
+    }
+    let mut entries = load_start_times();
+    entries.insert(
+        0,
+        StartTimeEntry {
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            secs: (secs * 100.0).round() / 100.0,
+        },
+    );
+    entries.truncate(START_TIMES_CAP);
+    if let Ok(json) = serde_json::to_string_pretty(&entries) {
+        write_atomic("start_times.json", Some(&json));
+    }
+}
+
+pub fn format_start_times(entries: &[StartTimeEntry]) -> (String, String) {
+    if entries.is_empty() {
+        return (String::new(), "Henüz kayıt yok.".to_owned());
+    }
+    let avg = entries.iter().map(|e| e.secs as f64).sum::<f64>() / entries.len() as f64;
+    let summary = format!("{} şarkı · Ortalama: {:.2} sn", entries.len(), avg);
+    let body = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            if e.artist.is_empty() {
+                format!("{:>3}.  {:>5.2} sn  —  {}", i + 1, e.secs, e.title)
+            } else {
+                format!("{:>3}.  {:>5.2} sn  —  {} · {}", i + 1, e.secs, e.title, e.artist)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (body, summary)
+}
+
+pub fn clear_start_times() {
+    write_atomic("start_times.json", None);
+}
+
 /// Minimal logger: info/warnings/errors (debug with `YTM_DEBUG=1`) go to the
 /// in-memory ring buffer, `ytmusic-rs.log` in the config directory, and stderr.
 struct FileLog {

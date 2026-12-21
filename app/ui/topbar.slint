@@ -43,7 +43,7 @@ export component TopBar inherits HorizontalLayout {
     in property <image> avatar;
     in property <bool> has-avatar;
     spacing: 12px;
-    height: 44px;
+    height: 40px;
 
     // Breadcrumb (on Home, avoid duplicating the active center tab name)
     HorizontalLayout {
@@ -98,13 +98,13 @@ export component TopBar inherits HorizontalLayout {
         }
     }
 
-    // Right actions: settings, bell, avatar (leaves space for top-right window controls when right panel is closed)
+    // Right actions: settings, bell, avatar (symmetrically aligned with TitleBar -/□/×)
     HorizontalLayout {
         horizontal-stretch: 1;
         min-width: 0;
-        spacing: 4px;
+        spacing: 6px;
         alignment: end;
-        padding-right: App.right-panel-open ? 0px : 124px;
+        padding-right: App.right-panel-open ? 0px : 142px;
 
         IconButton {
             y: (parent.height - 36px) / 2;
@@ -132,12 +132,13 @@ export component TopBar inherits HorizontalLayout {
 
         Rectangle {
             width: 36px;
+            height: parent.height;
             Rectangle {
-                x: 4px;
-                y: (parent.height - 30px) / 2;
-                width: 30px;
-                height: 30px;
-                border-radius: 15px;
+                x: (parent.width - 28px) / 2;
+                y: (parent.height - 28px) / 2;
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
                 clip: true;
                 background: @linear-gradient(135deg, #2C2C30 0%, #141416 100%);
                 border-width: 1px;
@@ -154,6 +155,18 @@ export component TopBar inherits HorizontalLayout {
                         App.top-action(2);
                     }
                 }
+            }
+        }
+
+        if !App.right-panel-open: Rectangle {
+            width: 9px;
+            height: parent.height;
+            Rectangle {
+                x: 6px;
+                y: (parent.height - 16px) / 2;
+                width: 1px;
+                height: 16px;
+                background: Theme.border-hairline;
             }
         }
     }

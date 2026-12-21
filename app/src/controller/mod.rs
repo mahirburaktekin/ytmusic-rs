@@ -1134,6 +1134,8 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_refresh_logs(|| dispatch(|c| c.refresh_logs()));
     a.on_copy_logs(|| dispatch(|c| c.copy_logs()));
     a.on_clear_logs(|| dispatch(|c| c.clear_logs()));
+    a.on_copy_start_times(|| dispatch(|c| c.copy_start_times()));
+    a.on_clear_start_times(|| dispatch(|c| c.clear_start_times()));
     a.on_sign_in_google(|| dispatch(|c| c.sign_in_google()));
     a.on_cancel_sign_in(|| dispatch(|c| c.cancel_sign_in()));
     a.on_sign_in_browser(|b| dispatch(move |c| c.sign_in(Some(b.to_string()), None)));

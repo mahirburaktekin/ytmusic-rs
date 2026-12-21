@@ -1193,7 +1193,15 @@ impl Controller {
                 let delta = position.saturating_sub(self.position);
                 if self.playing && !delta.is_zero() && delta <= Duration::from_secs(1) {
                     if let Some(start) = self.playback_requested.take() {
-                        log::info!("first playback progress after {} ms", start.elapsed().as_millis());
+                        let elapsed = start.elapsed();
+                        log::info!("first playback progress after {} ms", elapsed.as_millis());
+                        if let Some(t) = &self.current {
+                            crate::config::record_start_time(
+                                &t.title,
+                                &t.artist_line(),
+                                elapsed.as_secs_f32(),
+                            );
+                        }
                     }
                     if !self.counted_current_play {
                         if let Some(t) = &self.current {
