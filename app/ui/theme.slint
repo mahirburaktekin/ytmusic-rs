@@ -410,6 +410,7 @@ export global App {
     callback toggle-minimize-to-tray();
     callback toggle-start-maximized();
     callback save-sidebar-width(float);
+    callback user-scrolled();
     callback toggle-viz();
     callback set-viz-quality(string);
     callback set-viz-intensity(string);
@@ -991,17 +992,26 @@ export component CardTile inherits Rectangle {
     }
 }
 
-/// A single row of tiles that scrolls smoothly horizontally (wheel, trackpad, or edge arrows).
+/// A single row of tiles that scrolls smoothly horizontally (wheel, trackpad, or header arrows).
 export component CardRow inherits Rectangle {
     in property <[Card]> items;
     in property <int> src;
     in property <int> shelf-index;
-    in property <length> min-tile: 172px;
+    in property <length> min-tile: 156px;
+    in property <length> max-tile: 180px;
     in property <length> gap: 20px;
-    property <int> fit: min(6, max(1, floor((root.width + gap) / (min-tile + gap))));
-    property <length> tile: (root.width - (fit - 1) * gap) / fit;
-    property <length> max-scroll: max(0px, root.items.length * (root.tile + root.gap) - root.gap - root.width);
-    property <length> scroll-x: 0px;
+    property <int> fit: max(1, floor((root.width + gap) / (min-tile + gap)));
+    property <length> tile: min(max-tile, (root.width - (fit - 1) * gap) / fit);
+    out property <length> max-scroll: max(0px, root.items.length * (root.tile + root.gap) - root.gap - root.width);
+    in-out property <length> scroll-x: 0px;
+    out property <bool> can-prev: root.scroll-x > 2px;
+    out property <bool> can-next: root.scroll-x < root.max-scroll - 2px;
+    public function page-prev() {
+        root.scroll-x = max(0px, root.scroll-x - (root.tile + root.gap) * 2);
+    }
+    public function page-next() {
+        root.scroll-x = min(root.max-scroll, root.scroll-x + (root.tile + root.gap) * 2);
+    }
     animate scroll-x { duration: 180ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
     height: tile + 54px;
     clip: true;
@@ -1012,6 +1022,7 @@ export component CardRow inherits Rectangle {
         }
         if clamp(root.scroll-x - delta * 1.4, 0px, root.max-scroll) != root.scroll-x {
             root.scroll-x = clamp(root.scroll-x - delta * 1.4, 0px, root.max-scroll);
+            App.user-scrolled();
             return accept;
         }
         return reject;
@@ -1030,70 +1041,6 @@ export component CardRow inherits Rectangle {
             src: root.src;
             shelf-index: root.shelf-index;
             index: i;
-        }
-    }
-
-    if root.scroll-x > 2px: Rectangle {
-        x: 0px;
-        y: 0px;
-        width: 44px;
-        height: root.tile;
-        background: @linear-gradient(90deg, Theme.bg-base.with-alpha(0.62) 0%, Theme.bg-base.with-alpha(0.0) 100%);
-    }
-
-    if root.scroll-x > 2px: Rectangle {
-        x: 8px;
-        y: (root.tile - self.height) / 2;
-        width: 32px;
-        height: 32px;
-        border-radius: 16px;
-        background: prev-ta.has-hover ? (Theme.night ? #24242CE6 : #FFFFFFF0) : (Theme.night ? #14141AC8 : #FFFFFFCC);
-        border-width: 1px;
-        border-color: Theme.night ? #FFFFFF28 : #00000018;
-        animate background { duration: 100ms; easing: ease-out; }
-        Icon {
-            commands: Icons.back;
-            tint: Theme.ink-primary;
-            width: 15px;
-            height: 15px;
-        }
-        prev-ta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                root.scroll-x = max(0px, root.scroll-x - (root.tile + root.gap) * 2);
-            }
-        }
-    }
-
-    if root.scroll-x < root.max-scroll - 2px: Rectangle {
-        x: root.width - 44px;
-        y: 0px;
-        width: 44px;
-        height: root.tile;
-        background: @linear-gradient(270deg, Theme.bg-base.with-alpha(0.62) 0%, Theme.bg-base.with-alpha(0.0) 100%);
-    }
-
-    if root.scroll-x < root.max-scroll - 2px: Rectangle {
-        x: root.width - self.width - 8px;
-        y: (root.tile - self.height) / 2;
-        width: 32px;
-        height: 32px;
-        border-radius: 16px;
-        background: next-ta.has-hover ? (Theme.night ? #24242CE6 : #FFFFFFF0) : (Theme.night ? #14141AC8 : #FFFFFFCC);
-        border-width: 1px;
-        border-color: Theme.night ? #FFFFFF28 : #00000018;
-        animate background { duration: 100ms; easing: ease-out; }
-        Icon {
-            commands: Icons.chevron;
-            tint: Theme.ink-primary;
-            width: 15px;
-            height: 15px;
-        }
-        next-ta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                root.scroll-x = min(root.max-scroll, root.scroll-x + (root.tile + root.gap) * 2);
-            }
         }
     }
 }
@@ -1125,14 +1072,96 @@ export component ShelfView inherits VerticalLayout {
     in property <int> src;
     in property <int> shelf-index;
     spacing: 14px;
-    SectionHeader {
-        title: root.shelf.title;
-        see-all => {
-            App.see-all(root.src, root.shelf-index);
+
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.shelf.title;
+            font-size: 19px;
+            font-weight: 700;
+            letter-spacing: -0.3px;
+            color: Theme.ink-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            width: see-all-txt.preferred-width + 16px;
+            height: 28px;
+            border-radius: 14px;
+            background: see-ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: 100ms; easing: ease-out; }
+            see-all-txt := Text {
+                text: "Tümünü gör";
+                font-size: 12.5px;
+                font-weight: 500;
+                color: see-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+                animate color { duration: 100ms; easing: ease-out; }
+            }
+            see-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    App.see-all(root.src, root.shelf-index);
+                }
+            }
+        }
+
+        if row.max-scroll > 2px: HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: prev-ta.has-hover && row.can-prev ? (Theme.night ? #FFFFFF18 : #00000010) : transparent;
+                border-width: 1px;
+                border-color: row.can-prev ? (Theme.night ? #FFFFFF22 : Theme.border-hover) : Theme.border-hairline;
+                opacity: row.can-prev ? 1.0 : 0.32;
+                animate background { duration: 100ms; easing: ease-out; }
+                prev-ta := TouchArea {
+                    mouse-cursor: row.can-prev ? pointer : default;
+                    clicked => {
+                        row.page-prev();
+                    }
+                }
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 13px;
+                    height: 13px;
+                    commands: Icons.back;
+                    tint: Theme.ink-primary;
+                }
+            }
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: next-ta.has-hover && row.can-next ? (Theme.night ? #FFFFFF18 : #00000010) : transparent;
+                border-width: 1px;
+                border-color: row.can-next ? (Theme.night ? #FFFFFF22 : Theme.border-hover) : Theme.border-hairline;
+                opacity: row.can-next ? 1.0 : 0.32;
+                animate background { duration: 100ms; easing: ease-out; }
+                next-ta := TouchArea {
+                    mouse-cursor: row.can-next ? pointer : default;
+                    clicked => {
+                        row.page-next();
+                    }
+                }
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 13px;
+                    height: 13px;
+                    commands: Icons.chevron-right;
+                    tint: Theme.ink-primary;
+                }
+            }
         }
     }
 
-    CardRow {
+    row := CardRow {
         items: root.shelf.items;
         src: root.src;
         shelf-index: root.shelf-index;

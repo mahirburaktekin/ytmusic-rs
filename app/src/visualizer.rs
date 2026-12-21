@@ -37,11 +37,13 @@ impl Quality {
         }
     }
     /// (buffer width, height, frames per second, blob count)
+    /// Stretched with smooth bilinear GPU filtering, so tiny buffers produce
+    /// an ultra-soft blur while keeping CPU render and texture upload negligible.
     fn params(self) -> (usize, usize, u32, usize) {
         match self {
-            Self::Low => (128, 72, 20, 4),
-            Self::Medium => (192, 108, 24, 5),
-            Self::High => (256, 144, 30, 5),
+            Self::Low => (48, 27, 15, 4),
+            Self::Medium => (64, 36, 18, 5),
+            Self::High => (96, 54, 24, 5),
         }
     }
 }
@@ -156,6 +158,9 @@ struct Viz {
     peak: [f32; 3],
     phase: [f32; 5],
     last: Option<Instant>,
+    /// Pause texture redraws briefly while the user is actively scrolling so
+    /// scroll frames stay silky smooth with zero GPU texture contention.
+    pause_until: Option<Instant>,
     battery: bool,
     battery_checked: Option<Instant>,
     demo: bool,
@@ -199,12 +204,21 @@ pub fn install(ui: &AppWindow) {
         peak: [0.05; 3],
         phase: std::array::from_fn(|i| BLOBS[i].phase0),
         last: None,
+        pause_until: None,
         battery: false,
         battery_checked: None,
         demo,
         t0: Instant::now(),
     };
     VIZ.with(|v| *v.borrow_mut() = Some(viz));
+}
+
+/// Called from scrollable views on scroll movement so reactive background
+/// texture uploads yield to scroll frames for 220 ms.
+pub fn notify_scroll() {
+    with(|v| {
+        v.pause_until = Some(Instant::now() + Duration::from_millis(220));
+    });
 }
 
 pub fn set_settings(s: Settings) {
@@ -355,6 +369,9 @@ impl Viz {
             return;
         }
         let now = Instant::now();
+        if self.pause_until.is_some_and(|until| now < until) {
+            return;
+        }
         let dt = self
             .last
             .map_or(0.0, |l| now.duration_since(l).as_secs_f32())
@@ -641,7 +658,7 @@ mod tests {
         for q in [Quality::Low, Quality::Medium, Quality::High] {
             let (w, h, fps, n) = q.params();
             assert!(w * h * 4 <= 256 * 144 * 4);
-            assert!((20..=30).contains(&fps));
+            assert!((12..=30).contains(&fps));
             assert!(n <= BLOBS.len());
         }
         assert_eq!(Quality::parse("x"), Quality::Medium);

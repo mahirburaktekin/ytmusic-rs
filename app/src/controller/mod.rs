@@ -1113,6 +1113,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_toggle_minimize_to_tray(|| dispatch(|c| c.toggle_minimize_to_tray()));
     a.on_toggle_start_maximized(|| dispatch(|c| c.toggle_start_maximized()));
     a.on_save_sidebar_width(|w| dispatch(move |c| c.save_sidebar_width(w)));
+    a.on_user_scrolled(crate::visualizer::notify_scroll);
     a.on_toggle_viz(|| dispatch(|c| c.toggle_viz()));
     a.on_set_viz_quality(|q| dispatch(move |c| c.set_viz_quality(q.into())));
     a.on_set_viz_intensity(|q| dispatch(move |c| c.set_viz_intensity(q.into())));

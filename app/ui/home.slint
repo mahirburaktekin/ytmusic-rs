@@ -230,9 +230,9 @@ component QuickPicksShelf inherits VerticalLayout {
     in property <int> src;
     in property <int> shelf-index;
 
-    property <int> rows: 4;
+    property <int> rows: 2;
     property <length> row-h: 56px;
-    property <length> row-gap: 6px;
+    property <length> row-gap: 8px;
     property <length> col-gap: 20px;
     property <int> visible-cols: grid.width >= 780px ? 3 : (grid.width >= 500px ? 2 : 1);
     property <length> col-w: max(180px, (grid.width - (visible-cols - 1) * col-gap) / visible-cols);
@@ -521,7 +521,12 @@ export component HomeView inherits Rectangle {
                 spacing: 0px;
                 for s[i] in App.home-shelves: VerticalLayout {
                     if i >= 2: VerticalLayout {
-                        padding-top: i > 2 ? 32px : 0px;
+                        padding-top: i > 2 ? 28px : 8px;
+                        spacing: 24px;
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.night ? #FFFFFF0E : #0000000C;
+                        }
                         ShelfView {
                             shelf: s;
                             src: Src.home-shelves;
@@ -550,6 +555,11 @@ export component HomeView inherits Rectangle {
         content-height: sv.content-height;
         visible-height: sv.visible-height;
         content-y: sv.content-y;
+    }
+
+    property <length> sv-y: sv.content-y;
+    changed sv-y => {
+        App.user-scrolled();
     }
 
     property <bool> near-end: sv.content-height > sv.visible-height && (sv.visible-height - sv.content-y > sv.content-height - 300px);
