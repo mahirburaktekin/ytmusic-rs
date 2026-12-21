@@ -45,13 +45,13 @@ export component TopBar inherits HorizontalLayout {
     spacing: 12px;
     height: 44px;
 
-    // Breadcrumb
+    // Breadcrumb (on Home, avoid duplicating the active center tab name)
     HorizontalLayout {
         horizontal-stretch: 1;
         min-width: 0;
         spacing: 8px;
         alignment: start;
-        if App.crumb-parent != "": Text {
+        if !(App.nav == 0 && App.view == 0) && App.crumb-parent != "": Text {
             text: App.crumb-parent;
             font-size: 13px;
             color: pta.has-hover ? Theme.ink-primary : Theme.ink-muted;
@@ -64,7 +64,7 @@ export component TopBar inherits HorizontalLayout {
                 }
             }
         }
-        if App.crumb-parent != "": Icon {
+        if !(App.nav == 0 && App.view == 0) && App.crumb-parent != "": Icon {
             y: (parent.height - 14px) / 2;
             commands: Icons.chevron;
             width: 14px;
@@ -72,7 +72,9 @@ export component TopBar inherits HorizontalLayout {
             tint: Theme.ink-muted;
         }
         Text {
-            text: App.crumb-current;
+            text: (App.nav == 0 && App.view == 0)
+                ? (App.crumb-parent != "" ? App.crumb-parent : "Göz at")
+                : App.crumb-current;
             font-size: 13.5px;
             font-weight: 600;
             color: Theme.ink-primary;

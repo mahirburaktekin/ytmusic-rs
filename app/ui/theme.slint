@@ -699,7 +699,7 @@ export component LyricsTranslateBar inherits HorizontalLayout {
     }
 }
 
-/// Frosted filter / mood chip with hairline border and Theme.accent selection.
+/// Liquid Glass filter / mood chip with luminous hairline border and Theme.accent selection.
 export component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> active;
@@ -707,16 +707,24 @@ export component Chip inherits Rectangle {
     height: 32px;
     width: label.preferred-width + 28px;
     border-radius: 16px;
-    background: active ? Theme.accent : (ta.has-hover ? Theme.bg-elevated : Theme.bg-panel);
+    background: active
+        ? Theme.accent
+        : (ta.has-hover
+            ? (Theme.night ? #FFFFFF20 : #00000014)
+            : (Theme.night ? #FFFFFF10 : #0000000A));
     border-width: 1px;
-    border-color: active ? Theme.accent : (ta.has-hover ? Theme.border-hover : Theme.border-hairline);
-    animate background { duration: 110ms; easing: ease-out; }
-    animate border-color { duration: 110ms; easing: ease-out; }
+    border-color: active
+        ? Theme.accent
+        : (ta.has-hover
+            ? (Theme.night ? #FFFFFF34 : #00000024)
+            : (Theme.night ? #FFFFFF1A : #00000014));
+    animate background { duration: 120ms; easing: ease-out; }
+    animate border-color { duration: 120ms; easing: ease-out; }
     label := Text {
         text: root.text;
         font-size: 13px;
-        font-weight: root.active ? 600 : 400;
-        color: root.active ? Theme.accent-ink : (ta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? Theme.accent-ink : (ta.has-hover ? Theme.ink-primary : (Theme.night ? #FFFFFFCC : Theme.ink-secondary));
     }
 
     ta := TouchArea {
@@ -988,14 +996,14 @@ export component CardRow inherits Rectangle {
     in property <[Card]> items;
     in property <int> src;
     in property <int> shelf-index;
-    in property <length> min-tile: 132px;
-    in property <length> gap: 16px;
-    property <int> fit: max(1, floor((root.width + gap) / (min-tile + gap)));
+    in property <length> min-tile: 172px;
+    in property <length> gap: 20px;
+    property <int> fit: min(6, max(1, floor((root.width + gap) / (min-tile + gap))));
     property <length> tile: (root.width - (fit - 1) * gap) / fit;
     property <length> max-scroll: max(0px, root.items.length * (root.tile + root.gap) - root.gap - root.width);
     property <length> scroll-x: 0px;
-    animate scroll-x { duration: 150ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-    height: tile + 52px;
+    animate scroll-x { duration: 180ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    height: tile + 54px;
     clip: true;
 
     function try-scroll(delta: length) -> EventResult {
@@ -1026,14 +1034,22 @@ export component CardRow inherits Rectangle {
     }
 
     if root.scroll-x > 2px: Rectangle {
-        x: 6px;
+        x: 0px;
+        y: 0px;
+        width: 44px;
+        height: root.tile;
+        background: @linear-gradient(90deg, Theme.bg-base.with-alpha(0.62) 0%, Theme.bg-base.with-alpha(0.0) 100%);
+    }
+
+    if root.scroll-x > 2px: Rectangle {
+        x: 8px;
         y: (root.tile - self.height) / 2;
-        width: 30px;
-        height: 30px;
-        border-radius: 15px;
-        background: prev-ta.has-hover ? Theme.bg-elevated : Theme.bg-glass;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: prev-ta.has-hover ? (Theme.night ? #24242CE6 : #FFFFFFF0) : (Theme.night ? #14141AC8 : #FFFFFFCC);
         border-width: 1px;
-        border-color: Theme.border-hover;
+        border-color: Theme.night ? #FFFFFF28 : #00000018;
         animate background { duration: 100ms; easing: ease-out; }
         Icon {
             commands: Icons.back;
@@ -1050,14 +1066,22 @@ export component CardRow inherits Rectangle {
     }
 
     if root.scroll-x < root.max-scroll - 2px: Rectangle {
-        x: root.width - self.width - 6px;
+        x: root.width - 44px;
+        y: 0px;
+        width: 44px;
+        height: root.tile;
+        background: @linear-gradient(270deg, Theme.bg-base.with-alpha(0.62) 0%, Theme.bg-base.with-alpha(0.0) 100%);
+    }
+
+    if root.scroll-x < root.max-scroll - 2px: Rectangle {
+        x: root.width - self.width - 8px;
         y: (root.tile - self.height) / 2;
-        width: 30px;
-        height: 30px;
-        border-radius: 15px;
-        background: next-ta.has-hover ? Theme.bg-elevated : Theme.bg-glass;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: next-ta.has-hover ? (Theme.night ? #24242CE6 : #FFFFFFF0) : (Theme.night ? #14141AC8 : #FFFFFFCC);
         border-width: 1px;
-        border-color: Theme.border-hover;
+        border-color: Theme.night ? #FFFFFF28 : #00000018;
         animate background { duration: 100ms; easing: ease-out; }
         Icon {
             commands: Icons.chevron;

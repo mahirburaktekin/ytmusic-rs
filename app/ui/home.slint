@@ -6,12 +6,25 @@ import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRo
 export component FeaturedBanner inherits Rectangle {
     in property <Banner> banner;
     min-height: 196px;
-    border-radius: 18px;
-    background: Theme.bg-panel;
+    border-radius: 20px;
+    background: Theme.night ? #10101872 : #FFFFFF92;
     border-width: 1px;
-    border-color: ta.has-hover ? Theme.border-hover : Theme.border-hairline;
-    animate border-color { duration: 110ms; easing: ease-out; }
+    border-color: ta.has-hover
+        ? (Theme.night ? #FFFFFF32 : #FFFFFFEE)
+        : (Theme.night ? #FFFFFF1D : #FFFFFFC4);
+    animate border-color { duration: 140ms; easing: ease-out; }
     clip: true;
+
+    // Liquid Glass diagonal specular sheen
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.night
+            ? @linear-gradient(135deg, #FFFFFF16 0%, #FFFFFF05 34%, #00000000 66%, #FFFFFF0A 100%)
+            : @linear-gradient(135deg, #FFFFFF70 0%, #FFFFFF20 38%, #FFFFFF00 72%, #FFFFFF30 100%);
+    }
 
     // Subtle cover-accented atmospheric glow (zero drop-shadow-blur for 144Hz scroll)
     Rectangle {
@@ -19,7 +32,7 @@ export component FeaturedBanner inherits Rectangle {
         y: -90px;
         width: 380px;
         height: 380px;
-        property <color> glow: Theme.accent.with-alpha(Theme.night ? 0.24 : 0.18);
+        property <color> glow: Theme.accent.with-alpha(Theme.night ? 0.22 : 0.16);
         animate glow { duration: 450ms; easing: ease-in-out; }
         background: @radial-gradient(circle, self.glow 0%, transparent 68%);
     }
@@ -31,7 +44,7 @@ export component FeaturedBanner inherits Rectangle {
         height: 220px;
         border-radius: 110px;
         border-width: 1px;
-        border-color: Theme.border-hairline;
+        border-color: Theme.night ? #FFFFFF14 : Theme.border-hairline;
     }
 
     ta := TouchArea {
@@ -219,9 +232,9 @@ component QuickPicksShelf inherits VerticalLayout {
 
     property <int> rows: 4;
     property <length> row-h: 56px;
-    property <length> row-gap: 4px;
-    property <length> col-gap: 16px;
-    property <int> visible-cols: grid.width >= 760px ? 3 : (grid.width >= 480px ? 2 : 1);
+    property <length> row-gap: 6px;
+    property <length> col-gap: 20px;
+    property <int> visible-cols: grid.width >= 780px ? 3 : (grid.width >= 500px ? 2 : 1);
     property <length> col-w: max(180px, (grid.width - (visible-cols - 1) * col-gap) / visible-cols);
     property <int> total-cols: max(1, ceil(root.shelf.items.length / rows));
     property <length> content-w: total-cols * (col-w + col-gap) - col-gap;
@@ -229,7 +242,7 @@ component QuickPicksShelf inherits VerticalLayout {
     property <length> scroll-x: 0px;
     animate scroll-x { duration: 160ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
 
-    spacing: 12px;
+    spacing: 14px;
 
     HorizontalLayout {
         spacing: 10px;
@@ -439,13 +452,14 @@ export component HomeView inherits Rectangle {
         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
         VerticalLayout {
             width: sv.visible-width;
-            spacing: 24px;
-            padding-bottom: 16px;
+            spacing: 32px;
+            padding-top: 6px;
+            padding-bottom: 40px;
             if App.home-chips.length > 0: Flickable {
-                height: 34px;
+                height: 36px;
                 interactive: true;
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 10px;
                     alignment: start;
                     for c[i] in App.home-chips: Chip {
                         text: c;
@@ -507,7 +521,7 @@ export component HomeView inherits Rectangle {
                 spacing: 0px;
                 for s[i] in App.home-shelves: VerticalLayout {
                     if i >= 2: VerticalLayout {
-                        padding-top: i > 2 ? 24px : 0px;
+                        padding-top: i > 2 ? 32px : 0px;
                         ShelfView {
                             shelf: s;
                             src: Src.home-shelves;
