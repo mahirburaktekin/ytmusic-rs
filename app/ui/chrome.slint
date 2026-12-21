@@ -24,17 +24,8 @@ component WinButton inherits Rectangle {
 }
 
 export component TitleBar inherits Rectangle {
-    height: 40px;
-    background: Theme.bg-rail;
-
-    // 1px bottom hairline divider
-    Rectangle {
-        x: 0;
-        y: parent.height - 1px;
-        width: parent.width;
-        height: 1px;
-        background: Theme.border-hairline;
-    }
+    height: 36px;
+    background: transparent;
 
     // Start the OS move loop only once the mouse really moves while pressed:
     // starting it on press swallows the second click of a double click.
@@ -50,26 +41,7 @@ export component TitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 14px;
-        spacing: 10px;
-        Rectangle {
-            width: 20px;
-            Image {
-                y: (parent.height - 18px) / 2;
-                width: 18px;
-                height: 18px;
-                source: @image-url("../assets/icon.png");
-                image-fit: ImageFit.contain;
-            }
-        }
-
-        Text {
-            text: "ytmusic-rs";
-            font-size: 12.5px;
-            font-weight: 600;
-            color: Theme.ink-primary;
-            vertical-alignment: center;
-        }
+        spacing: 0px;
 
         Rectangle {
             horizontal-stretch: 1;

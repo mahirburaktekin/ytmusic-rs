@@ -1,4 +1,7 @@
-// Frosted glass 76px bottom player bar: Left track info | Wide centered transport + sleek progress scrubber | Right volume + panel toggle.
+// Compact 66px Apple Music pure-black bottom player bar:
+// Left: 40px cover + title/artist (opens Detailed Player) + like + menu
+// Center: compact transport (30px white play/pause) + sleek progress bar
+// Right: sleep timer + red (#FA435C) volume slider + queue panel toggle + fullscreen karaoke button.
 import { Theme, App, Icon, Icons, IconButton, Cover } from "theme.slint";
 
 component ProgressScrubber inherits Rectangle {
@@ -8,9 +11,9 @@ component ProgressScrubber inherits Rectangle {
     property <bool> active: ta.has-hover || dragging;
     property <float> visual-progress: max(0.0, min(1.0, dragging ? drag : App.progress));
     property <float> buf-progress: max(0.0, min(1.0, App.buffered));
-    property <length> track-h: active ? 6px : 4px;
+    property <length> track-h: active ? 5px : 4px;
     animate track-h { duration: 100ms; easing: ease-out; }
-    height: 22px;
+    height: 18px;
 
     // Track container (3 layers: background, buffered, played)
     track := Rectangle {
@@ -19,7 +22,7 @@ component ProgressScrubber inherits Rectangle {
         width: parent.width;
         height: root.track-h;
         border-radius: root.track-h / 2;
-        background: Theme.border-hover;
+        background: Theme.night ? #292929 : Theme.border-hover;
         clip: true;
 
         // Buffered progress fill
@@ -29,7 +32,7 @@ component ProgressScrubber inherits Rectangle {
             width: parent.width * root.buf-progress;
             height: parent.height;
             border-radius: parent.border-radius;
-            background: Theme.ink-secondary.with-alpha(0.38);
+            background: Theme.ink-secondary.with-alpha(0.32);
         }
 
         // Played progress fill
@@ -39,24 +42,20 @@ component ProgressScrubber inherits Rectangle {
             width: parent.width * root.visual-progress;
             height: parent.height;
             border-radius: parent.border-radius;
-            background: Theme.accent;
-            animate background { duration: 450ms; easing: ease-in-out; }
+            background: Theme.night ? #DDDDDD : Theme.accent;
         }
     }
 
     // Circular scrub thumb
     Rectangle {
-        x: max(0px, min(parent.width - 12px, parent.width * root.visual-progress - 6px));
-        y: (parent.height - 12px) / 2;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
-        background: Theme.ink;
+        x: max(0px, min(parent.width - 10px, parent.width * root.visual-progress - 5px));
+        y: (parent.height - 10px) / 2;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: #FFFFFF;
         border-width: 1px;
-        border-color: Theme.night ? #00000044 : #00000024;
-        drop-shadow-blur: 6px;
-        drop-shadow-offset-y: 1px;
-        drop-shadow-color: #00000044;
+        border-color: #00000033;
         opacity: root.active ? 1.0 : 0.0;
         animate opacity { duration: 110ms; easing: ease-out; }
     }
@@ -82,7 +81,7 @@ component ProgressScrubber inherits Rectangle {
 }
 
 export component PlayerBar inherits Rectangle {
-    height: 76px;
+    height: 66px;
     background: Theme.bg-glass;
 
     // 1px crisp top hairline divider
@@ -91,30 +90,42 @@ export component PlayerBar inherits Rectangle {
         y: 0;
         width: parent.width;
         height: 1px;
-        background: Theme.border-hairline;
+        background: Theme.night ? #242424 : Theme.border-hairline;
     }
 
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 4px;
-        padding-bottom: 4px;
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 5px;
+        padding-bottom: 5px;
         spacing: 20px;
 
-        // ---- Left zone (~272px): mini cover + track info + like heart + menu
+        // ---- Left zone: 40px cover + track info (clicking opens Detailed Player) + like + menu
         HorizontalLayout {
-            width: 272px;
+            width: 268px;
             horizontal-stretch: 0;
-            spacing: 10px;
+            spacing: 11px;
 
-            Cover {
-                y: (parent.height - 48px) / 2;
-                width: 48px;
-                height: 48px;
-                radius: 10px;
-                cover: App.np-cover;
-                art: App.np-art;
-                has-art: App.np-has-art;
+            Rectangle {
+                y: (parent.height - 40px) / 2;
+                width: 40px;
+                height: 40px;
+                Cover {
+                    width: 40px;
+                    height: 40px;
+                    radius: 8px;
+                    cover: App.np-cover;
+                    art: App.np-art;
+                    has-art: App.np-has-art;
+                }
+                TouchArea {
+                    mouse-cursor: App.has-track ? pointer : default;
+                    clicked => {
+                        if App.has-track {
+                            App.detail-open = !App.detail-open;
+                        }
+                    }
+                }
             }
 
             VerticalLayout {
@@ -123,7 +134,7 @@ export component PlayerBar inherits Rectangle {
                 spacing: 2px;
 
                 Rectangle {
-                    height: 19px;
+                    height: 18px;
                     pb-title := Text {
                         width: parent.width;
                         height: parent.height;
@@ -136,32 +147,24 @@ export component PlayerBar inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    if App.has-track && pb-title-ta.has-hover: Rectangle {
-                        x: 0;
-                        y: parent.height - 1px;
-                        width: min(pb-title.preferred-width, parent.width);
-                        height: 1px;
-                        background: Theme.accent.with-alpha(0.75);
-                    }
-
                     pb-title-ta := TouchArea {
                         mouse-cursor: App.has-track ? pointer : default;
                         clicked => {
                             if App.has-track {
-                                App.open-current-album();
+                                App.detail-open = !App.detail-open;
                             }
                         }
                     }
                 }
 
                 Rectangle {
-                    height: 17px;
+                    height: 16px;
                     Text {
                         width: parent.width;
                         height: parent.height;
                         text: App.has-track ? App.np-artist : "ytmusic-rs";
                         font-size: 11.5px;
-                        color: App.has-track && pb-artist-ta.has-hover ? Theme.ink : Theme.ink-secondary;
+                        color: App.has-track && pb-artist-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
                         animate color { duration: 100ms; easing: ease-out; }
                         overflow: elide;
                         vertical-alignment: center;
@@ -171,7 +174,7 @@ export component PlayerBar inherits Rectangle {
                         mouse-cursor: App.has-track ? pointer : default;
                         clicked => {
                             if App.has-track {
-                                App.open-current-artist();
+                                App.detail-open = !App.detail-open;
                             }
                         }
                     }
@@ -179,24 +182,24 @@ export component PlayerBar inherits Rectangle {
             }
 
             if App.has-track: IconButton {
-                y: (parent.height - 32px) / 2;
-                width: 32px;
-                height: 32px;
+                y: (parent.height - 30px) / 2;
+                width: 30px;
+                height: 30px;
                 icon: Icons.heart;
-                icon-size: 16px;
+                icon-size: 15px;
                 filled: App.np-liked;
-                tint: App.np-liked ? Theme.accent : Theme.ink-secondary;
+                tint: App.np-liked ? Theme.apple-red : Theme.ink-secondary;
                 clicked => {
                     App.toggle-like();
                 }
             }
 
             if App.has-track: IconButton {
-                y: (parent.height - 32px) / 2;
-                width: 30px;
-                height: 32px;
+                y: (parent.height - 30px) / 2;
+                width: 28px;
+                height: 30px;
                 icon: Icons.more;
-                icon-size: 16px;
+                icon-size: 15px;
                 tint: Theme.ink-secondary;
                 clicked => {
                     App.open-current-menu(self.absolute-position.x, self.absolute-position.y - 260px);
@@ -204,34 +207,34 @@ export component PlayerBar inherits Rectangle {
             }
         }
 
-        // ---- Center zone (stretch = 1): transport cluster + wide centered waveform
+        // ---- Center zone (stretch = 1): compact transport cluster + sleek progress scrubber
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 2px;
+            spacing: 4px;
 
             // Transport cluster
             HorizontalLayout {
-                height: 40px;
+                height: 30px;
                 alignment: center;
-                spacing: 8px;
+                spacing: 14px;
 
                 IconButton {
-                    y: (parent.height - 30px) / 2;
-                    width: 30px;
-                    height: 30px;
+                    y: (parent.height - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
                     icon: Icons.shuffle;
-                    icon-size: 15px;
-                    tint: App.shuffle ? Theme.accent : Theme.ink-secondary;
+                    icon-size: 14px;
+                    tint: App.shuffle ? Theme.apple-red : Theme.ink-secondary;
                     clicked => {
                         App.toggle-shuffle();
                     }
                 }
 
                 IconButton {
-                    y: (parent.height - 32px) / 2;
-                    width: 32px;
-                    height: 32px;
+                    y: (parent.height - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
                     icon: Icons.prev;
                     icon-size: 15px;
                     filled: true;
@@ -241,59 +244,58 @@ export component PlayerBar inherits Rectangle {
                     }
                 }
 
-                // Sculptural 40px circular Play/Pause button
+                // Compact 30px circular white Play/Pause button (Apple Music dark style)
                 Rectangle {
-                    y: (parent.height - 40px) / 2;
-                    width: 40px;
-                    height: 40px;
-                    border-radius: 20px;
+                    y: (parent.height - 30px) / 2;
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 15px;
                     clip: true;
                     opacity: App.buffering ? 0.78 : 1.0;
-                    background: Theme.accent;
-                    animate background { duration: 450ms; easing: ease-in-out; }
+                    background: Theme.night ? #FAFAFA : #121316;
                     animate opacity { duration: 150ms; easing: ease-out; }
 
                     Rectangle {
                         width: parent.width;
                         height: parent.height;
-                        background: pta.pressed ? #00000028 : (pta.has-hover ? #ffffff20 : transparent);
+                        background: pta.pressed ? #00000022 : (pta.has-hover ? #00000010 : transparent);
                         animate background { duration: 80ms; easing: ease-out; }
                     }
 
                     if !App.buffering: Icon {
                         commands: App.playing ? Icons.pause : Icons.play;
                         filled: true;
-                        tint: Theme.accent-ink;
-                        width: 16px;
-                        height: 16px;
+                        tint: Theme.night ? #080808 : #FFFFFF;
+                        width: 14px;
+                        height: 14px;
                     }
                     if App.buffering: HorizontalLayout {
                         alignment: center;
-                        spacing: 3px;
+                        spacing: 2.5px;
                         Rectangle {
-                            y: (parent.height - 4px) / 2;
-                            width: 4px;
-                            height: 4px;
+                            y: (parent.height - 3.5px) / 2;
+                            width: 3.5px;
+                            height: 3.5px;
                             border-radius: 2px;
-                            background: Theme.accent-ink;
+                            background: Theme.night ? #080808 : #FFFFFF;
                             opacity: 0.45;
                         }
 
                         Rectangle {
-                            y: (parent.height - 4px) / 2;
-                            width: 4px;
-                            height: 4px;
+                            y: (parent.height - 3.5px) / 2;
+                            width: 3.5px;
+                            height: 3.5px;
                             border-radius: 2px;
-                            background: Theme.accent-ink;
+                            background: Theme.night ? #080808 : #FFFFFF;
                             opacity: 0.75;
                         }
 
                         Rectangle {
-                            y: (parent.height - 4px) / 2;
-                            width: 4px;
-                            height: 4px;
+                            y: (parent.height - 3.5px) / 2;
+                            width: 3.5px;
+                            height: 3.5px;
                             border-radius: 2px;
-                            background: Theme.accent-ink;
+                            background: Theme.night ? #080808 : #FFFFFF;
                         }
                     }
 
@@ -306,9 +308,9 @@ export component PlayerBar inherits Rectangle {
                 }
 
                 IconButton {
-                    y: (parent.height - 32px) / 2;
-                    width: 32px;
-                    height: 32px;
+                    y: (parent.height - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
                     icon: Icons.next;
                     icon-size: 15px;
                     filled: true;
@@ -319,37 +321,37 @@ export component PlayerBar inherits Rectangle {
                 }
 
                 IconButton {
-                    y: (parent.height - 30px) / 2;
-                    width: 30px;
-                    height: 30px;
+                    y: (parent.height - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
                     icon: Icons.repeat;
-                    icon-size: 15px;
-                    tint: App.repeat != 0 ? Theme.accent : Theme.ink-secondary;
+                    icon-size: 14px;
+                    tint: App.repeat != 0 ? Theme.apple-red : Theme.ink-secondary;
                     clicked => {
                         App.cycle-repeat();
                     }
                     if App.repeat == 2: Text {
-                        x: parent.width - 9px;
-                        y: 2px;
+                        x: parent.width - 8px;
+                        y: 1px;
                         text: "1";
-                        font-size: 8.5px;
+                        font-size: 8px;
                         font-weight: 700;
-                        color: Theme.accent;
+                        color: Theme.apple-red;
                     }
                 }
             }
 
-            // Wide centered sleek continuous progress scrubber with clean time labels
+            // Sleek continuous progress scrubber with compact timestamps
             HorizontalLayout {
-                height: 22px;
+                height: 18px;
                 spacing: 10px;
                 Text {
                     text: App.time-text;
-                    font-size: 11px;
+                    font-size: 10.5px;
                     color: Theme.ink-muted;
                     vertical-alignment: center;
                     horizontal-alignment: right;
-                    min-width: 36px;
+                    min-width: 34px;
                     horizontal-stretch: 0;
                 }
 
@@ -360,29 +362,29 @@ export component PlayerBar inherits Rectangle {
 
                 Text {
                     text: App.duration-text != "" ? App.duration-text : "--:--";
-                    font-size: 11px;
+                    font-size: 10.5px;
                     color: Theme.ink-muted;
                     vertical-alignment: center;
                     horizontal-alignment: left;
-                    min-width: 36px;
+                    min-width: 34px;
                     horizontal-stretch: 0;
                 }
             }
         }
 
-        // ---- Right zone: optional sleep timer pill + mute + slim volume bar + right panel toggle
+        // ---- Right zone: optional sleep timer + red (#FA435C) volume slider + queue panel toggle + fullscreen karaoke
         HorizontalLayout {
             horizontal-stretch: 0;
             spacing: 8px;
 
             if App.sleep-timer-text != "": Rectangle {
-                y: (parent.height - 26px) / 2;
-                height: 26px;
+                y: (parent.height - 24px) / 2;
+                height: 24px;
                 width: sl-lay.preferred-width;
-                border-radius: 13px;
-                background: Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14);
+                border-radius: 12px;
+                background: Theme.apple-red.with-alpha(0.16);
                 border-width: 1px;
-                border-color: Theme.accent.with-alpha(0.40);
+                border-color: Theme.apple-red.with-alpha(0.40);
 
                 sl-lay := HorizontalLayout {
                     padding-left: 8px;
@@ -390,17 +392,17 @@ export component PlayerBar inherits Rectangle {
                     spacing: 4px;
                     alignment: center;
                     Icon {
-                        y: (parent.height - 12px) / 2;
+                        y: (parent.height - 11px) / 2;
                         commands: Icons.moon;
-                        width: 12px;
-                        height: 12px;
-                        tint: Theme.accent;
+                        width: 11px;
+                        height: 11px;
+                        tint: Theme.apple-red;
                     }
                     Text {
                         text: App.sleep-timer-text;
-                        font-size: 11px;
+                        font-size: 10.5px;
                         font-weight: 600;
-                        color: Theme.accent;
+                        color: Theme.apple-red;
                         vertical-alignment: center;
                     }
                 }
@@ -414,21 +416,21 @@ export component PlayerBar inherits Rectangle {
             }
 
             IconButton {
-                y: (parent.height - 32px) / 2;
-                width: 32px;
-                height: 32px;
+                y: (parent.height - 30px) / 2;
+                width: 30px;
+                height: 30px;
                 icon: App.muted || App.volume <= 0.001 ? Icons.mute : Icons.volume;
-                icon-size: 16px;
+                icon-size: 15px;
                 tint: App.muted ? Theme.ink-muted : Theme.ink-secondary;
                 clicked => {
                     App.toggle-mute();
                 }
             }
 
-            // Sleek slim inline volume scrubber
+            // Red (#FA435C) volume slider: filled track + red circular thumb
             vtrack := Rectangle {
                 y: (parent.height - 24px) / 2;
-                width: 96px;
+                width: 92px;
                 height: 24px;
                 property <float> value: App.muted ? 0 : App.volume;
 
@@ -437,7 +439,7 @@ export component PlayerBar inherits Rectangle {
                     width: parent.width;
                     height: 4px;
                     border-radius: 2px;
-                    background: Theme.border-hover;
+                    background: Theme.night ? #353535 : Theme.border-hover;
                 }
 
                 Rectangle {
@@ -446,19 +448,16 @@ export component PlayerBar inherits Rectangle {
                     width: parent.width * vtrack.value;
                     height: 4px;
                     border-radius: 2px;
-                    background: Theme.accent;
-                    animate background { duration: 450ms; easing: ease-in-out; }
+                    background: Theme.apple-red;
                 }
 
                 Rectangle {
-                    x: max(0px, min(parent.width - 10px, parent.width * vtrack.value - 5px));
-                    y: (parent.height - 10px) / 2;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 5px;
-                    background: Theme.ink-primary;
-                    opacity: vta.has-hover || vta.pressed ? 1.0 : 0.0;
-                    animate opacity { duration: 100ms; easing: ease-out; }
+                    x: max(0px, min(parent.width - 11px, parent.width * vtrack.value - 5.5px));
+                    y: (parent.height - 11px) / 2;
+                    width: 11px;
+                    height: 11px;
+                    border-radius: 5.5px;
+                    background: Theme.apple-red;
                 }
 
                 vta := TouchArea {
@@ -476,21 +475,43 @@ export component PlayerBar inherits Rectangle {
                 }
             }
 
-            // Compact Focus / Karaoke Mode button
+            // Right Panel (Queue / Lyrics) Toggle button
             Rectangle {
-                y: (parent.height - 34px) / 2;
-                width: 34px;
-                height: 34px;
-                border-radius: 10px;
+                y: (parent.height - 32px) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 8px;
+                background: App.right-panel-open ? Theme.apple-red.with-alpha(0.16) : (rpta.has-hover ? Theme.hover : transparent);
+                animate background { duration: 100ms; easing: ease-out; }
+
+                Icon {
+                    commands: Icons.playlist;
+                    tint: App.right-panel-open ? Theme.apple-red : (rpta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+                    width: 16px;
+                    height: 16px;
+                }
+
+                rpta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        App.right-panel-open = !App.right-panel-open;
+                    }
+                }
+            }
+
+            // Fullscreen Karaoke button (bottom-right)
+            Rectangle {
+                y: (parent.height - 32px) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 8px;
                 opacity: App.has-track ? 1.0 : 0.38;
-                background: App.focus-open ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) : (App.has-track && fcta.has-hover ? Theme.hover : transparent);
-                border-width: 1px;
-                border-color: App.focus-open ? Theme.accent.with-alpha(0.35) : transparent;
-                animate background, border-color { duration: 120ms; easing: ease-out; }
+                background: App.focus-open ? Theme.apple-red.with-alpha(0.16) : (App.has-track && fcta.has-hover ? Theme.hover : transparent);
+                animate background { duration: 100ms; easing: ease-out; }
 
                 Icon {
                     commands: App.focus-open ? Icons.minimize : Icons.maximize;
-                    tint: App.focus-open ? Theme.accent : (App.has-track && fcta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+                    tint: App.focus-open ? Theme.apple-red : (App.has-track && fcta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
                     width: 16px;
                     height: 16px;
                 }
@@ -501,32 +522,6 @@ export component PlayerBar inherits Rectangle {
                         if App.has-track {
                             App.focus-open = !App.focus-open;
                         }
-                    }
-                }
-            }
-
-            // 1-click Right Panel Toggle button
-            Rectangle {
-                y: (parent.height - 34px) / 2;
-                width: 34px;
-                height: 34px;
-                border-radius: 10px;
-                background: App.right-panel-open ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) : (rpta.has-hover ? Theme.hover : transparent);
-                border-width: 1px;
-                border-color: App.right-panel-open ? Theme.accent.with-alpha(0.35) : transparent;
-                animate background, border-color { duration: 120ms; easing: ease-out; }
-
-                Icon {
-                    commands: Icons.panel-right;
-                    tint: App.right-panel-open ? Theme.accent : (rpta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
-                    width: 17px;
-                    height: 17px;
-                }
-
-                rpta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        App.right-panel-open = !App.right-panel-open;
                     }
                 }
             }

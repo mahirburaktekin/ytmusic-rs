@@ -1,0 +1,341 @@
+// Apple Music style Detailed Player view rendered inside the center stage
+// while keeping the Sidebar, Right Panel (NowPlaying), Bottom PlayerBar,
+// and the music-reactive ambient background (App.viz) active behind it.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, App, Icon, Icons, Cover } from "theme.slint";
+
+export component DetailView inherits Rectangle {
+    background: transparent;
+
+    VerticalLayout {
+        padding-top: 22px;
+        padding-left: 34px;
+        padding-right: 34px;
+        padding-bottom: 24px;
+        spacing: 20px;
+
+        // Top row: Küçült pill + subtle kicker
+        HorizontalLayout {
+            height: 36px;
+            alignment: space-between;
+            padding-right: App.right-panel-open ? 0px : 124px;
+
+            Rectangle {
+                y: (parent.height - 34px) / 2;
+                height: 34px;
+                width: back-lay.preferred-width;
+                border-radius: 17px;
+                background: back-ta.has-hover ? #FFFFFF18 : #FFFFFF0C;
+                border-width: 1px;
+                border-color: Theme.border-hover;
+                animate background { duration: 100ms; easing: ease-out; }
+
+                back-lay := HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 16px;
+                    spacing: 6px;
+                    alignment: center;
+                    Icon {
+                        y: (parent.height - 14px) / 2;
+                        commands: Icons.chevron-down;
+                        width: 14px;
+                        height: 14px;
+                        tint: Theme.ink-primary;
+                    }
+                    Text {
+                        text: "Küçült";
+                        font-size: 12.5px;
+                        font-weight: 500;
+                        color: Theme.ink-primary;
+                        vertical-alignment: center;
+                    }
+                }
+
+                back-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        App.detail-open = false;
+                    }
+                }
+            }
+
+            Text {
+                text: "ŞİMDİ ÇALIYOR";
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 2.0px;
+                color: Theme.ink-secondary;
+                vertical-alignment: center;
+            }
+        }
+
+        // Centered 2-column stage: large cover + controls on left, synced lyrics preview on right
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 40px;
+            alignment: center;
+
+            // Left: Large album cover + metadata + action pills
+            VerticalLayout {
+                width: min(320px, max(220px, root.width * 0.44));
+                horizontal-stretch: 0;
+                alignment: center;
+                spacing: 16px;
+
+                Rectangle {
+                    height: self.width;
+                    border-radius: 16px;
+                    background: transparent;
+                    drop-shadow-blur: 42px;
+                    drop-shadow-offset-y: 18px;
+                    drop-shadow-color: #00000088;
+
+                    Cover {
+                        width: parent.width;
+                        height: parent.height;
+                        radius: 16px;
+                        cover: App.np-cover;
+                        art: App.np-art;
+                        has-art: App.np-has-art;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    Text {
+                        text: App.has-track ? App.np-title : "Çalan bir şey yok";
+                        font-size: 26px;
+                        font-weight: 700;
+                        color: Theme.ink-primary;
+                        overflow: elide;
+                    }
+
+                    Rectangle {
+                        height: 22px;
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: App.has-track ? App.np-artist : "";
+                            font-size: 16px;
+                            font-weight: 500;
+                            color: art-ta.has-hover ? Theme.apple-red : Theme.ink-secondary;
+                            animate color { duration: 100ms; easing: ease-out; }
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        art-ta := TouchArea {
+                            mouse-cursor: App.has-track ? pointer : default;
+                            clicked => {
+                                if App.has-track {
+                                    App.detail-open = false;
+                                    App.open-current-artist();
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: App.duration-text != "" ? App.time-text + " / " + App.duration-text : "";
+                        font-size: 12px;
+                        color: Theme.ink-muted;
+                    }
+                }
+
+                // Pill actions
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+
+                    // Play / Pause pill
+                    Rectangle {
+                        height: 38px;
+                        width: max(118px, play-lay.preferred-width);
+                        border-radius: 19px;
+                        background: play-ta.pressed ? Theme.apple-red.darker(15%) : (play-ta.has-hover ? Theme.apple-red.brighter(8%) : Theme.apple-red);
+                        animate background { duration: 100ms; easing: ease-out; }
+
+                        play-lay := HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 20px;
+                            spacing: 8px;
+                            alignment: center;
+                            Icon {
+                                y: (parent.height - 14px) / 2;
+                                commands: App.playing ? Icons.pause : Icons.play;
+                                filled: true;
+                                width: 14px;
+                                height: 14px;
+                                tint: #FFFFFF;
+                            }
+                            Text {
+                                text: App.playing ? "Duraklat" : "Oynat";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: #FFFFFF;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        play-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                App.play-pause();
+                            }
+                        }
+                    }
+
+                    // Like circle pill
+                    Rectangle {
+                        width: 38px;
+                        height: 38px;
+                        border-radius: 19px;
+                        background: App.np-liked ? Theme.apple-red.with-alpha(0.18) : (like-ta.has-hover ? #FFFFFF18 : #FFFFFF0C);
+                        border-width: 1px;
+                        border-color: App.np-liked ? Theme.apple-red.with-alpha(0.45) : Theme.border-hover;
+                        animate background, border-color { duration: 100ms; easing: ease-out; }
+
+                        Icon {
+                            commands: Icons.heart;
+                            filled: App.np-liked;
+                            width: 16px;
+                            height: 16px;
+                            tint: App.np-liked ? Theme.apple-red : Theme.ink-primary;
+                        }
+
+                        like-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                App.toggle-like();
+                            }
+                        }
+                    }
+
+                    // Open album pill
+                    Rectangle {
+                        height: 38px;
+                        width: alb-lay.preferred-width;
+                        border-radius: 19px;
+                        background: alb-ta.has-hover ? #FFFFFF18 : #FFFFFF0C;
+                        border-width: 1px;
+                        border-color: Theme.border-hover;
+                        animate background { duration: 100ms; easing: ease-out; }
+
+                        alb-lay := HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            alignment: center;
+                            Text {
+                                text: "Albüm";
+                                font-size: 12.5px;
+                                font-weight: 500;
+                                color: Theme.ink-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        alb-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                App.detail-open = false;
+                                App.open-current-album();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right: Live synced lyrics preview (when wide enough)
+            if root.width >= 640px: VerticalLayout {
+                horizontal-stretch: 1;
+                max-width: 420px;
+                spacing: 12px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+
+                Text {
+                    text: "SÖZLER";
+                    font-size: 10.5px;
+                    font-weight: 600;
+                    letter-spacing: 2.0px;
+                    color: Theme.ink-muted;
+                }
+
+                if App.lyrics.length > 0: lyr := ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    animate content-y { duration: 420ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+                    VerticalLayout {
+                        width: lyr.visible-width;
+                        spacing: 10px;
+                        padding-top: 8px;
+                        padding-bottom: 48px;
+
+                        for l[i] in App.lyrics: Rectangle {
+                            property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
+                            property <length> row-y: self.y;
+                            property <bool> layout-ready: self.is-active && lyr.visible-height > 0px && lyr.content-height > lyr.visible-height;
+                            changed layout-ready => {
+                                if self.layout-ready {
+                                    lyr.content-y = max(
+                                        lyr.visible-height - lyr.content-height,
+                                        min(0px, -self.y + max(36px, lyr.visible-height * 0.30)),
+                                    );
+                                }
+                            }
+                            changed row-y => {
+                                if self.layout-ready {
+                                    lyr.content-y = max(
+                                        lyr.visible-height - lyr.content-height,
+                                        min(0px, -self.row-y + max(36px, lyr.visible-height * 0.30)),
+                                    );
+                                }
+                            }
+                            width: 100%;
+                            height: lt.preferred-height + 8px;
+                            border-radius: 10px;
+                            background: App.lyrics-synced && lta.has-hover ? #FFFFFF10 : transparent;
+                            animate background { duration: 120ms; easing: ease-out; }
+
+                            lt := Text {
+                                x: 4px;
+                                y: 4px;
+                                width: parent.width - 8px;
+                                text: l;
+                                font-size: self.is-active ? 22px : 19px;
+                                property <bool> is-active: parent.is-active;
+                                font-weight: parent.is-active ? 700 : 600;
+                                color: parent.is-active ? Theme.ink-primary : Theme.ink-primary.with-alpha(0.36);
+                                animate color { duration: 240ms; easing: ease-out; }
+                                wrap: word-wrap;
+                            }
+
+                            lta := TouchArea {
+                                mouse-cursor: App.lyrics-synced ? pointer : default;
+                                clicked => {
+                                    if App.lyrics-synced {
+                                        App.seek-lyric(i);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if App.lyrics.length == 0: VerticalLayout {
+                    vertical-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: App.lyrics-note != "" ? App.lyrics-note : "Bu parça için şarkı sözü bulunamadı";
+                        font-size: 14px;
+                        color: Theme.ink-muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

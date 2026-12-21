@@ -81,57 +81,10 @@ export component TopBar inherits HorizontalLayout {
         }
     }
 
-    // Center frosted pill search trigger + feed tabs
+    // Center feed tabs
     HorizontalLayout {
-        spacing: 8px;
+        spacing: 6px;
         alignment: center;
-
-        Rectangle {
-            y: (parent.height - 34px) / 2;
-            width: 188px;
-            height: 34px;
-            border-radius: 17px;
-            background: sta.has-hover ? Theme.bg-elevated : Theme.bg-panel;
-            border-width: 1px;
-            border-color: App.view == 1 ? Theme.accent : (sta.has-hover ? Theme.border-hover : Theme.border-hairline);
-            animate background, border-color { duration: 100ms; easing: ease-out; }
-
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 8px;
-                Icon {
-                    y: (parent.height - 15px) / 2;
-                    commands: Icons.search;
-                    width: 15px;
-                    height: 15px;
-                    tint: App.view == 1 ? Theme.accent : Theme.ink-muted;
-                }
-
-                Text {
-                    horizontal-stretch: 1;
-                    text: App.query != "" ? App.query : "Ara…";
-                    font-size: 13px;
-                    color: App.query != "" ? Theme.ink-primary : Theme.ink-muted;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-
-                Text {
-                    text: "Ctrl+K";
-                    font-size: 10.5px;
-                    color: Theme.ink-muted;
-                    vertical-alignment: center;
-                }
-            }
-
-            sta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    App.open-search();
-                }
-            }
-        }
 
         for t[i] in ["Yeni çıkanlar", "Akış", "Karışık çal"]: Tab {
             y: (parent.height - 36px) / 2;
@@ -143,12 +96,13 @@ export component TopBar inherits HorizontalLayout {
         }
     }
 
-    // Right actions: settings, bell, avatar
+    // Right actions: settings, bell, avatar (leaves space for top-right window controls when right panel is closed)
     HorizontalLayout {
         horizontal-stretch: 1;
         min-width: 0;
         spacing: 4px;
         alignment: end;
+        padding-right: App.right-panel-open ? 0px : 124px;
 
         IconButton {
             y: (parent.height - 36px) / 2;
@@ -175,15 +129,15 @@ export component TopBar inherits HorizontalLayout {
         }
 
         Rectangle {
-            width: 38px;
+            width: 36px;
             Rectangle {
                 x: 4px;
-                y: (parent.height - 32px) / 2;
-                width: 32px;
-                height: 32px;
-                border-radius: 16px;
+                y: (parent.height - 30px) / 2;
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
                 clip: true;
-                background: @linear-gradient(135deg, #4B4E58 0%, #262932 100%);
+                background: @linear-gradient(135deg, #2C2C30 0%, #141416 100%);
                 border-width: 1px;
                 border-color: Theme.border-hover;
                 if root.has-avatar: Image {

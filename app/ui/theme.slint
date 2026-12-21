@@ -5,29 +5,30 @@
 export global Theme {
     in-out property <bool> night: true;
 
-    // Dynamic signature accent (updated from the current cover art in Rust)
-    in-out property <color> accent: root.night ? #F5C84C : #D99B00;
-    in-out property <color> accent-ink: root.night ? #111215 : #FFFFFF;
+    // Signature Apple Music red accent
+    in-out property <color> accent: root.night ? #FA435C : #D9233D;
+    in-out property <color> accent-ink: #FFFFFF;
+    out property <color> apple-red: #FA435C;
 
-    // Core Obsidian Studio (Dark) & Warm Paper (Light) surfaces
-    out property <color> bg-base: root.night ? #0C0D10 : #F6F5F1;
-    out property <color> bg-rail: root.night ? #090A0D : #EFEDE7;
-    out property <color> bg-panel: root.night ? #13151A : #FFFFFF;
-    out property <color> bg-elevated: root.night ? #1A1D24 : #E9E6DF;
-    out property <color> bg-glass: root.night ? #12141AE0 : #FFFFFFEB;
+    // Core Apple Music Pure Black (Dark) & Warm Paper (Light) surfaces
+    out property <color> bg-base: root.night ? #000000 : #F6F5F1;
+    out property <color> bg-rail: root.night ? #000000 : #EFEDE7;
+    out property <color> bg-panel: root.night ? #000000 : #FFFFFF;
+    out property <color> bg-elevated: root.night ? #141416 : #E9E6DF;
+    out property <color> bg-glass: root.night ? #000000 : #FFFFFFEB;
 
     // Crisp 1px borders
-    out property <color> border-hairline: root.night ? #FFFFFF12 : #11121514;
-    out property <color> border-hover: root.night ? #FFFFFF24 : #11121528;
+    out property <color> border-hairline: root.night ? #FFFFFF16 : #11121514;
+    out property <color> border-hover: root.night ? #FFFFFF2A : #11121528;
 
     // Typography inks
-    out property <color> ink-primary: root.night ? #F4F5F7 : #121316;
-    out property <color> ink-secondary: root.night ? #9CA3AF : #525866;
-    out property <color> ink-muted: root.night ? #636A78 : #7C8494;
+    out property <color> ink-primary: root.night ? #F5F5F7 : #121316;
+    out property <color> ink-secondary: root.night ? #A0A0A8 : #525866;
+    out property <color> ink-muted: root.night ? #72727A : #7C8494;
 
     // Semantic aliases kept for component compatibility
     out property <color> orange: root.accent;
-    out property <color> dark: #111215;
+    out property <color> dark: #000000;
     out property <color> ink: root.ink-primary;
     out property <color> muted: root.ink-secondary;
     out property <color> crumb: root.ink-muted;
@@ -41,8 +42,8 @@ export global Theme {
     out property <color> line: root.border-hairline;
     out property <color> divider: root.border-hover;
     out property <color> icon: root.ink-secondary;
-    out property <color> hover: root.night ? #FFFFFF0E : #1112150D;
-    out property <color> bell-dot: #E85D5D;
+    out property <color> hover: root.night ? #FFFFFF10 : #1112150D;
+    out property <color> bell-dot: #FA435C;
 
     // Placeholder cover art gradients. Index 8 is the "now playing" gradient.
     out property <[brush]> covers: [
@@ -364,6 +365,7 @@ export global App {
     // ---- window, theme, account, settings
     in property <color> tint: #24221E;
     in-out property <bool> right-panel-open: true;
+    in-out property <bool> detail-open: false;
     in-out property <bool> focus-open: false;
     in-out property <bool> shortcuts-open: false;
     in property <bool> maximized;

@@ -142,36 +142,14 @@ fn tint_color(rgb: Option<[f32; 3]>, night: bool) -> slint::Color {
     rgb_to_color(hsl_to_rgb(h, s, l))
 }
 
-/// Dynamic signature accent colour and accessible foreground ink derived from
-/// the current track's cover art.
-pub(super) fn accent_color(rgb: Option<[f32; 3]>, night: bool) -> (slint::Color, slint::Color) {
-    let fallback = || {
-        if night {
-            (slint::Color::from_rgb_u8(0xF5, 0xC8, 0x4C), slint::Color::from_rgb_u8(0x11, 0x12, 0x15))
-        } else {
-            (slint::Color::from_rgb_u8(0xD9, 0x9B, 0x00), slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF))
-        }
-    };
-    let Some(c) = rgb else {
-        return fallback();
-    };
-    let (h, s, l) = rgb_to_hsl(c);
-    if s < 0.08 {
-        return fallback();
+/// Signature Apple Music red accent while the ambient visualizer background
+/// continues to adapt dynamically to the current track's cover art.
+pub(super) fn accent_color(_rgb: Option<[f32; 3]>, night: bool) -> (slint::Color, slint::Color) {
+    if night {
+        (slint::Color::from_rgb_u8(0xFA, 0x43, 0x5C), slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF))
+    } else {
+        (slint::Color::from_rgb_u8(0xD9, 0x23, 0x3D), slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF))
     }
-    let (s_out, l_out) = if night {
-        (s.clamp(0.55, 0.85), l.clamp(0.58, 0.70))
-    } else {
-        (s.clamp(0.62, 0.85), l.clamp(0.38, 0.46))
-    };
-    let out = hsl_to_rgb(h, s_out, l_out);
-    let lum = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
-    let ink = if lum > 0.42 {
-        slint::Color::from_rgb_u8(0x11, 0x12, 0x15)
-    } else {
-        slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF)
-    };
-    (rgb_to_color(out), ink)
 }
 
 /// The design's bar heights (22%..100%), phase-shifted per track, used until
@@ -219,25 +197,14 @@ mod tests {
 
     #[test]
     fn accent_color_fallbacks_and_contrast() {
-        let dark_ink = slint::Color::from_rgb_u8(0x11, 0x12, 0x15);
         let light_ink = slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF);
-        let gold_night = slint::Color::from_rgb_u8(0xF5, 0xC8, 0x4C);
-        let gold_day = slint::Color::from_rgb_u8(0xD9, 0x9B, 0x00);
+        let red_night = slint::Color::from_rgb_u8(0xFA, 0x43, 0x5C);
+        let red_day = slint::Color::from_rgb_u8(0xD9, 0x23, 0x3D);
 
-        // None and near-achromatic covers fall back to signature gold
-        assert_eq!(accent_color(None, true), (gold_night, dark_ink));
-        assert_eq!(accent_color(None, false), (gold_day, light_ink));
-        assert_eq!(accent_color(Some([0.5, 0.5, 0.5]), true), (gold_night, dark_ink));
-        assert_eq!(accent_color(Some([0.52, 0.50, 0.49]), false), (gold_day, light_ink));
-
-        // Chromatic blue in day mode is deep -> white ink
-        let (blue_day, blue_day_ink) = accent_color(Some([0.1, 0.2, 0.9]), false);
-        assert_ne!(blue_day, gold_day);
-        assert_eq!(blue_day_ink, light_ink);
-
-        // Bright yellow-green in night mode has high luminance -> dark ink
-        let (lime_night, lime_night_ink) = accent_color(Some([0.7, 0.95, 0.2]), true);
-        assert_ne!(lime_night, gold_night);
-        assert_eq!(lime_night_ink, dark_ink);
+        assert_eq!(accent_color(None, true), (red_night, light_ink));
+        assert_eq!(accent_color(None, false), (red_day, light_ink));
+        assert_eq!(accent_color(Some([0.5, 0.5, 0.5]), true), (red_night, light_ink));
+        assert_eq!(accent_color(Some([0.1, 0.2, 0.9]), false), (red_day, light_ink));
+        assert_eq!(accent_color(Some([0.7, 0.95, 0.2]), true), (red_night, light_ink));
     }
 }

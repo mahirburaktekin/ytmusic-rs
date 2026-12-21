@@ -131,49 +131,6 @@ component QueueItem inherits Rectangle {
     }
 }
 
-component ActionPill inherits Rectangle {
-    in property <string> icon;
-    in property <string> label;
-    in property <bool> active;
-    in property <bool> filled-icon;
-    callback clicked();
-    height: 30px;
-    border-radius: 15px;
-    background: root.active ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.14) : (ta.has-hover ? Theme.hover : Theme.bg-elevated);
-    border-width: 1px;
-    border-color: root.active ? Theme.accent.with-alpha(0.45) : (ta.has-hover ? Theme.border-hover : Theme.border-hairline);
-    animate background, border-color { duration: 100ms; easing: ease-out; }
-
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 11px;
-        spacing: 5px;
-        alignment: center;
-        Icon {
-            y: (parent.height - self.height) / 2;
-            commands: root.icon;
-            width: 14px;
-            height: 14px;
-            filled: root.filled-icon;
-            tint: root.active ? Theme.accent : Theme.ink-secondary;
-        }
-        if root.label != "": Text {
-            text: root.label;
-            font-size: 11.5px;
-            font-weight: root.active ? 600 : 500;
-            color: root.active ? Theme.accent : Theme.ink-primary;
-            vertical-alignment: center;
-        }
-    }
-
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
 component SegTab inherits Rectangle {
     in property <string> text;
     in property <bool> active;
@@ -403,155 +360,127 @@ export component NowPlaying inherits Rectangle {
         background: Theme.border-hairline;
     }
 
-    // Fixed inner 310px layout so width animation clips cleanly at 144Hz without text reflow
+    // Fixed inner 296px layout so width animation clips cleanly at 144Hz without text reflow
     VerticalLayout {
         x: 0;
         y: 0;
-        width: 310px;
+        width: 296px;
         height: parent.height;
-        padding: 16px;
+        padding-top: 40px;
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-bottom: 12px;
         spacing: 12px;
 
-        // Large crisp album cover with subtle static shadow
+        // Compact "Şu An Çalıyor" card (clicking cover/title opens Detailed Player)
         Rectangle {
-            height: 236px;
-            Rectangle {
-                x: (parent.width - 232px) / 2;
-                y: 2px;
-                width: 232px;
-                height: 232px;
-                border-radius: 16px;
-                background: transparent;
-                drop-shadow-blur: 24px;
-                drop-shadow-offset-y: 10px;
-                drop-shadow-color: Theme.night ? #00000055 : #11121520;
+            height: 60px;
+            border-radius: 10px;
+            background: Theme.hover;
 
-                Cover {
-                    width: parent.width;
-                    height: parent.height;
-                    radius: 16px;
-                    cover: App.np-cover;
-                    art: App.np-art;
-                    has-art: App.np-has-art;
-                    if !App.np-has-art: Rectangle {
-                        y: parent.height * 0.62;
-                        height: parent.height * 0.38;
-                        background: @linear-gradient(180deg, #00000000 0%, #00000070 100%);
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 10px;
+
+                Rectangle {
+                    width: 44px;
+                    height: 44px;
+                    Cover {
+                        width: 44px;
+                        height: 44px;
+                        radius: 8px;
+                        cover: App.np-cover;
+                        art: App.np-art;
+                        has-art: App.np-has-art;
                     }
-                    if App.buffering: Rectangle {
-                        background: #00000048;
+                    TouchArea {
+                        mouse-cursor: App.has-track ? pointer : default;
+                        clicked => {
+                            if App.has-track {
+                                App.detail-open = true;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+
+                    Rectangle {
+                        height: 19px;
                         Text {
-                            text: "Yükleniyor…";
-                            color: #ffffff;
+                            width: parent.width;
+                            height: parent.height;
+                            text: App.has-track ? App.np-title : "Bir şarkı seçin";
                             font-size: 13px;
-                            font-weight: 500;
+                            font-weight: 600;
+                            color: App.has-track ? Theme.accent : Theme.ink-primary;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: App.has-track ? pointer : default;
+                            clicked => {
+                                if App.has-track {
+                                    App.detail-open = true;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 16px;
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: App.has-track ? App.np-artist : "Sıra boş";
+                            font-size: 11.5px;
+                            color: App.has-track && np-artist-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+                            animate color { duration: 100ms; easing: ease-out; }
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        np-artist-ta := TouchArea {
+                            mouse-cursor: App.has-track ? pointer : default;
+                            clicked => {
+                                if App.has-track {
+                                    App.detail-open = false;
+                                    App.open-current-artist();
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        // Track title + artist
-        VerticalLayout {
-            spacing: 2px;
+                if App.has-track: HorizontalLayout {
+                    spacing: 2px;
+                    alignment: end;
 
-            Rectangle {
-                height: 23px;
-                np-title-txt := Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: App.has-track ? App.np-title : "Bir şarkı seçin";
-                    font-size: 16px;
-                    font-weight: 700;
-                    color: App.has-track && np-title-ta.has-hover ? Theme.accent : Theme.ink-primary;
-                    animate color { duration: 100ms; easing: ease-out; }
-                    overflow: elide;
-                    vertical-alignment: center;
-                }
-
-                if App.has-track && np-title-ta.has-hover: Rectangle {
-                    x: 0;
-                    y: parent.height - 1px;
-                    width: min(np-title-txt.preferred-width, parent.width);
-                    height: 1px;
-                    background: Theme.accent.with-alpha(0.75);
-                }
-
-                np-title-ta := TouchArea {
-                    mouse-cursor: App.has-track ? pointer : default;
-                    clicked => {
-                        if App.has-track {
-                            App.open-current-album();
+                    IconButton {
+                        y: (parent.height - 28px) / 2;
+                        width: 28px;
+                        height: 28px;
+                        icon: Icons.plus;
+                        icon-size: 14px;
+                        tint: Theme.ink-secondary;
+                        clicked => {
+                            App.add-current-to-playlist();
                         }
                     }
-                }
-            }
 
-            Rectangle {
-                height: 19px;
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    text: App.has-track ? App.np-artist : "Sıra boş";
-                    font-size: 13px;
-                    color: App.has-track && np-artist-ta.has-hover ? Theme.ink : Theme.ink-secondary;
-                    animate color { duration: 100ms; easing: ease-out; }
-                    overflow: elide;
-                    vertical-alignment: center;
-                }
-
-                np-artist-ta := TouchArea {
-                    mouse-cursor: App.has-track ? pointer : default;
-                    clicked => {
-                        if App.has-track {
-                            App.open-current-artist();
+                    IconButton {
+                        y: (parent.height - 28px) / 2;
+                        width: 28px;
+                        height: 28px;
+                        icon: Icons.more;
+                        icon-size: 14px;
+                        tint: Theme.ink-secondary;
+                        clicked => {
+                            App.open-current-menu(self.absolute-position.x - 190px, self.absolute-position.y + 34px);
                         }
                     }
-                }
-            }
-        }
-
-        // Clean pill action row
-        if App.has-track: HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-            ActionPill {
-                icon: Icons.heart;
-                label: "Beğen";
-                active: App.np-liked;
-                filled-icon: App.np-liked;
-                clicked => {
-                    App.toggle-like();
-                }
-            }
-
-            ActionPill {
-                icon: Icons.thumbs-down;
-                label: "";
-                active: App.np-disliked;
-                filled-icon: App.np-disliked;
-                clicked => {
-                    App.toggle-dislike();
-                }
-            }
-
-            ActionPill {
-                icon: Icons.plus;
-                label: "Listeye ekle";
-                active: false;
-                filled-icon: false;
-                clicked => {
-                    App.add-current-to-playlist();
-                }
-            }
-
-            ActionPill {
-                icon: Icons.more;
-                label: "";
-                active: false;
-                filled-icon: true;
-                clicked => {
-                    App.open-current-menu(self.absolute-position.x - 190px, self.absolute-position.y + 34px);
                 }
             }
         }

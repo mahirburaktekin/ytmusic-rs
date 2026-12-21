@@ -1,5 +1,5 @@
-// Main window: Obsidian Studio (Dark) & Warm Paper (Light) architecture.
-// Top frameless TitleBar | Left 210px Sidebar | Center ambient stage | Collapsible 310px NowPlaying | Bottom 76px frosted PlayerBar.
+// Main window: Apple Music Pure Black (Dark) & Warm Paper (Light) architecture.
+// Left 230px Sidebar (flush from top, no logo) | Center ambient stage (App.viz) | Collapsible 296px NowPlaying | Bottom 66px PlayerBar.
 import "../fonts/Poppins-Light.ttf";
 import "../fonts/Poppins-Regular.ttf";
 import "../fonts/Poppins-Medium.ttf";
@@ -14,6 +14,7 @@ import { SearchView } from "search.slint";
 import { CollectionView, ArtistView, TrackListView, GridView, ShelvesView, InfoView, StatsView } from "pages.slint";
 import { NowPlaying } from "now_playing.slint";
 import { PlayerBar } from "player_bar.slint";
+import { DetailView } from "detail.slint";
 import { FocusOverlay } from "focus.slint";
 import { TitleBar, ResizeEdges, SettingsPopup, PlaylistPickerPopup, StatsPopup, ShortcutsPopup } from "chrome.slint";
 
@@ -82,17 +83,24 @@ export component AppWindow inherits Window {
     default-font-family: "Poppins";
     background: Theme.bg-base;
 
-    property <length> top: 40px;
-    property <length> bar-h: 76px;
+    property <length> top: 0px;
+    property <length> bar-h: 66px;
     property <int> view: App.view;
     property <int> menu-tick: App.menu-tick;
     property <int> settings-tick: App.settings-tick;
     property <int> picker-tick: App.picker-tick;
     property <int> stats-tick: App.stats-tick;
+    property <bool> detail-open: App.detail-open;
     property <bool> focus-open: App.focus-open;
 
     changed view => {
         if view != 1 {
+            keys.focus();
+        }
+    }
+    changed detail-open => {
+        if detail-open {
+            App.ensure-lyrics();
             keys.focus();
         }
     }
@@ -118,16 +126,10 @@ export component AppWindow inherits Window {
         keys.focus();
     }
 
-    TitleBar {
-        x: 0;
-        y: 0;
-        width: root.width;
-    }
-
     keys := FocusScope {
-        y: root.top;
+        y: 0px;
         width: root.width;
-        height: root.height - root.top;
+        height: root.height;
         key-pressed(event) => {
             if event.text == Key.F11 {
                 if App.has-track || App.focus-open {
@@ -136,6 +138,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if event.modifiers.control && (event.text == "f" || event.text == "F" || event.text == "k" || event.text == "K") {
+                App.detail-open = false;
                 App.open-search();
                 return accept;
             }
@@ -194,6 +197,10 @@ export component AppWindow inherits Window {
                     App.focus-open = false;
                     return accept;
                 }
+                if App.detail-open {
+                    App.detail-open = false;
+                    return accept;
+                }
                 self.focus();
                 return accept;
             }
@@ -205,33 +212,22 @@ export component AppWindow inherits Window {
             height: parent.height;
             spacing: 0px;
 
-            // Main 3-column workspace: Sidebar | Stage | Collapsible NowPlaying
+            // Main 3-column workspace: Sidebar (flush from top) | Stage | Collapsible NowPlaying
             HorizontalLayout {
                 vertical-stretch: 1;
                 spacing: 0px;
 
                 Sidebar {
-                    width: 210px;
+                    width: 230px;
                     horizontal-stretch: 0;
                 }
 
-                // Center stage with subtle cover-derived ambient top glow
+                // Center stage: pure black base + music-reactive soft colour-blob gradient (App.viz)
                 Rectangle {
                     horizontal-stretch: 1;
                     min-width: 340px;
                     background: Theme.bg-base;
                     clip: true;
-
-                    // Subtle cover-derived top ambient wash (smooth 550ms transition)
-                    Rectangle {
-                        x: 0;
-                        y: 0;
-                        width: parent.width;
-                        height: 260px;
-                        property <color> glow-top: App.tint.with-alpha(Theme.night ? 0.34 : 0.24);
-                        animate glow-top { duration: 550ms; easing: ease-in-out; }
-                        background: @linear-gradient(180deg, self.glow-top 0%, transparent 100%);
-                    }
 
                     // Music-reactive soft colour blobs, drawn tiny and stretched (the blur)
                     if App.viz-on: Image {
@@ -244,7 +240,7 @@ export component AppWindow inherits Window {
                         image-rendering: smooth;
                     }
 
-                    VerticalLayout {
+                    if !App.detail-open: VerticalLayout {
                         padding-top: 12px;
                         padding-left: 24px;
                         padding-right: 24px;
@@ -318,10 +314,15 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+
+                    if App.detail-open: DetailView {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+
                     // Soft bottom fade over the full stage width, ending flush on
-                    // the player bar in the bar's own (glass over base) colour, so
-                    // scrolled cards dissolve instead of being cut off.
-                    // Plain Rectangle: takes no input, scrolling passes through.
+                    // the player bar in the bar's own colour, so scrolled cards
+                    // dissolve smoothly into the player bar.
                     Rectangle {
                         x: 0;
                         y: parent.height - self.height;
@@ -334,18 +335,25 @@ export component AppWindow inherits Window {
 
                 // Collapsible Right Panel (180ms ease-out glide at 144Hz)
                 NowPlaying {
-                    width: App.right-panel-open ? 310px : 0px;
+                    width: App.right-panel-open ? 296px : 0px;
                     animate width { duration: 180ms; easing: ease-out; }
                     horizontal-stretch: 0;
                     clip: true;
                 }
             }
 
-            // Full-width docked 76px frosted glass PlayerBar
+            // Full-width docked 66px pure-black PlayerBar
             PlayerBar {
                 height: root.bar-h;
                 vertical-stretch: 0;
             }
+        }
+
+        // Transparent frameless window drag + Min/Max/Close overlay (does not push sidebar down)
+        if !App.focus-open: TitleBar {
+            x: 230px;
+            y: 0px;
+            width: max(0px, root.width - 230px);
         }
 
         if App.focus-open: FocusOverlay {

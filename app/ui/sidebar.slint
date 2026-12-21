@@ -1,5 +1,6 @@
-// 210px matte navigation rail with rounded active pill, 3px Theme.accent indicator bar,
-// crisp 16px icons on every item, collapsible playlists section, and bottom settings/account chip.
+// 230px Apple Music pure-black navigation rail starting from top (no logo/title),
+// top search pill, crisp 16px icons with soft red active pills, collapsible playlists,
+// and understated bottom account/settings row.
 import { ScrollView } from "std-widgets.slint";
 import { Theme, App, Icon, Icons } from "theme.slint";
 
@@ -11,33 +12,21 @@ component SideItem inherits Rectangle {
     in property <bool> open;
     callback clicked();
     callback toggled();
-    height: 36px;
-    border-radius: 10px;
-    background: active ? Theme.bg-elevated : (ta.has-hover ? Theme.hover : transparent);
-    border-width: active ? 1px : 0px;
-    border-color: Theme.border-hairline;
+    height: 34px;
+    border-radius: 8px;
+    background: active ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.12) : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: 100ms; easing: ease-out; }
-
-    // 3px left accent indicator bar on active item
-    Rectangle {
-        x: 0px;
-        y: (parent.height - 18px) / 2;
-        width: 3px;
-        height: 18px;
-        border-radius: 1.5px;
-        background: root.active ? Theme.accent : transparent;
-        animate background { duration: 450ms; easing: ease-in-out; }
-    }
 
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {
+            App.detail-open = false;
             root.clicked();
         }
     }
 
     Icon {
-        x: 12px;
+        x: 10px;
         y: (parent.height - 16px) / 2;
         width: 16px;
         height: 16px;
@@ -46,13 +35,13 @@ component SideItem inherits Rectangle {
     }
 
     Text {
-        x: 38px;
-        width: max(0px, parent.width - (root.has-toggle ? 70px : 48px));
+        x: 34px;
+        width: max(0px, parent.width - (root.has-toggle ? 66px : 44px));
         height: parent.height;
         text: root.text;
-        font-size: 13.5px;
-        font-weight: root.active ? 600 : 400;
-        color: root.active ? Theme.ink-primary : (ta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+        font-size: 13px;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? Theme.accent : (ta.has-hover ? Theme.ink-primary : Theme.ink-primary.with-alpha(0.88));
         animate color { duration: 100ms; easing: ease-out; }
         vertical-alignment: center;
         overflow: elide;
@@ -88,31 +77,20 @@ component SidePlaylistItem inherits Rectangle {
     in property <bool> active;
     callback clicked();
     height: 30px;
-    border-radius: 8px;
-    background: active ? Theme.bg-elevated : (ta.has-hover ? Theme.hover : transparent);
-    border-width: active ? 1px : 0px;
-    border-color: Theme.border-hairline;
+    border-radius: 7px;
+    background: active ? Theme.accent.with-alpha(Theme.night ? 0.16 : 0.12) : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: 100ms; easing: ease-out; }
-
-    Rectangle {
-        x: 0px;
-        y: (parent.height - 14px) / 2;
-        width: 2.5px;
-        height: 14px;
-        border-radius: 1.25px;
-        background: root.active ? Theme.accent : transparent;
-        animate background { duration: 450ms; easing: ease-in-out; }
-    }
 
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {
+            App.detail-open = false;
             root.clicked();
         }
     }
 
     Icon {
-        x: 20px;
+        x: 16px;
         y: (parent.height - 13px) / 2;
         width: 13px;
         height: 13px;
@@ -121,13 +99,13 @@ component SidePlaylistItem inherits Rectangle {
     }
 
     Text {
-        x: 41px;
-        width: max(0px, parent.width - 50px);
+        x: 36px;
+        width: max(0px, parent.width - 44px);
         height: parent.height;
         text: root.title;
         font-size: 12.5px;
         font-weight: root.active ? 600 : 400;
-        color: root.active ? Theme.ink-primary : (ta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+        color: root.active ? Theme.accent : (ta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
         animate color { duration: 100ms; easing: ease-out; }
         vertical-alignment: center;
         overflow: elide;
@@ -135,9 +113,9 @@ component SidePlaylistItem inherits Rectangle {
 }
 
 component SideHeading inherits Text {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
-    letter-spacing: 1.1px;
+    letter-spacing: 1.0px;
     color: Theme.ink-muted;
 }
 
@@ -158,8 +136,55 @@ export component Sidebar inherits Rectangle {
         padding-top: 14px;
         padding-left: 12px;
         padding-right: 12px;
-        padding-bottom: 14px;
-        spacing: 8px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        // Top Apple Music search trigger (starts flush at top, no logo/title)
+        Rectangle {
+            height: 34px;
+            border-radius: 8px;
+            background: search-ta.has-hover ? Theme.bg-elevated : (Theme.night ? #0A0A0C : Theme.bg-panel);
+            border-width: 1px;
+            border-color: App.view == 1 ? Theme.accent : (search-ta.has-hover ? Theme.border-hover : Theme.border-hairline);
+            animate background, border-color { duration: 100ms; easing: ease-out; }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+                Icon {
+                    y: (parent.height - 14px) / 2;
+                    commands: Icons.search;
+                    width: 14px;
+                    height: 14px;
+                    tint: App.view == 1 ? Theme.accent : Theme.ink-muted;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: App.query != "" ? App.query : "Ara";
+                    font-size: 13px;
+                    color: App.query != "" ? Theme.ink-primary : Theme.ink-muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: "Ctrl+K";
+                    font-size: 10px;
+                    color: Theme.ink-muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            search-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    App.detail-open = false;
+                    App.open-search();
+                }
+            }
+        }
 
         nav-scroll := ScrollView {
             vertical-stretch: 1;
@@ -169,80 +194,110 @@ export component Sidebar inherits Rectangle {
             VerticalLayout {
                 width: nav-scroll.visible-width;
                 alignment: start;
-                spacing: 4px;
+                spacing: 3px;
                 padding-top: 4px;
                 padding-bottom: 8px;
 
                 HorizontalLayout {
                     padding-left: 10px;
-                    padding-bottom: 6px;
+                    padding-bottom: 5px;
+                    SideHeading {
+                        text: "KEŞFET";
+                    }
+                }
+
+                SideItem {
+                    text: "Ana Sayfa";
+                    icon: Icons.compass;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 0;
+                    clicked => { App.navigate(0); }
+                }
+
+                SideItem {
+                    text: "Radyo";
+                    icon: Icons.radio;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 4;
+                    clicked => { App.navigate(4); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-top: 16px;
+                    padding-bottom: 5px;
                     SideHeading {
                         text: "KİTAPLIK";
                     }
                 }
 
                 SideItem {
-                    text: "Göz at";
-                    icon: Icons.compass;
-                    active: !root.viewing-playlist && App.nav == 0;
-                    clicked => { App.navigate(0); }
-                }
-
-                SideItem {
-                    text: "Şarkılar";
-                    icon: Icons.music;
-                    active: !root.viewing-playlist && App.nav == 1;
-                    clicked => { App.navigate(1); }
-                }
-
-                SideItem {
-                    text: "Albümler";
-                    icon: Icons.disc;
-                    active: !root.viewing-playlist && App.nav == 2;
-                    clicked => { App.navigate(2); }
+                    text: "Son çalınanlar";
+                    icon: Icons.clock;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 5;
+                    clicked => { App.navigate(5); }
                 }
 
                 SideItem {
                     text: "Sanatçılar";
                     icon: Icons.mic;
-                    active: !root.viewing-playlist && App.nav == 3;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 3;
                     clicked => { App.navigate(3); }
                 }
 
                 SideItem {
-                    text: "Radyo";
-                    icon: Icons.radio;
-                    active: !root.viewing-playlist && App.nav == 4;
-                    clicked => { App.navigate(4); }
-                }
-
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-top: 18px;
-                    padding-bottom: 6px;
-                    SideHeading {
-                        text: "MÜZİĞİM";
-                    }
+                    text: "Albümler";
+                    icon: Icons.disc;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 2;
+                    clicked => { App.navigate(2); }
                 }
 
                 SideItem {
-                    text: "Son çalınanlar";
-                    icon: Icons.clock;
-                    active: !root.viewing-playlist && App.nav == 5;
-                    clicked => { App.navigate(5); }
+                    text: "Şarkılar";
+                    icon: Icons.music;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 1;
+                    clicked => { App.navigate(1); }
                 }
 
                 SideItem {
-                    text: "Favori şarkılar";
+                    text: "Beğenilenler";
                     icon: Icons.heart;
-                    active: !root.viewing-playlist && App.nav == 6;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 6;
                     clicked => { App.navigate(6); }
                 }
 
                 SideItem {
-                    text: "Çalma listeleri";
+                    text: "Yerel dosyalar";
+                    icon: Icons.folder;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 8;
+                    clicked => { App.navigate(8); }
+                }
+
+                SideItem {
+                    text: "İndirilenler";
+                    icon: Icons.download;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 10;
+                    clicked => { App.navigate(10); }
+                }
+
+                SideItem {
+                    text: "İstatistikler";
+                    icon: Icons.chart;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 9;
+                    clicked => { App.navigate(9); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-top: 16px;
+                    padding-bottom: 5px;
+                    SideHeading {
+                        text: "ÇALMA LİSTELERİ";
+                    }
+                }
+
+                SideItem {
+                    text: "Tüm listeler";
                     icon: Icons.playlist;
-                    active: !root.viewing-playlist && App.nav == 7;
+                    active: !App.detail-open && !root.viewing-playlist && App.nav == 7;
                     has-toggle: true;
                     open: App.sidebar-playlists-open;
                     clicked => { App.navigate(7); }
@@ -257,55 +312,41 @@ export component Sidebar inherits Rectangle {
                     padding-bottom: 4px;
                     for pl in App.sidebar-playlists: SidePlaylistItem {
                         title: pl.title;
-                        active: root.viewing-playlist && App.active-playlist-id == pl.id;
+                        active: !App.detail-open && root.viewing-playlist && App.active-playlist-id == pl.id;
                         clicked => {
                             App.open-sidebar-playlist(pl.id);
                         }
                     }
                 }
-
-                SideItem {
-                    text: "Yerel dosyalar";
-                    icon: Icons.folder;
-                    active: !root.viewing-playlist && App.nav == 8;
-                    clicked => { App.navigate(8); }
-                }
-
-                SideItem {
-                    text: "İndirilenler";
-                    icon: Icons.download;
-                    active: !root.viewing-playlist && App.nav == 10;
-                    clicked => { App.navigate(10); }
-                }
-
-                SideItem {
-                    text: "İstatistikler";
-                    icon: Icons.chart;
-                    active: !root.viewing-playlist && App.nav == 9;
-                    clicked => { App.navigate(9); }
-                }
             }
         }
 
-        // Bottom user / settings chip
+        // Minimal bottom settings / account row
         Rectangle {
-            height: 40px;
-            border-radius: 12px;
-            background: sta.has-hover ? Theme.bg-elevated : Theme.bg-panel;
-            border-width: 1px;
-            border-color: sta.has-hover ? Theme.border-hover : Theme.border-hairline;
-            animate background, border-color { duration: 100ms; easing: ease-out; }
+            height: 36px;
+            border-radius: 8px;
+            background: sta.has-hover ? Theme.hover : transparent;
+            animate background { duration: 100ms; easing: ease-out; }
+
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border-hairline;
+            }
 
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 4px;
                 spacing: 8px;
                 Icon {
-                    y: (parent.height - 16px) / 2;
+                    y: (parent.height - 15px) / 2;
                     commands: Icons.settings;
-                    width: 16px;
-                    height: 16px;
-                    tint: sta.has-hover ? Theme.accent : Theme.ink-secondary;
+                    width: 15px;
+                    height: 15px;
+                    tint: sta.has-hover ? Theme.accent : Theme.ink-muted;
                 }
 
                 Text {
@@ -313,7 +354,7 @@ export component Sidebar inherits Rectangle {
                     text: App.signed-in && App.account-name != "" ? App.account-name : "Ayarlar & Giriş";
                     font-size: 12.5px;
                     font-weight: 500;
-                    color: Theme.ink-primary;
+                    color: sta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
                     vertical-alignment: center;
                     overflow: elide;
                 }
