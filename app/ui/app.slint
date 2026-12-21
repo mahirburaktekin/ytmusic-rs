@@ -415,11 +415,11 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Transparent frameless window drag + Min/Max/Close overlay (tracks resizable sidebar)
+        // Top-right Min/Max/Close window buttons only (never blocks TopBar controls)
         if !App.focus-open: TitleBar {
-            x: App.sidebar-width + 5px;
+            x: root.width - 138px;
             y: 0px;
-            width: max(0px, root.width - App.sidebar-width - 5px);
+            width: 138px;
         }
 
         if App.focus-open: FocusOverlay {

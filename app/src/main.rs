@@ -5,9 +5,11 @@ use ytmusic_app::{init_log, mock, real, run_ui};
 
 fn main() {
     init_log();
-    // The software renderer uses ~50 MB instead of ~300 MB for the GL one
-    // (driver overhead) and idles just as quietly. YTM_GPU=1 opts back in.
-    if std::env::var_os("SLINT_BACKEND").is_none() && std::env::var_os("YTM_GPU").is_none() {
+    // Use GPU (femtovg / OpenGL) by default so the fullscreen music-reactive
+    // backdrop, Liquid Glass surfaces, and scrolling run at native refresh
+    // rate without CPU rasterization lag. Set YTM_CPU=1 (or SLINT_BACKEND)
+    // to opt into the ultra-low-RAM software renderer.
+    if std::env::var_os("SLINT_BACKEND").is_none() && std::env::var_os("YTM_CPU").is_some() {
         std::env::set_var("SLINT_BACKEND", "winit-software");
     }
     // The real backend is the default; YTM_BACKEND=mock runs fully offline with fake data.

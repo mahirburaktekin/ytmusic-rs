@@ -781,32 +781,6 @@ export component SkeletonPulse inherits Rectangle {
     opacity: self.visible ? (0.42 + 0.24 * (0.5 + 0.5 * sin(animation-tick() / 650ms * 360deg))) : 0.0;
 }
 
-/// macOS-style 3px hairline scroll indicator overlay for ScrollView / ListView.
-export component HairlineScrollIndicator inherits Rectangle {
-    in property <length> content-height;
-    in property <length> visible-height;
-    in property <length> content-y;
-    in property <bool> active: false;
-
-    width: 3px;
-    background: transparent;
-    visible: root.content-height > root.visible-height + 2px;
-
-    property <length> thumb-h: min(self.height, max(28px, self.height * (root.visible-height / max(1px, root.content-height))));
-    property <float> ratio: clamp(-root.content-y / max(1px, root.content-height - root.visible-height), 0.0, 1.0);
-
-    Rectangle {
-        x: 0;
-        y: root.ratio * max(0px, parent.height - root.thumb-h);
-        width: parent.width;
-        height: root.thumb-h;
-        border-radius: 1.5px;
-        background: Theme.ink-secondary;
-        opacity: root.active ? 0.45 : 0.14;
-        animate opacity { duration: 180ms; easing: ease-out; }
-    }
-}
-
 /// Crisp 52px track row: cover | title | artist | duration | +.
 /// Zero drop-shadow-blur for 144Hz ListView scrolling.
 export component TrackRowItem inherits Rectangle {

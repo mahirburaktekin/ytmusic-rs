@@ -179,6 +179,8 @@ export component SearchView inherits Rectangle {
             // everything
             if App.has-results && !root.filter-empty && App.search-filter == 0: sv1 := ScrollView {
                 content-width: self.visible-width;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                 VerticalLayout {
                     width: sv1.visible-width;
                     spacing: 24px;
@@ -303,6 +305,8 @@ export component SearchView inherits Rectangle {
                 spacing: 8px;
                 slist := ListView {
                     vertical-stretch: 1;
+                    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                     for r[i] in (App.search-filter == 2 ? App.search-videos : App.search-songs): TrackRowItem {
                         track: r;
                         src: App.search-filter == 2 ? Src.search-videos : Src.search-songs;
@@ -331,6 +335,8 @@ export component SearchView inherits Rectangle {
             // albums / artists / playlists: grid
             if App.has-results && !root.filter-empty && App.search-filter >= 3: sv2 := ScrollView {
                 content-width: self.visible-width;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                 VerticalLayout {
                     width: sv2.visible-width;
                     spacing: 16px;

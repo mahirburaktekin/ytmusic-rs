@@ -1,7 +1,7 @@
 // Collapsible right "Şu an çalıyor" panel: cover, title, artist, pill actions,
 // segmented tabs (Sıradakiler | Sözler | İlgili | Yorumlar), queue, lyrics & comments.
 import { ScrollView, ListView } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, IconButton, Cover, TrackRow, CommentItem, HairlineScrollIndicator, LyricsTranslateBar } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, IconButton, Cover, TrackRow, CommentItem, LyricsTranslateBar } from "theme.slint";
 
 component QueueItem inherits Rectangle {
     in property <TrackRow> track;
@@ -374,6 +374,22 @@ export component NowPlaying inherits Rectangle {
             : @linear-gradient(180deg, #ffffffcc 0%, #00000014 55%, #ffffff88 100%);
     }
 
+    // Top empty strip above the card lets users drag/maximize the window (buttons stay on top at right 138px)
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 48px;
+        moved => {
+            if self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+                App.win-drag();
+            }
+        }
+        double-clicked => {
+            App.win-maximize();
+        }
+    }
+
     // Fixed inner 296px layout so width animation clips cleanly at 144Hz without text reflow
     VerticalLayout {
         x: 0;
@@ -565,7 +581,7 @@ export component NowPlaying inherits Rectangle {
                 qlist := ListView {
                     x: 0;
                     y: 0;
-                    width: parent.width - 6px;
+                    width: parent.width;
                     height: parent.height;
                     vertical-scrollbar-policy: ScrollBarPolicy.always-off;
                     horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
@@ -573,14 +589,6 @@ export component NowPlaying inherits Rectangle {
                         track: r;
                         index: i;
                     }
-                }
-                HairlineScrollIndicator {
-                    x: parent.width - 4px;
-                    y: 4px;
-                    height: parent.height - 8px;
-                    content-height: qlist.content-height;
-                    visible-height: qlist.visible-height;
-                    content-y: qlist.content-y;
                 }
             }
             if App.np-tab == 0 && App.up-next.length == 0: Text {
@@ -672,7 +680,7 @@ export component NowPlaying inherits Rectangle {
                 clist := ScrollView {
                     x: 0;
                     y: 0;
-                    width: parent.width - 6px;
+                    width: parent.width;
                     height: parent.height;
                     content-width: self.visible-width;
                     vertical-scrollbar-policy: ScrollBarPolicy.always-off;
@@ -686,14 +694,6 @@ export component NowPlaying inherits Rectangle {
                             comment: c;
                         }
                     }
-                }
-                HairlineScrollIndicator {
-                    x: parent.width - 4px;
-                    y: 4px;
-                    height: parent.height - 8px;
-                    content-height: clist.content-height;
-                    visible-height: clist.visible-height;
-                    content-y: clist.content-y;
                 }
             }
             if App.np-tab == 3 && App.comments.length == 0: Text {

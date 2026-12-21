@@ -1,7 +1,7 @@
 // "Göz at" home: atmospheric featured banner, mood chips, popular artists,
 // recent tracks, and editorial home feed shelves.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, Shelf, PillButton, HairlineScrollIndicator } from "theme.slint";
+import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, Shelf, PillButton } from "theme.slint";
 
 export component FeaturedBanner inherits Rectangle {
     in property <Banner> banner;
@@ -450,6 +450,7 @@ export component HomeView inherits Rectangle {
         height: root.height;
         content-width: self.visible-width;
         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
         VerticalLayout {
             width: sv.visible-width;
             spacing: 32px;
@@ -546,15 +547,6 @@ export component HomeView inherits Rectangle {
                 }
             }
         }
-    }
-
-    HairlineScrollIndicator {
-        x: parent.width - 4px;
-        y: 4px;
-        height: parent.height - 8px;
-        content-height: sv.content-height;
-        visible-height: sv.visible-height;
-        content-y: sv.content-y;
     }
 
     property <length> sv-y: sv.content-y;

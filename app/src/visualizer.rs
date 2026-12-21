@@ -256,11 +256,18 @@ pub fn install(ui: &AppWindow) {
     VIZ.with(|v| *v.borrow_mut() = Some(viz));
 }
 
-/// Called from scrollable views on scroll movement so GPU texture uploads
-/// briefly yield to scroll frames (90 ms) while phases keep advancing smoothly.
+/// Called from scrollable views on scroll movement. Under the CPU software
+/// renderer, briefly yield texture uploads to scroll frames; under GPU
+/// (`femtovg`) rendering, texture uploads are sub-millisecond so keep flowing.
 pub fn notify_scroll() {
+    let software = std::env::var("SLINT_BACKEND")
+        .map(|v| v.contains("software"))
+        .unwrap_or(false);
+    if !software {
+        return;
+    }
     with(|v| {
-        v.pause_until = Some(Instant::now() + Duration::from_millis(90));
+        v.pause_until = Some(Instant::now() + Duration::from_millis(120));
     });
 }
 

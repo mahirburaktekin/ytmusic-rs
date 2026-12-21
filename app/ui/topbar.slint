@@ -39,134 +39,152 @@ component Tab inherits Rectangle {
     }
 }
 
-export component TopBar inherits HorizontalLayout {
+export component TopBar inherits Rectangle {
     in property <image> avatar;
     in property <bool> has-avatar;
-    spacing: 12px;
     height: 40px;
+    background: transparent;
 
-    // Breadcrumb (on Home, avoid duplicating the active center tab name)
-    HorizontalLayout {
-        horizontal-stretch: 1;
-        min-width: 0;
-        spacing: 8px;
-        alignment: start;
-        if !(App.nav == 0 && App.view == 0) && App.crumb-parent != "": Text {
-            text: App.crumb-parent;
-            font-size: 13px;
-            color: pta.has-hover ? Theme.ink-primary : Theme.ink-muted;
-            animate color { duration: 100ms; easing: ease-out; }
-            vertical-alignment: center;
-            pta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    App.back();
-                }
+    // Background drag/maximize area sits BEHIND tabs and action buttons so clicks never get swallowed.
+    TouchArea {
+        moved => {
+            if self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+                App.win-drag();
             }
         }
-        if !(App.nav == 0 && App.view == 0) && App.crumb-parent != "": Icon {
-            y: (parent.height - 14px) / 2;
-            commands: Icons.chevron;
-            width: 14px;
-            height: 14px;
-            tint: Theme.ink-muted;
-        }
-        Text {
-            text: (App.nav == 0 && App.view == 0)
-                ? (App.crumb-parent != "" ? App.crumb-parent : "Göz at")
-                : App.crumb-current;
-            font-size: 13.5px;
-            font-weight: 600;
-            color: Theme.ink-primary;
-            vertical-alignment: center;
-            overflow: elide;
+        double-clicked => {
+            App.win-maximize();
         }
     }
 
-    // Center feed tabs
     HorizontalLayout {
-        spacing: 6px;
-        alignment: center;
+        width: parent.width;
+        height: parent.height;
+        spacing: 12px;
 
-        for t[i] in ["Yeni çıkanlar", "Akış", "Karışık çal"]: Tab {
-            y: (parent.height - 36px) / 2;
-            text: t;
-            active: App.nav == 0 && App.tab == i && App.view != 1;
-            clicked => {
-                App.select-tab(i);
-            }
-        }
-    }
-
-    // Right actions: settings, bell, avatar (symmetrically aligned with TitleBar -/□/×)
-    HorizontalLayout {
-        horizontal-stretch: 1;
-        min-width: 0;
-        spacing: 6px;
-        alignment: end;
-        padding-right: App.right-panel-open ? 0px : 142px;
-
-        IconButton {
-            y: (parent.height - 36px) / 2;
-            icon: Icons.settings;
-            clicked => {
-                App.top-action(0);
-            }
-        }
-
-        IconButton {
-            y: (parent.height - 36px) / 2;
-            icon: Icons.bell;
-            clicked => {
-                App.top-action(1);
-            }
-            Rectangle {
-                x: parent.width - 10px - 6px;
-                y: 9px;
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.bell-dot;
-            }
-        }
-
-        Rectangle {
-            width: 36px;
-            height: parent.height;
-            Rectangle {
-                x: (parent.width - 28px) / 2;
-                y: (parent.height - 28px) / 2;
-                width: 28px;
-                height: 28px;
-                border-radius: 14px;
-                clip: true;
-                background: @linear-gradient(135deg, #2C2C30 0%, #141416 100%);
-                border-width: 1px;
-                border-color: Theme.border-hover;
-                if root.has-avatar: Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: root.avatar;
-                    image-fit: ImageFit.cover;
-                }
-                TouchArea {
+        // Breadcrumb (on Home, avoid duplicating the active center tab name)
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 0;
+            spacing: 8px;
+            alignment: start;
+            if !(App.nav == 0 && App.view == 0) && App.crumb-parent != "": Text {
+                text: App.crumb-parent;
+                font-size: 13px;
+                color: pta.has-hover ? Theme.ink-primary : Theme.ink-muted;
+                animate color { duration: 100ms; easing: ease-out; }
+                vertical-alignment: center;
+                pta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
-                        App.top-action(2);
+                        App.back();
                     }
                 }
             }
+            if !(App.nav == 0 && App.view == 0) && App.crumb-parent != "": Icon {
+                y: (parent.height - 14px) / 2;
+                commands: Icons.chevron;
+                width: 14px;
+                height: 14px;
+                tint: Theme.ink-muted;
+            }
+            Text {
+                text: (App.nav == 0 && App.view == 0)
+                    ? (App.crumb-parent != "" ? App.crumb-parent : "Göz at")
+                    : App.crumb-current;
+                font-size: 13.5px;
+                font-weight: 600;
+                color: Theme.ink-primary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
 
-        if !App.right-panel-open: Rectangle {
-            width: 9px;
-            height: parent.height;
+        // Center feed tabs
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: center;
+
+            for t[i] in ["Yeni çıkanlar", "Akış", "Karışık çal"]: Tab {
+                y: (parent.height - 36px) / 2;
+                text: t;
+                active: App.nav == 0 && App.tab == i && App.view != 1;
+                clicked => {
+                    App.select-tab(i);
+                }
+            }
+        }
+
+        // Right actions: settings, bell, avatar (symmetrically aligned with TitleBar -/□/×)
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 0;
+            spacing: 6px;
+            alignment: end;
+            padding-right: App.right-panel-open ? 0px : 112px;
+
+            IconButton {
+                y: (parent.height - 36px) / 2;
+                icon: Icons.settings;
+                clicked => {
+                    App.top-action(0);
+                }
+            }
+
+            IconButton {
+                y: (parent.height - 36px) / 2;
+                icon: Icons.bell;
+                clicked => {
+                    App.top-action(1);
+                }
+                Rectangle {
+                    x: parent.width - 10px - 6px;
+                    y: 9px;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.bell-dot;
+                }
+            }
+
             Rectangle {
-                x: 6px;
-                y: (parent.height - 16px) / 2;
-                width: 1px;
-                height: 16px;
-                background: Theme.border-hairline;
+                width: 36px;
+                height: parent.height;
+                Rectangle {
+                    x: (parent.width - 28px) / 2;
+                    y: (parent.height - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    clip: true;
+                    background: @linear-gradient(135deg, #2C2C30 0%, #141416 100%);
+                    border-width: 1px;
+                    border-color: Theme.border-hover;
+                    if root.has-avatar: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.avatar;
+                        image-fit: ImageFit.cover;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            App.top-action(2);
+                        }
+                    }
+                }
+            }
+
+            if !App.right-panel-open: Rectangle {
+                width: 9px;
+                height: parent.height;
+                Rectangle {
+                    x: 6px;
+                    y: (parent.height - 16px) / 2;
+                    width: 1px;
+                    height: 16px;
+                    background: Theme.border-hairline;
+                }
             }
         }
     }

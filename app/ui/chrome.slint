@@ -24,28 +24,12 @@ component WinButton inherits Rectangle {
 }
 
 export component TitleBar inherits Rectangle {
+    width: 138px;
     height: 48px;
     background: transparent;
 
-    // Start the OS move loop only once the mouse really moves while pressed:
-    // starting it on press swallows the second click of a double click.
-    drag := TouchArea {
-        moved => {
-            if self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
-                App.win-drag();
-            }
-        }
-        double-clicked => {
-            App.win-maximize();
-        }
-    }
-
     HorizontalLayout {
         spacing: 0px;
-
-        Rectangle {
-            horizontal-stretch: 1;
-        }
 
         WinButton {
             icon: "M6 12h12";
