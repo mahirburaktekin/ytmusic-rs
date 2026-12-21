@@ -218,8 +218,7 @@ impl Controller {
             MenuAction::GoAlbum(id) => self.go(Route::Album(id), true),
             MenuAction::QueuePlay(p) => {
                 if self.queue.jump(p).is_some() {
-                    self.consecutive_failures = 0;
-                    self.retried_stream.clear();
+                    self.recovery.reset();
                     self.play_current();
                 }
             }

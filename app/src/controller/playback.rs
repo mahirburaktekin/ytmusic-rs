@@ -20,6 +20,46 @@ use super::{
     S_SEARCH_VIDEOS, WAVE_BARS,
 };
 
+/// Playing only means the decoder opened the header. A later range can
+/// still fail. Reset on completion or explicit selection, never on Playing.
+#[derive(Default)]
+pub(super) struct Recovery {
+    retried: HashSet<String>,
+    failures: u32,
+}
+
+impl Recovery {
+    pub(super) fn reset(&mut self) {
+        self.retried.clear();
+        self.failures = 0;
+    }
+
+    fn try_refresh(&mut self, id: &str) -> bool {
+        !id.starts_with("file://") && self.retried.insert(id.to_owned())
+    }
+
+    fn may_skip(&mut self) -> bool {
+        self.failures = self.failures.saturating_add(1);
+        self.failures < MAX_CONSECUTIVE_FAILURES
+    }
+}
+
+#[test]
+fn rejected_streams_have_a_bounded_recovery_budget() {
+    let mut recovery = Recovery::default();
+    assert!(!recovery.try_refresh("file://local.mp3"));
+    for n in 1..=MAX_CONSECUTIVE_FAILURES {
+        let id = format!("song-{n}");
+        assert!(recovery.try_refresh(&id));
+        assert!(!recovery.try_refresh(&id));
+        assert_eq!(recovery.may_skip(), n < MAX_CONSECUTIVE_FAILURES);
+    }
+    assert!(!recovery.try_refresh("song-1"));
+    recovery.reset();
+    assert!(recovery.try_refresh("song-1"));
+    assert!(recovery.may_skip());
+}
+
 pub(super) fn stream_quality(s: &str) -> StreamQuality {
     match s {
         "low" => StreamQuality::Low,
@@ -139,8 +179,7 @@ impl Controller {
         self.queue.set(tracks, start);
         self.radio_inflight = false;
         self.advance_after_extend = false;
-        self.consecutive_failures = 0;
-        self.retried_stream.clear();
+        self.recovery.reset();
         self.preloaded.clear();
         self.with_app(|a| a.set_shuffle(self.queue.is_shuffled()));
         self.play_current();
@@ -153,8 +192,7 @@ impl Controller {
         self.queue.set(vec![t], 0);
         self.radio_inflight = !is_local;
         self.advance_after_extend = false;
-        self.consecutive_failures = 0;
-        self.retried_stream.clear();
+        self.recovery.reset();
         self.preloaded.clear();
         self.play_current();
         if !is_local {
@@ -231,6 +269,7 @@ impl Controller {
     }
 
     pub(super) fn play_current(&mut self) {
+        self.playback_requested = Some(std::time::Instant::now());
         self.flush_listen_stats();
         let Some(t) = self.queue.current().cloned() else {
             self.stop();
@@ -480,18 +519,32 @@ impl Controller {
         {
             // (A failed background prefetch is not final while a priority
             // request for the same track is still running.)
-            self.want_play = None;
-            self.with_app(|a| a.set_buffering(false));
-            self.consecutive_failures += 1;
-            if self.consecutive_failures < MAX_CONSECUTIVE_FAILURES {
-                self.toast("Şarkı çalınamadı, sonrakine geçiliyor");
-                self.next();
-            } else {
-                self.stop();
-                let err = friendly_error(message);
-                self.toast(&format!("Şarkı çalınamadı: {err}"));
+            self.fail_current(message);
+        }
+    }
+
+    fn fail_current(&mut self, message: &str) {
+        // Ignore any second error from the same load (download + decoder).
+        self.stop();
+        // A manual Play must load again, not resume a failed decoder.
+        self.restored_paused = true;
+        self.restored_seek = Some(self.position);
+        let failed = self.current_id().map(str::to_owned);
+        if self.recovery.may_skip() {
+            if let Some(next) = self.queue.next() {
+                if Some(next.video_id.as_str()) != failed.as_deref() {
+                    self.toast("Şarkı çalınamadı, sonrakine geçiliyor");
+                    self.play_current();
+                    return;
+                }
+            } else if self.autoplay && failed.as_ref().is_some_and(|id| !id.starts_with("file://")) {
+                self.toast(&friendly_error(message));
+                self.extend_radio(true);
+                return;
             }
         }
+        self.advance_after_extend = false;
+        self.toast(&format!("Şarkı çalınamadı: {}", friendly_error(message)));
     }
 
     fn extend_radio(&mut self, advance: bool) {
@@ -600,6 +653,7 @@ impl Controller {
     }
 
     pub(super) fn on_ended(&mut self) {
+        self.recovery.reset();
         if self.sleep_timer_end_of_track {
             self.sleep_timer.stop();
             self.sleep_timer_end_of_track = false;
@@ -623,6 +677,7 @@ impl Controller {
     }
 
     pub(super) fn next(&mut self) {
+        self.recovery.reset();
         if self.queue.next().is_some() {
             self.play_current();
         } else if self.autoplay
@@ -637,6 +692,7 @@ impl Controller {
         if self.position > Duration::from_secs(3) {
             self.seek_to(Duration::ZERO);
         } else if self.queue.previous().is_some() {
+            self.recovery.reset();
             self.play_current();
         }
     }
@@ -650,6 +706,8 @@ impl Controller {
         }
         if self.restored_paused {
             self.restored_paused = false;
+            self.recovery.reset();
+            self.playback_requested = Some(std::time::Instant::now());
             if let Some(id) = self.current_id().map(str::to_string) {
                 if id.starts_with("file://") {
                     self.load_local(&id);
@@ -955,6 +1013,13 @@ impl Controller {
         crate::config::clear_stream_cache();
         self.streams.clear();
         self.preloaded.clear();
+        self.pending.retain(|_, p| !matches!(p, Pending::Stream(_) | Pending::StreamNow(_)));
+        self.stream_inflight.clear();
+        self.stream_urgent.clear();
+        self.send(Request::ClearStreamCache, Pending::Silent);
+        if let Some(id) = self.want_play.clone() {
+            self.request_stream_now(&id);
+        }
         self.toast("Akış önbelleği temizlendi");
     }
 
@@ -1021,8 +1086,7 @@ impl Controller {
     pub(super) fn play_queue(&mut self, i: i32) {
         let start = self.queue.position().map_or(0, |p| p + 1);
         if self.queue.jump(start + i.max(0) as usize).is_some() {
-            self.consecutive_failures = 0;
-            self.retried_stream.clear();
+            self.recovery.reset();
             self.play_current();
         }
     }
@@ -1106,23 +1170,9 @@ impl Controller {
                 self.playing = s == PlaybackState::Playing;
                 crate::visualizer::set_playing(self.playing);
                 if s == PlaybackState::Playing {
-                    self.consecutive_failures = 0;
-                    if let Some(id) = self.current_id().map(str::to_string) {
-                        self.retried_stream.remove(&id);
-                    }
                     if let Some(seek_pos) = self.restored_seek.take() {
                         if !seek_pos.is_zero() {
                             self.player(PlayerCommand::Seek(seek_pos));
-                        }
-                    }
-                    if !self.counted_current_play {
-                        if let Some(t) = self.current.clone() {
-                            self.listen_stats.record_play(&t);
-                            self.counted_current_play = true;
-                            self.stats_dirty = true;
-                            if matches!(self.route, Route::Stats) {
-                                self.refresh_listen_stats_ui();
-                            }
                         }
                     }
                     self.last_stat_pos_secs = Some(self.position.as_secs());
@@ -1139,6 +1189,23 @@ impl Controller {
                 });
             }
             PlayerEvent::Position { position, duration } => {
+                // Ignore a ready decoder at 0 and large jumps from restoring a seek.
+                let delta = position.saturating_sub(self.position);
+                if self.playing && !delta.is_zero() && delta <= Duration::from_secs(1) {
+                    if let Some(start) = self.playback_requested.take() {
+                        log::info!("first playback progress after {} ms", start.elapsed().as_millis());
+                    }
+                    if !self.counted_current_play {
+                        if let Some(t) = &self.current {
+                            self.listen_stats.record_play(t);
+                            self.counted_current_play = true;
+                            self.stats_dirty = true;
+                            if matches!(self.route, Route::Stats) {
+                                self.refresh_listen_stats_ui();
+                            }
+                        }
+                    }
+                }
                 self.position = position;
                 if let Some(d) = duration {
                     if self.duration != Some(d) {
@@ -1189,7 +1256,15 @@ impl Controller {
                 log::warn!("player error: {e}");
                 // Auto-retry a stale cached stream URL once before failing over (remote tracks only).
                 if let Some(id) = self.current_id().map(str::to_string) {
-                    if !id.starts_with("file://") && self.retried_stream.insert(id.clone()) {
+                    self.streams.remove(&id);
+                    self.preloaded.remove(&id);
+                    // A late prefetch or priority reply must not win the refresh.
+                    self.pending.retain(|_, p| {
+                        !matches!(p, Pending::Stream(v) | Pending::StreamNow(v) if v == &id)
+                    });
+                    self.stream_inflight.remove(&id);
+                    self.stream_urgent.remove(&id);
+                    if self.recovery.try_refresh(&id) {
                         log::info!(
                             "retrying stream for {id} after playback error at {:?}",
                             self.position
@@ -1199,7 +1274,6 @@ impl Controller {
                         if !self.position.is_zero() {
                             self.restored_seek = Some(self.position);
                         }
-                        self.streams.remove(&id);
                         self.active_load_id += 1;
                         self.want_play = Some(id.clone());
                         self.playing = false;
@@ -1214,20 +1288,7 @@ impl Controller {
                         return;
                     }
                 }
-                self.playing = false;
-                self.with_app(|a| {
-                    a.set_playing(false);
-                    a.set_buffering(false);
-                });
-                self.consecutive_failures += 1;
-                if self.consecutive_failures < MAX_CONSECUTIVE_FAILURES {
-                    self.toast("Şarkı çalınamadı, sonrakine geçiliyor");
-                    self.next();
-                } else {
-                    self.stop();
-                    let err = friendly_error(&e);
-                    self.toast(&format!("Şarkı çalınamadı: {err}"));
-                }
+                self.fail_current(&e);
             }
         }
     }

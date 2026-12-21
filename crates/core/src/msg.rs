@@ -76,6 +76,8 @@ pub enum Request {
     DownloadStream { video_id: String },
     /// Select the preferred audio stream quality and clear cached stream urls.
     SetQuality(StreamQuality),
+    /// Forget stream URLs and restart resolver sessions on next use.
+    ClearStreamCache,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

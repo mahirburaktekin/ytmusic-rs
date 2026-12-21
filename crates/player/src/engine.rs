@@ -610,6 +610,11 @@ impl Engine {
             DownloadEvent::Progress(f) => self.emit(PlayerEvent::Buffered(f)),
             DownloadEvent::Done => self.maybe_waveform(),
             DownloadEvent::Error(e) => {
+                if e == "HTTP 403" {
+                    // The next load should establish a fresh connection, even
+                    // when the host is unchanged after a network switch.
+                    self.agent = None;
+                }
                 self.emit(PlayerEvent::Error(e));
                 if let Some(c) = &mut self.cur {
                     if c.format.is_none() {

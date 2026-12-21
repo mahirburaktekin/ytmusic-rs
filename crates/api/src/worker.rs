@@ -103,12 +103,12 @@ pub fn spawn_workers(
                             break;
                         }
                     }
-                    Request::SetQuality(q) => {
-                        api.set_quality(*q);
+                    Request::SetQuality(_) | Request::ClearStreamCache => {
+                        let body = api.handle(env.body);
                         if tx
                             .send(Envelope {
                                 id: env.id,
-                                body: Response::Done { created_id: None },
+                                body,
                             })
                             .is_err()
                         {
@@ -205,6 +205,11 @@ mod tests {
         .unwrap();
         let resp = rrx.recv().unwrap();
         assert_eq!(resp.id, 10);
+        assert_eq!(resp.body, Response::Done { created_id: None });
+
+        qtx.send(Envelope { id: 11, body: Request::ClearStreamCache }).unwrap();
+        let resp = rrx.recv().unwrap();
+        assert_eq!(resp.id, 11);
         assert_eq!(resp.body, Response::Done { created_id: None });
 
         drop(qtx);

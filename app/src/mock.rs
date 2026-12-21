@@ -934,7 +934,7 @@ impl Catalog {
                 Response::Done { created_id: None }
             }
             Request::SavePlaylist { .. } => Response::Done { created_id: None },
-            Request::SetQuality(_) => Response::Done { created_id: None },
+            Request::SetQuality(_) | Request::ClearStreamCache => Response::Done { created_id: None },
             Request::Stream { video_id }
             | Request::StreamNow { video_id }
             | Request::StreamRefresh { video_id }

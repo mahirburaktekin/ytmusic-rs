@@ -1,8 +1,7 @@
 //! Chunked HTTP Range downloader that fills a [`SharedBuffer`].
 //!
-//! googlevideo throttles or rejects large single requests, so the file is
-//! fetched in `Range` requests: an initial 64 KiB chunk for fast playback
-//! start, followed by 2 MiB chunks to minimize request count. Between reads
+//! Fetch a short song in one streaming Range request when its size is known.
+//! Larger files start with 512 KiB, followed by 2 MiB chunks. Between reads
 //! the downloader checks whether a reader is blocked on a byte this request
 //! will not deliver (e.g. symphonia seeking to a `moov` atom at the end); if
 //! so it drops the request and fetches that region first.
@@ -20,6 +19,7 @@ use crate::buffer::{SharedBuffer, MAX_BUFFER_LEN};
 pub const INITIAL_CHUNK: u64 = 512 * 1024;
 /// Bytes per subsequent Range request.
 pub const CHUNK: u64 = 2 * 1024 * 1024;
+const SINGLE_RANGE_LIMIT: u64 = 6 * 1024 * 1024;
 /// Bytes per socket read (and granularity of reader wake-ups / abort checks).
 const PIECE: usize = 8 * 1024;
 const MAX_RETRIES: u32 = 2;
@@ -86,7 +86,11 @@ fn run(
         if buf.is_cancelled() {
             return;
         }
-        let max_chunk = if first && !buf.contains(0) { INITIAL_CHUNK } else { CHUNK };
+        let max_chunk = if first && !buf.contains(0) {
+            buf.content_len().filter(|&len| len <= SINGLE_RANGE_LIMIT).unwrap_or(INITIAL_CHUNK)
+        } else {
+            CHUNK
+        };
         let (start, end) = match buf.content_len() {
             None => (0, INITIAL_CHUNK),
             Some(_) => match buf.next_request(max_chunk) {
@@ -124,6 +128,7 @@ fn run(
                 buf.wait_cancel(Duration::from_millis(300 << failures));
             }
             Err(FetchErr::Fatal(msg)) => {
+                log::warn!("stream range {start}..{end} rejected: {msg}");
                 fail(buf, on_event, msg);
                 return;
             }
@@ -212,10 +217,10 @@ fn fetch(
         if buf.is_cancelled() {
             return Err(FetchErr::Aborted);
         }
-        // A reader is blocked on a byte this request will not deliver.
+        // A seek to a distant byte should not wait behind a long sequential read.
         if partial {
             if let Some(w) = buf.wanted() {
-                if w < offset || w >= req_end {
+                if w < offset || w >= req_end || w.saturating_sub(offset) > INITIAL_CHUNK {
                     return Err(FetchErr::Aborted);
                 }
             }
@@ -324,6 +329,16 @@ pub(crate) mod tests {
             }
         });
         (format!("http://{addr}/audio"), log)
+    }
+
+    #[test]
+    fn known_short_song_streams_in_one_request() {
+        let len = 3_046_896;
+        let (url, log) = serve(vec![1; len], None);
+        let buf = SharedBuffer::new(Some(len as u64));
+        spawn(make_agent("test", false), url, None, buf.clone(), |_| {}).join().unwrap();
+        assert!(buf.is_complete());
+        assert_eq!(*log.lock().unwrap(), ["0-3046895"]);
     }
 
     #[test]

@@ -90,6 +90,22 @@ YTM_BACKEND=mock cargo run --release
 SLINT_BACKEND=winit-software cargo run --release
 ```
 
+### Ses akışını sınama
+
+Oynatıcı, boyutu bilinen 6 MiB ve altındaki parçaları tek HTTP isteğiyle almaya başlar.
+İlk ses verileri gelir gelmez çözümleme başlar. İleri sarma veya kesinti yeni istek gerektirebilir.
+Bir bağlantı reddedilirse uygulama aynı parça için bir kez yeni adres ister.
+Üç parça art arda başarısız olursa otomatik geçiş durur.
+
+İki örnek parçayı oturum açmadan ve hoparlöre ses vermeden baştan sona sınamak için şu komutu çalıştırın.
+
+```sh
+cargo test --release -p ytmusic-rs --test live_playback -- --ignored --nocapture
+```
+
+Test internet kullanır. Çıktıda adresin alınma süresi, ilk pozisyon ilerlemesi ve hızlandırılmış
+çözümlemenin bitişi yer alır. Ses kartı ve arayüz gecikmesi bu ölçüme dahil değildir.
+
 ### Google Hesabıyla Giriş
 
 Ayarlar penceresinden veya Kitaplık ekranındaki **Google ile giriş yap** düğmesinden oturum açabilirsiniz:

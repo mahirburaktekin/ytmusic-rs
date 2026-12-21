@@ -266,7 +266,14 @@ for line in sys.stdin:
         continue
     try:
         info = ydl.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)
-        out = ydl.sanitize_info(info)
+        # Only the selected audio format crosses the pipe. The complete
+        # metadata includes every video format, thumbnails and subtitles.
+        keys = ('url','ext','acodec','abr','tbr','filesize','http_headers')
+        out = {key: info.get(key) for key in keys}
+        if info.get('requested_formats'):
+            out['requested_formats'] = [{key: f.get(key) for key in keys}
+                                        for f in info['requested_formats']]
+        out = ydl.sanitize_info(out)
         sys.stdout.write(json.dumps({'ok': out}, separators=(',', ':')) + '\n')
     except Exception as e:
         sys.stdout.write(json.dumps({'err': str(e)}) + '\n')
@@ -648,7 +655,8 @@ impl StreamResolver {
         }
     }
 
-    /// Cache, then `direct` (fast InnerTube `/player`), then yt-dlp as the fallback.
+    /// Prefer the ready worker for a click while the direct path is unproven.
+    /// Background requests still discover whether the faster direct path works.
     pub(crate) fn resolve(
         &self,
         video_id: &str,
@@ -658,6 +666,33 @@ impl StreamResolver {
         validate_video_id(video_id)?;
         if let Some(s) = self.cached(video_id) {
             return Ok(s);
+        }
+        self.resolve_uncached(video_id, direct, lane, false)
+    }
+
+    fn resolve_uncached(
+        &self,
+        video_id: &str,
+        direct: Option<DirectResolve<'_>>,
+        lane: Lane,
+        verify_fallback: bool,
+    ) -> Result<StreamInfo, ApiError> {
+        let warm_first = !verify_fallback
+            && lane == Lane::Urgent
+            && !crate::player::direct_verified()
+            && self.configured.is_none()
+            && self.warm[URGENT_SLOT]
+                .try_lock()
+                .is_ok_and(|slot| matches!(*slot, WarmState::Ready(_)));
+        if warm_first {
+            match self.try_warm_yt_dlp(video_id, lane) {
+                Some(Ok(info)) => {
+                    self.store(video_id, &info);
+                    return Ok(info);
+                }
+                Some(Err(e)) => log::warn!("warm resolve failed for {video_id}: {e}"),
+                None => {}
+            }
         }
         if let Some(direct) = direct {
             match direct(video_id) {
@@ -670,22 +705,26 @@ impl StreamResolver {
                 }
             }
         }
-        if self.configured.is_none() {
+        let info = self.resolve_fallback(video_id, lane, warm_first)?;
+        if verify_fallback {
+            crate::player::verify_refresh(&info)?;
+        }
+        self.store(video_id, &info);
+        Ok(info)
+    }
+
+    fn resolve_fallback(&self, video_id: &str, lane: Lane, warm_tried: bool) -> Result<StreamInfo, ApiError> {
+        if !warm_tried && self.configured.is_none() {
             if let Some(res) = self.try_warm_yt_dlp(video_id, lane) {
                 match res {
-                    Ok(info) => {
-                        self.store(video_id, &info);
-                        return Ok(info);
-                    }
+                    Ok(info) => return Ok(info),
                     Err(e) => {
                         log::warn!("warm python yt_dlp failed for {video_id}: {e}");
                     }
                 }
             }
         }
-        let info = self.run_yt_dlp(video_id, format_for_quality(crate::player::current_quality()), &[], false)?;
-        self.store(video_id, &info);
-        Ok(info)
+        self.run_yt_dlp(video_id, format_for_quality(crate::player::current_quality()), &[], false)
     }
 
     /// Download path: best format, never served from or stored in the
@@ -825,8 +864,12 @@ impl StreamResolver {
         video_id: &str,
         direct: Option<DirectResolve<'_>>,
     ) -> Result<StreamInfo, ApiError> {
+        validate_video_id(video_id)?;
         self.invalidate(video_id);
-        self.resolve(video_id, direct, Lane::Urgent)
+        // A worker may have been created while offline or on a previous network.
+        // Drop idle sessions before the single retry. Don't block on prefetches.
+        self.reap_idle_with([Duration::ZERO; WARM_POOL_SIZE]);
+        self.resolve_uncached(video_id, direct, Lane::Urgent, true)
     }
 
     /// Evict any cached url for `video_id` and resolve a fresh, verified one

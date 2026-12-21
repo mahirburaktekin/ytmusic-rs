@@ -171,16 +171,29 @@ fn post_player(body: &Value, c: &PlayerClient) -> Result<Value, ApiError> {
 }
 
 /// Probe a 1-byte range using the resolving client's User-Agent.
-fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<(), String> {
-    let resp = probe_agent()
+fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<(), ApiError> {
+    use std::io::Read;
+    let mut resp = probe_agent()
         .get(url)
         .header("User-Agent", user_agent)
         .header("Range", range)
-        .call()
-        .map_err(|e| e.to_string())?;
+        .call()?;
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status}"));
+        return Err(ApiError::Status(status));
+    }
+    resp.body_mut().as_reader().read_exact(&mut [0u8; 1])
+        .map_err(|e| ApiError::Http(e.to_string()))?;
+    Ok(())
+}
+
+/// Only on recovery. A valid first packet doesn't guarantee the rest of the song
+/// is readable, and a working tail doesn't guarantee that byte zero is served.
+pub(crate) fn verify_refresh(info: &StreamInfo) -> Result<(), ApiError> {
+    let ua = info.user_agent.as_deref().unwrap_or("Mozilla/5.0");
+    probe_range(&info.url, ua, "bytes=0-0")?;
+    if info.content_length.is_some_and(|len| len > 1) {
+        probe_range(&info.url, ua, &single_probe_range(info.content_length))?;
     }
     Ok(())
 }
@@ -405,6 +418,17 @@ impl DirectGate {
 
 static GATE: DirectGate = DirectGate::new();
 
+pub(crate) fn reset_direct_state() {
+    GATE.verified_ok.store(false, Ordering::Relaxed);
+    GATE.blocked_until.store(0, Ordering::Relaxed);
+    GATE.bg_retry_at.store(0, Ordering::Relaxed);
+    GATE.save();
+}
+
+pub(crate) fn direct_verified() -> bool {
+    GATE.verified_ok.load(Ordering::Relaxed)
+}
+
 /// Remember the direct-path verdict in `dir` between runs.
 pub(crate) fn load_direct_state(dir: &Path) {
     GATE.load(dir.join("direct-stream-state.json"), unix_now());
@@ -590,6 +614,35 @@ mod tests {
 
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../tests/fixtures/player_android_vr.json")).unwrap()
+    }
+
+    #[test]
+    fn refresh_rejects_a_readable_header_with_a_forbidden_tail() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/test", server.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            for (range, status) in [("0-0", "206 Partial Content"), ("99-99", "403 Forbidden")] {
+                let (mut socket, _) = server.accept().unwrap();
+                let headers: Vec<_> = BufReader::new(&socket)
+                    .lines()
+                    .map(|l| l.unwrap().to_lowercase())
+                    .take_while(|l| !l.is_empty())
+                    .collect();
+                assert!(headers.contains(&format!("range: bytes={range}")));
+                assert!(headers.contains(&"user-agent: test-player".to_string()));
+                write!(socket, "HTTP/1.1 {status}\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx").unwrap();
+            }
+        });
+        let info = StreamInfo {
+            url,
+            content_length: Some(100),
+            user_agent: Some("test-player".into()),
+            ..Default::default()
+        };
+        assert!(matches!(verify_refresh(&info), Err(ApiError::Status(403))));
+        worker.join().unwrap();
     }
 
     #[test]

@@ -386,13 +386,18 @@ mod tests {
     }
 
     fn decoded_md5(path: &Path) -> String {
+        // Compare all decoded AAC frames, including encoder padding. Some
+        // ffmpeg versions trim the final frame only for non-fragmented MP4.
         let out = std::process::Command::new("ffmpeg")
-            .args(["-loglevel", "error", "-i"])
+            .args(["-loglevel", "error", "-flags2", "+skip_manual", "-i"])
             .arg(path)
             .args(["-map", "0:a", "-f", "md5", "-"])
             .output()
             .unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+        assert!(out.status.success(), "ffmpeg: {}", String::from_utf8_lossy(&out.stderr));
+        let digest = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert!(digest.starts_with("MD5="), "missing audio digest");
+        digest
     }
 
     /// Full pipeline against a real DASH-style file made by ffmpeg: chunked

@@ -3,7 +3,7 @@
 //! One audio thread runs the command loop ([`engine`]); per track there is a
 //! decoder thread (symphonia -> bounded PCM queue) and, for http(s) urls, a
 //! downloader thread that fills a sparse in-memory buffer with Range requests
-//! (256 KiB initial chunk, 2 MiB subsequent chunks). Output goes through
+//! (one range for small known files, chunked otherwise). Output goes through
 //! rodio's mixer (cpal). No async runtime.
 //!
 //! ```no_run

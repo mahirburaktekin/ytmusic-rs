@@ -803,6 +803,11 @@ impl YtMusic {
                 self.set_quality(q);
                 R::Done { created_id: None }
             }
+            Q::ClearStreamCache => {
+                self.streams.clear_cache();
+                crate::player::reset_direct_state();
+                R::Done { created_id: None }
+            }
         })
     }
 }
