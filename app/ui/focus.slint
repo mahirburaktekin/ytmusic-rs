@@ -252,35 +252,6 @@ export component FocusOverlay inherits Rectangle {
             }
         }
 
-        // 20-Band GPU Live Audio Spectrum Visualizer
-        if App.spectrum-enabled && App.spectrum.length > 0: Rectangle {
-            height: 44px;
-            background: transparent;
-
-            HorizontalLayout {
-                x: (parent.width - self.width) / 2;
-                y: 0;
-                width: min(parent.width, 460px);
-                height: parent.height;
-                spacing: 6px;
-
-                for val in App.spectrum: Rectangle {
-                    horizontal-stretch: 1;
-                    height: parent.height;
-                    background: transparent;
-
-                    Rectangle {
-                        x: 0;
-                        y: parent.height - self.height;
-                        width: parent.width;
-                        height: max(4px, parent.height * clamp(val, 0.0, 1.0));
-                        border-radius: min(4px, parent.width / 2);
-                        background: @linear-gradient(180deg, Theme.accent.brighter(20%) 0%, Theme.accent.with-alpha(0.55) 100%);
-                    }
-                }
-            }
-        }
-
         // Minimalist bottom transport bar
         HorizontalLayout {
             height: 48px;

@@ -86,17 +86,23 @@ export component DetailView inherits Rectangle {
         }
 
         // Centered 2-column stage: large cover + controls on left, synced lyrics preview on right
-        HorizontalLayout {
+        Rectangle {
             vertical-stretch: 1;
-            spacing: 40px;
-            alignment: center;
+            background: transparent;
 
-            // Left: Large album cover + metadata + action pills
-            VerticalLayout {
-                width: min(320px, max(220px, root.width * 0.44));
-                horizontal-stretch: 0;
-                alignment: center;
-                spacing: 16px;
+            HorizontalLayout {
+                x: (parent.width - self.width) / 2;
+                y: 0;
+                width: root.width >= 640px ? min(parent.width, 860px) : min(320px, max(220px, parent.width));
+                height: parent.height;
+                spacing: 48px;
+
+                // Left: Large album cover + metadata + action pills
+                VerticalLayout {
+                    width: root.width >= 640px ? min(320px, max(220px, root.width * 0.36)) : parent.width;
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    spacing: 16px;
 
                 Rectangle {
                     height: self.width;
@@ -291,7 +297,7 @@ export component DetailView inherits Rectangle {
             // Right: Live synced lyrics preview (when wide enough)
             if root.width >= 640px: VerticalLayout {
                 horizontal-stretch: 1;
-                max-width: 420px;
+                min-width: 240px;
                 spacing: 12px;
                 padding-top: 12px;
                 padding-bottom: 12px;
@@ -309,7 +315,7 @@ export component DetailView inherits Rectangle {
                     content-width: self.visible-width;
                     vertical-scrollbar-policy: ScrollBarPolicy.always-off;
                     horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                    animate content-y { duration: 420ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    animate content-y { duration: 640ms; easing: cubic-bezier(0.25, 0.0, 0.15, 1.0); }
 
                     VerticalLayout {
                         width: lyr.visible-width;
@@ -338,11 +344,11 @@ export component DetailView inherits Rectangle {
                                 }
                             }
                             width: 100%;
-                            height: lt.preferred-height + 10px;
+                            height: lt.preferred-height + 12px;
                             border-radius: 10px;
                             clip: true;
                             background: row.is-active ? Theme.accent.with-alpha(Theme.night ? 0.08 : 0.06) : (App.lyrics-synced && lta.has-hover ? #FFFFFF10 : transparent);
-                            animate background { duration: 160ms; easing: ease-out; }
+                            animate background { duration: 420ms; easing: ease-in-out; }
 
                             // Smooth real-time karaoke progress sweep fill
                             if row.is-active && App.lyrics-synced: Rectangle {
@@ -366,15 +372,14 @@ export component DetailView inherits Rectangle {
                             }
 
                             lt := Text {
-                                x: 6px;
-                                y: 4px;
-                                width: parent.width - 12px;
+                                x: 8px;
+                                y: 6px;
+                                width: parent.width - 16px;
                                 text: l;
-                                font-size: self.is-active ? 22px : 19px;
-                                property <bool> is-active: row.is-active;
-                                font-weight: row.is-active ? 700 : 600;
+                                font-size: 20px;
+                                font-weight: 600;
                                 color: row.is-active ? Theme.ink-primary : Theme.ink-primary.with-alpha(0.36);
-                                animate color { duration: 240ms; easing: ease-out; }
+                                animate color { duration: 420ms; easing: ease-in-out; }
                                 wrap: word-wrap;
                             }
 
@@ -400,6 +405,7 @@ export component DetailView inherits Rectangle {
                         wrap: word-wrap;
                     }
                 }
+            }
             }
         }
     }
