@@ -1269,6 +1269,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_set_ab_b(|| dispatch(|c| c.set_ab_b()));
     a.on_clear_ab_loop(|| dispatch(|c| c.clear_ab_loop()));
     a.on_adjust_lyric_offset(|d| dispatch(move |c| c.adjust_lyric_offset(d)));
+    a.on_set_lyric_offset(|s| dispatch(move |c| c.set_lyric_offset(s.into())));
     a.on_toggle_mini_mode(|| dispatch(|c| c.toggle_mini_mode()));
     a.on_toggle_always_on_top(|| dispatch(|c| c.toggle_always_on_top()));
     a.on_set_page_filter(|q| dispatch(move |c| c.set_page_filter(q.into())));

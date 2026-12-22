@@ -1784,18 +1784,28 @@ impl Controller {
         self.sync_ab_ui();
     }
 
-    pub(super) fn adjust_lyric_offset(&mut self, delta_ms: i32) {
-        self.lyric_offset_ms = (self.lyric_offset_ms + delta_ms as i64).clamp(-15_000, 15_000);
-        let secs = self.lyric_offset_ms as f64 / 1000.0;
-        let label = if self.lyric_offset_ms > 0 {
-            format!("+{secs:.2}s")
-        } else {
-            format!("{secs:.2}s")
-        };
+    fn apply_lyric_offset(&mut self, offset_ms: i64) {
+        self.lyric_offset_ms = offset_ms.clamp(-60_000, 60_000);
+        let label = format_lyric_offset(self.lyric_offset_ms);
         self.last_line = -2;
         self.last_lyric_progress = -1.0;
         self.with_app(|a| a.set_lyric_offset_text(label.into()));
         self.update_position_ui();
+    }
+
+    pub(super) fn adjust_lyric_offset(&mut self, delta_ms: i32) {
+        self.apply_lyric_offset(self.lyric_offset_ms + delta_ms as i64);
+    }
+
+    pub(super) fn set_lyric_offset(&mut self, raw: String) {
+        match parse_lyric_offset_ms(&raw) {
+            Some(ms) => self.apply_lyric_offset(ms),
+            None => {
+                if !raw.trim().is_empty() {
+                    self.toast("Geçersiz değer (ör. -1.5 veya 350ms)");
+                }
+            }
+        }
     }
 
     pub(super) fn toggle_mini_mode(&mut self) {
@@ -1810,5 +1820,73 @@ impl Controller {
             let next = !ui.global::<App>().get_always_on_top();
             crate::window::set_always_on_top(&ui, next);
         }
+    }
+}
+
+fn format_lyric_offset(offset_ms: i64) -> String {
+    if offset_ms == 0 {
+        return "0.00s".to_owned();
+    }
+    let secs = offset_ms as f64 / 1000.0;
+    if offset_ms > 0 {
+        format!("+{secs:.2}s")
+    } else {
+        format!("{secs:.2}s")
+    }
+}
+
+/// Parse a user-entered lyric timing offset string into milliseconds (clamped to ±60 s).
+///
+/// Accepts seconds with `.` or `,` (e.g. `"-1.5"`, `"-1,25"`, `"+0.8s"`, `"2sn"`, `"0"`)
+/// as well as explicit milliseconds (e.g. `"-350ms"`, `"+200 ms"`).
+pub(super) fn parse_lyric_offset_ms(raw: &str) -> Option<i64> {
+    let trimmed = raw.trim().replace(',', ".");
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let (num_str, is_ms) = if let Some(s) = lower.strip_suffix("ms") {
+        (s.trim(), true)
+    } else if let Some(s) = lower.strip_suffix("sn") {
+        (s.trim(), false)
+    } else if let Some(s) = lower.strip_suffix('s') {
+        (s.trim(), false)
+    } else {
+        (lower.as_str(), false)
+    };
+    let val: f64 = num_str.parse().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    let ms = if is_ms { val } else { val * 1000.0 };
+    Some((ms.round() as i64).clamp(-60_000, 60_000))
+}
+
+#[cfg(test)]
+mod lyric_offset_tests {
+    use super::{format_lyric_offset, parse_lyric_offset_ms};
+
+    #[test]
+    fn parses_seconds_commas_suffixes_and_milliseconds() {
+        assert_eq!(parse_lyric_offset_ms("0"), Some(0));
+        assert_eq!(parse_lyric_offset_ms("-0.0"), Some(0));
+        assert_eq!(parse_lyric_offset_ms("-1.5"), Some(-1500));
+        assert_eq!(parse_lyric_offset_ms("-1,25"), Some(-1250));
+        assert_eq!(parse_lyric_offset_ms("+0.8s"), Some(800));
+        assert_eq!(parse_lyric_offset_ms("2 sn"), Some(2000));
+        assert_eq!(parse_lyric_offset_ms("-350ms"), Some(-350));
+        assert_eq!(parse_lyric_offset_ms("+200 ms"), Some(200));
+        assert_eq!(parse_lyric_offset_ms("120"), Some(60_000));
+        assert_eq!(parse_lyric_offset_ms("-999"), Some(-60_000));
+        assert_eq!(parse_lyric_offset_ms(""), None);
+        assert_eq!(parse_lyric_offset_ms("abc"), None);
+        assert_eq!(parse_lyric_offset_ms("NaN"), None);
+    }
+
+    #[test]
+    fn formats_offset_cleanly() {
+        assert_eq!(format_lyric_offset(0), "0.00s");
+        assert_eq!(format_lyric_offset(250), "+0.25s");
+        assert_eq!(format_lyric_offset(-1500), "-1.50s");
     }
 }

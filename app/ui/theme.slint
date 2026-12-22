@@ -545,6 +545,7 @@ export global App {
     callback set-ab-b();
     callback clear-ab-loop();
     callback adjust-lyric-offset(int);
+    callback set-lyric-offset(string);
     callback toggle-mini-mode();
     callback toggle-always-on-top();
     callback set-page-filter(string);
@@ -617,6 +618,7 @@ export global Icons {
     out property <string> chart: "M4 20h16 M7 16v-5 M12 16V6 M17 16v-8";
     out property <string> mini-player: "M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2z M12 13h7v5h-7z";
     out property <string> pin: "M12 17v5 M9 4h6l-1 6 3 3v2H7v-2l3-3z";
+    out property <string> check: "M5 13l4 4L19 7";
 }
 
 /// Transparent icon button with crisp 100ms hover tint.
@@ -779,94 +781,274 @@ export component PillButton inherits Rectangle {
     }
 }
 
-/// Lyrics header: "Çeviri" on/off pill, synced lyric offset pills (-0.25s / offset / +0.25s), and translation status.
-export component LyricsTranslateBar inherits HorizontalLayout {
-    spacing: 6px;
-    alignment: start;
-    height: 26px;
-    pill := Rectangle {
-        width: label.preferred-width + 20px;
-        border-radius: 13px;
-        background: App.lyrics-translate ? Theme.accent : (ta.has-hover ? Theme.hover : transparent);
-        border-width: 1px;
-        border-color: App.lyrics-translate ? Theme.accent : (ta.has-hover ? Theme.border-hover : Theme.border-hairline);
-        animate background { duration: 140ms; easing: ease-out; }
-        label := Text {
-            text: Tr.translate;
-            font-size: 11.5px;
-            font-weight: 600;
-            color: App.lyrics-translate ? Theme.accent-ink : Theme.ink-secondary;
-        }
-        ta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { App.toggle-lyrics-translate(); }
-        }
+/// Custom Apple Liquid Glass single-line text input (replaces OS-native Fluent LineEdit).
+export component GlassInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder-text;
+    in property <InputType> input-type: InputType.text;
+    in property <bool> enabled: true;
+    in property <length> font-size: 12.5px;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    out property <bool> has-focus: ti.has-focus;
+    callback edited(string);
+    callback accepted();
+    public function focus-input() {
+        ti.focus();
+    }
+    public function clear-input-focus() {
+        ti.clear-focus();
     }
 
-    if App.lyrics-synced: HorizontalLayout {
-        spacing: 3px;
-        alignment: start;
+    height: 34px;
+    border-radius: 10px;
+    background: !root.enabled
+        ? (Theme.night ? #FFFFFF08 : #00000008)
+        : (Theme.night ? #FFFFFF0E : #FFFFFFB8);
+    border-width: 1px;
+    border-color: ti.has-focus
+        ? Theme.accent
+        : (Theme.night ? #FFFFFF1A : Theme.border-hairline);
+    opacity: root.enabled ? 1.0 : 0.6;
+    clip: true;
+    animate border-color { duration: 120ms; easing: ease-out; }
 
-        Rectangle {
-            width: minus-lbl.preferred-width + 12px;
-            border-radius: 12px;
-            background: minus-ta.has-hover ? Theme.hover : transparent;
-            border-width: 1px;
-            border-color: minus-ta.has-hover ? Theme.border-hover : Theme.border-hairline;
-            animate background { duration: 120ms; easing: ease-out; }
-            minus-lbl := Text {
-                text: "-0.25s";
-                font-size: 10.5px;
-                font-weight: 600;
-                color: minus-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
-            }
-            minus-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { App.adjust-lyric-offset(-250); }
-            }
-        }
-
-        Rectangle {
-            width: off-lbl.preferred-width + 12px;
-            border-radius: 12px;
-            background: App.lyric-offset-text != "0.00s" ? Theme.accent.with-alpha(0.16) : transparent;
-            border-width: 1px;
-            border-color: App.lyric-offset-text != "0.00s" ? Theme.accent.with-alpha(0.42) : Theme.border-hairline;
-            off-lbl := Text {
-                text: App.lyric-offset-text;
-                font-size: 10.5px;
-                font-weight: 600;
-                color: App.lyric-offset-text != "0.00s" ? Theme.accent : Theme.ink-muted;
-            }
-        }
-
-        Rectangle {
-            width: plus-lbl.preferred-width + 12px;
-            border-radius: 12px;
-            background: plus-ta.has-hover ? Theme.hover : transparent;
-            border-width: 1px;
-            border-color: plus-ta.has-hover ? Theme.border-hover : Theme.border-hairline;
-            animate background { duration: 120ms; easing: ease-out; }
-            plus-lbl := Text {
-                text: "+0.25s";
-                font-size: 10.5px;
-                font-weight: 600;
-                color: plus-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
-            }
-            plus-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { App.adjust-lyric-offset(250); }
+    TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.text : MouseCursor.default;
+        clicked => {
+            if root.enabled {
+                ti.focus();
             }
         }
     }
 
-    if App.lyrics-translate && App.lyrics-tr-status != "": Text {
-        text: App.lyrics-tr-status;
-        font-size: 11px;
+    if root.text == "" && root.placeholder-text != "": Text {
+        x: 11px;
+        width: max(0px, parent.width - 22px);
+        height: parent.height;
+        text: root.placeholder-text;
+        font-size: root.font-size;
         color: Theme.ink-muted;
+        horizontal-alignment: root.horizontal-alignment;
         vertical-alignment: center;
         overflow: elide;
     }
+
+    ti := TextInput {
+        x: 11px;
+        width: max(0px, parent.width - 22px);
+        height: parent.height;
+        text <=> root.text;
+        font-size: root.font-size;
+        color: Theme.ink-primary;
+        input-type: root.input-type;
+        enabled: root.enabled;
+        single-line: true;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: center;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.accent-ink;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+    }
+}
+
+component LyricOffsetControls inherits HorizontalLayout {
+    spacing: 3px;
+    alignment: start;
+    height: 26px;
+
+    Rectangle {
+        width: minus-lbl.preferred-width + 12px;
+        border-radius: 12px;
+        background: minus-ta.has-hover ? Theme.hover : transparent;
+        border-width: 1px;
+        border-color: minus-ta.has-hover ? Theme.border-hover : Theme.border-hairline;
+        animate background { duration: 120ms; easing: ease-out; }
+        minus-lbl := Text {
+            text: "-0.25s";
+            font-size: 10.5px;
+            font-weight: 600;
+            color: minus-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+        }
+        minus-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { App.adjust-lyric-offset(-250); }
+        }
+    }
+
+    Rectangle {
+        width: off-lbl.preferred-width + 12px;
+        border-radius: 12px;
+        background: App.lyric-offset-text != "0.00s"
+            ? (reset-ta.has-hover ? Theme.accent.with-alpha(0.24) : Theme.accent.with-alpha(0.16))
+            : transparent;
+        border-width: 1px;
+        border-color: App.lyric-offset-text != "0.00s" ? Theme.accent.with-alpha(0.42) : Theme.border-hairline;
+        animate background { duration: 120ms; easing: ease-out; }
+        off-lbl := Text {
+            text: App.lyric-offset-text;
+            font-size: 10.5px;
+            font-weight: 600;
+            color: App.lyric-offset-text != "0.00s" ? Theme.accent : Theme.ink-muted;
+        }
+        reset-ta := TouchArea {
+            mouse-cursor: App.lyric-offset-text != "0.00s" ? pointer : default;
+            clicked => {
+                if App.lyric-offset-text != "0.00s" {
+                    App.set-lyric-offset("0");
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        width: plus-lbl.preferred-width + 12px;
+        border-radius: 12px;
+        background: plus-ta.has-hover ? Theme.hover : transparent;
+        border-width: 1px;
+        border-color: plus-ta.has-hover ? Theme.border-hover : Theme.border-hairline;
+        animate background { duration: 120ms; easing: ease-out; }
+        plus-lbl := Text {
+            text: "+0.25s";
+            font-size: 10.5px;
+            font-weight: 600;
+            color: plus-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+        }
+        plus-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { App.adjust-lyric-offset(250); }
+        }
+    }
+
+    // Custom exact offset entry (accepts e.g. -1.5, +0.8s, -350ms, 0)
+    Rectangle {
+        width: 58px;
+        height: 26px;
+        border-radius: 13px;
+        background: Theme.night ? #FFFFFF10 : #FFFFFFB8;
+        border-width: 1px;
+        border-color: custom-in.has-focus
+            ? Theme.accent
+            : (Theme.night ? #FFFFFF1E : Theme.border-hairline);
+        clip: true;
+        animate border-color { duration: 120ms; easing: ease-out; }
+
+        TouchArea {
+            mouse-cursor: text;
+            clicked => { custom-in.focus(); }
+        }
+
+        if custom-in.text == "": Text {
+            width: parent.width;
+            height: parent.height;
+            text: "0.0s";
+            font-size: 10.5px;
+            font-weight: 500;
+            color: Theme.ink-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        custom-in := TextInput {
+            x: 6px;
+            width: parent.width - 12px;
+            height: parent.height;
+            font-size: 10.5px;
+            font-weight: 600;
+            color: Theme.ink-primary;
+            single-line: true;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.accent-ink;
+            accepted => {
+                if self.text != "" {
+                    App.set-lyric-offset(self.text);
+                    self.text = "";
+                }
+                self.clear-focus();
+            }
+        }
+    }
+
+    Rectangle {
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: custom-in.text != ""
+            ? (apply-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent)
+            : (apply-ta.has-hover ? Theme.hover : transparent);
+        border-width: 1px;
+        border-color: custom-in.text != ""
+            ? Theme.accent
+            : (apply-ta.has-hover ? Theme.border-hover : Theme.border-hairline);
+        animate background, border-color { duration: 120ms; easing: ease-out; }
+
+        Icon {
+            commands: Icons.check;
+            width: 11px;
+            height: 11px;
+            tint: custom-in.text != ""
+                ? Theme.accent-ink
+                : (apply-ta.has-hover ? Theme.ink-primary : Theme.ink-muted);
+        }
+
+        apply-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                if custom-in.text != "" {
+                    App.set-lyric-offset(custom-in.text);
+                    custom-in.text = "";
+                    custom-in.clear-focus();
+                } else {
+                    custom-in.focus();
+                }
+            }
+        }
+    }
+}
+
+/// Lyrics header: "Çeviri" on/off pill, synced lyric offset pills (-0.25s / offset / +0.25s / custom input), and translation status.
+export component LyricsTranslateBar inherits VerticalLayout {
+    spacing: 6px;
+    property <bool> compact: App.lyrics-synced && root.width < 340px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        height: 26px;
+
+        pill := Rectangle {
+            width: label.preferred-width + 20px;
+            border-radius: 13px;
+            background: App.lyrics-translate ? Theme.accent : (ta.has-hover ? Theme.hover : transparent);
+            border-width: 1px;
+            border-color: App.lyrics-translate ? Theme.accent : (ta.has-hover ? Theme.border-hover : Theme.border-hairline);
+            animate background { duration: 140ms; easing: ease-out; }
+            label := Text {
+                text: Tr.translate;
+                font-size: 11.5px;
+                font-weight: 600;
+                color: App.lyrics-translate ? Theme.accent-ink : Theme.ink-secondary;
+            }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { App.toggle-lyrics-translate(); }
+            }
+        }
+
+        if App.lyrics-synced && !root.compact: LyricOffsetControls { }
+
+        if App.lyrics-translate && App.lyrics-tr-status != "": Text {
+            text: App.lyrics-tr-status;
+            font-size: 11px;
+            color: Theme.ink-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    if App.lyrics-synced && root.compact: LyricOffsetControls { }
 }
 
 /// Liquid Glass filter / mood chip with luminous hairline border and Theme.accent selection.

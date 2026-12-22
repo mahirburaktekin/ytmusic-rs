@@ -1,7 +1,7 @@
 // Window chrome: custom title bar, resize edges and the settings popup.
-import { Theme, App, Icon, Icons } from "theme.slint";
+import { Theme, App, Icon, Icons, GlassInput } from "theme.slint";
 import { Tr } from "i18n.slint";
-import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 
 component WinButton inherits Rectangle {
     in property <string> icon;
@@ -571,9 +571,9 @@ export component SettingsPopup inherits PopupWindow {
 
                                 if !App.signed-in && root.show-advanced: HorizontalLayout {
                                     spacing: 8px;
-                                    cookie := LineEdit {
+                                    cookie := GlassInput {
                                         placeholder-text: "SAPISID=…; SID=…";
-                                        input-type: password;
+                                        input-type: InputType.password;
                                         horizontal-stretch: 1;
                                         enabled: !App.signin-busy;
                                         accepted => {
@@ -1450,7 +1450,7 @@ export component SettingsPopup inherits PopupWindow {
                                         }
                                     }
 
-                                    LineEdit {
+                                    GlassInput {
                                         text <=> App.lb-server;
                                         placeholder-text: "https://api.listenbrainz.org";
                                     }
@@ -1458,10 +1458,10 @@ export component SettingsPopup inherits PopupWindow {
                                     HorizontalLayout {
                                         spacing: 8px;
 
-                                        LineEdit {
+                                        GlassInput {
                                             text <=> App.lb-token;
                                             placeholder-text: "ListenBrainz User Token";
-                                            input-type: password;
+                                            input-type: InputType.password;
                                             horizontal-stretch: 1;
                                         }
 
@@ -1509,24 +1509,24 @@ export component SettingsPopup inherits PopupWindow {
                                         }
                                     }
 
-                                    LineEdit {
+                                    GlassInput {
                                         text <=> App.lastfm-key;
                                         placeholder-text: "Last.fm API Key";
                                     }
 
-                                    LineEdit {
+                                    GlassInput {
                                         text <=> App.lastfm-secret;
                                         placeholder-text: "Last.fm API Secret";
-                                        input-type: password;
+                                        input-type: InputType.password;
                                     }
 
                                     HorizontalLayout {
                                         spacing: 8px;
 
-                                        LineEdit {
+                                        GlassInput {
                                             text <=> App.lastfm-session;
                                             placeholder-text: "Last.fm Session Key";
-                                            input-type: password;
+                                            input-type: InputType.password;
                                             horizontal-stretch: 1;
                                         }
 
@@ -1568,7 +1568,7 @@ export component SettingsPopup inherits PopupWindow {
                                     HorizontalLayout {
                                         spacing: 8px;
 
-                                        sp-url := LineEdit {
+                                        sp-url := GlassInput {
                                             placeholder-text: Tr.spotify-placeholder;
                                             horizontal-stretch: 1;
                                             enabled: !App.spotify-busy;
@@ -2062,7 +2062,7 @@ export component PlaylistPickerPopup inherits PopupWindow {
 
             HorizontalLayout {
                 spacing: 8px;
-                new-pl := LineEdit {
+                new-pl := GlassInput {
                     placeholder-text: Tr.playlist-name-placeholder;
                     horizontal-stretch: 1;
                     accepted => {

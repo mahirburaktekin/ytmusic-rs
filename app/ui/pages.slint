@@ -1,21 +1,27 @@
 // Album, playlist, artist, library list, grid, shelves and info pages.
-import { ScrollView, ListView, LineEdit } from "std-widgets.slint";
-import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader, StatRow, SkeletonPulse } from "theme.slint";
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader, StatRow, SkeletonPulse, GlassInput } from "theme.slint";
 import { Tr } from "i18n.slint";
 
 /// Compact glass-styled in-list filter bar for playlists, albums and track lists.
 component PageFilterBar inherits Rectangle {
-    height: 34px;
-    border-radius: 10px;
-    background: Theme.night ? #FFFFFF0E : #FFFFFF99;
+    height: 36px;
+    border-radius: 11px;
+    background: Theme.night ? #FFFFFF0E : #FFFFFFB8;
     border-width: 1px;
     border-color: filter-edit.has-focus
         ? Theme.accent
         : (Theme.night ? #FFFFFF1A : Theme.border-hairline);
+    clip: true;
     animate border-color { duration: 120ms; easing: ease-out; }
 
+    TouchArea {
+        mouse-cursor: text;
+        clicked => { filter-edit.focus(); }
+    }
+
     HorizontalLayout {
-        padding-left: 10px;
+        padding-left: 12px;
         padding-right: 6px;
         spacing: 8px;
 
@@ -27,15 +33,35 @@ component PageFilterBar inherits Rectangle {
             tint: filter-edit.has-focus ? Theme.accent : Theme.ink-muted;
         }
 
-        filter-edit := LineEdit {
+        Rectangle {
             horizontal-stretch: 1;
-            height: 28px;
-            y: (parent.height - self.height) / 2;
-            font-size: 12.5px;
-            placeholder-text: Tr.filter-placeholder;
-            text <=> App.page-filter;
-            edited(t) => {
-                App.set-page-filter(t);
+            height: parent.height;
+            background: transparent;
+            clip: true;
+
+            if App.page-filter == "": Text {
+                width: parent.width;
+                height: parent.height;
+                text: Tr.filter-placeholder;
+                font-size: 13px;
+                color: Theme.ink-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            filter-edit := TextInput {
+                width: parent.width;
+                height: parent.height;
+                font-size: 13px;
+                color: Theme.ink-primary;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.accent-ink;
+                text <=> App.page-filter;
+                edited => {
+                    App.set-page-filter(self.text);
+                }
             }
         }
 
@@ -47,19 +73,18 @@ component PageFilterBar inherits Rectangle {
             background: clr-ta.has-hover ? Theme.hover : transparent;
             animate background { duration: 100ms; easing: ease-out; }
 
-            Text {
-                text: "×";
-                font-size: 14px;
-                font-weight: 600;
-                color: clr-ta.has-hover ? Theme.ink-primary : Theme.ink-muted;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            Icon {
+                commands: Icons.close;
+                width: 12px;
+                height: 12px;
+                tint: clr-ta.has-hover ? Theme.ink-primary : Theme.ink-muted;
             }
 
             clr-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
                     App.set-page-filter("");
+                    filter-edit.focus();
                 }
             }
         }
@@ -244,7 +269,7 @@ component Header inherits Rectangle {
 
             if root.renaming: HorizontalLayout {
                 spacing: 8px;
-                rename-input := LineEdit {
+                rename-input := GlassInput {
                     horizontal-stretch: 1;
                     text: root.page.title;
                     placeholder-text: Tr.playlist-name-placeholder;
@@ -608,7 +633,7 @@ export component GridView inherits Rectangle {
             spacing: 8px;
             HorizontalLayout {
                 spacing: 10px;
-                new-title := LineEdit {
+                new-title := GlassInput {
                     placeholder-text: Tr.playlist-name-placeholder;
                     horizontal-stretch: 1;
                     accepted => {
