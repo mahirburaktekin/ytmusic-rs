@@ -45,61 +45,102 @@ component KaraokeLyricsView inherits VerticalLayout {
                     }
                 }
                 width: 100%;
-                height: row-col.preferred-height + 18px;
-                border-radius: 16px;
-                clip: true;
-                background: row.is-active ? #FFFFFF0C : (App.lyrics-synced && lta.has-hover ? #FFFFFF0E : transparent);
-                opacity: App.lyric-line < 0 ? 0.92 : (row.is-active ? 1.0 : (row.is-past ? 0.32 : (App.lyrics-synced && lta.has-hover ? 0.78 : 0.48)));
-                animate background { duration: 540ms; easing: ease-in-out; }
+                height: row-col.preferred-height + 16px;
+                border-radius: 14px;
+                background: App.lyrics-synced && lta.has-hover ? #FFFFFF0E : transparent;
+                opacity: App.lyric-line < 0 ? 0.92 : (row.is-active ? 1.0 : (row.is-past ? 0.28 : (App.lyrics-synced && lta.has-hover ? 0.78 : 0.44)));
+                animate background { duration: 160ms; easing: ease-out; }
                 animate opacity { duration: 540ms; easing: ease-in-out; }
 
-                // Real-time karaoke progress sweep fill (zero layout reflow on wrapped multi-line lyrics)
-                if row.is-active && App.lyrics-synced: Rectangle {
-                    x: 0;
-                    y: 0;
-                    width: parent.width * clamp(App.lyric-progress, 0.0, 1.0);
-                    height: parent.height;
-                    background: @linear-gradient(90deg, Theme.accent.with-alpha(0.08) 0%, Theme.accent.with-alpha(0.24) 100%);
-                    animate width { duration: 240ms; easing: linear; }
-                }
-
-                // Bottom luminous karaoke progress glow bar
-                if row.is-active && App.lyrics-synced: Rectangle {
-                    x: 0;
-                    y: parent.height - 2.5px;
-                    width: parent.width * clamp(App.lyric-progress, 0.0, 1.0);
-                    height: 2.5px;
-                    border-radius: 1.25px;
-                    background: Theme.accent;
-                    animate width { duration: 240ms; easing: linear; }
-                }
-
-                Rectangle {
-                    x: 4px;
-                    y: 12px;
-                    width: 3px;
-                    height: max(0px, parent.height - 24px);
-                    border-radius: 1.5px;
-                    background: Theme.accent;
-                    opacity: row.is-active ? 1.0 : 0.0;
-                    animate opacity { duration: 540ms; easing: ease-in-out; }
-                }
-
                 row-col := VerticalLayout {
-                    x: row.is-active ? 18px : 10px;
-                    y: 9px;
-                    width: parent.width - 28px;
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
                     spacing: 5px;
-                    animate x { duration: 540ms; easing: cubic-bezier(0.25, 0.0, 0.15, 1.0); }
 
-                    Text {
+                    txt-stage := Rectangle {
                         width: 100%;
-                        text: l;
-                        font-size: 33px;
-                        font-weight: 700;
-                        color: row.is-active ? #FFFFFF : #FFFFFFCC;
-                        animate color { duration: 540ms; easing: ease-in-out; }
-                        wrap: word-wrap;
+                        height: base-txt.preferred-height;
+                        background: transparent;
+
+                        nowrap-measure := Text {
+                            visible: false;
+                            text: l;
+                            font-size: 33px;
+                            font-weight: 700;
+                        }
+
+                        base-txt := Text {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            text: l;
+                            font-size: 33px;
+                            font-weight: 700;
+                            color: row.is-active
+                                ? (App.lyrics-synced ? #FFFFFF46 : #FFFFFF)
+                                : #FFFFFFCC;
+                            animate color { duration: 480ms; easing: ease-in-out; }
+                            wrap: word-wrap;
+                        }
+
+                        // Direct letter-by-letter luminous white glow sweep across the sung text
+                        if row.is-active && App.lyrics-synced: glow := Rectangle {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            background: transparent;
+
+                            property <float> p: clamp(App.lyric-progress, 0.0, 1.0);
+                            animate p { duration: 240ms; easing: linear; }
+                            property <int> lines: max(1, round(parent.height / max(1px, nowrap-measure.preferred-height)));
+                            property <length> line-h: parent.height / self.lines;
+                            property <float> scaled: self.p * self.lines;
+                            property <int> done-lines: min(self.lines, floor(self.scaled));
+                            property <float> cur-frac: self.done-lines >= self.lines ? 0.0 : (self.scaled - self.done-lines);
+                            property <length> single-w: min(parent.width, nowrap-measure.preferred-width);
+
+                            if glow.done-lines > 0: Rectangle {
+                                x: 0;
+                                y: 0;
+                                width: parent.width;
+                                height: glow.done-lines * glow.line-h;
+                                clip: true;
+                                background: transparent;
+
+                                Text {
+                                    x: 0;
+                                    y: 0;
+                                    width: txt-stage.width;
+                                    text: l;
+                                    font-size: 33px;
+                                    font-weight: 700;
+                                    color: #FFFFFF;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if glow.done-lines < glow.lines: Rectangle {
+                                x: 0;
+                                y: glow.done-lines * glow.line-h;
+                                width: (glow.lines == 1 ? glow.single-w : parent.width) * glow.cur-frac;
+                                height: glow.line-h + 2px;
+                                clip: true;
+                                background: transparent;
+
+                                Text {
+                                    x: 0;
+                                    y: -(glow.done-lines * glow.line-h);
+                                    width: txt-stage.width;
+                                    text: l;
+                                    font-size: 33px;
+                                    font-weight: 700;
+                                    color: #FFFFFF;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
                     }
 
                     if App.lyrics-translate && i < App.lyrics-tr.length && App.lyrics-tr[i] != "": Text {
@@ -109,7 +150,7 @@ component KaraokeLyricsView inherits VerticalLayout {
                         font-weight: 500;
                         font-italic: true;
                         color: row.is-active ? #FFFFFFCC : #FFFFFF88;
-                        animate color { duration: 540ms; easing: ease-in-out; }
+                        animate color { duration: 480ms; easing: ease-in-out; }
                         wrap: word-wrap;
                     }
                 }

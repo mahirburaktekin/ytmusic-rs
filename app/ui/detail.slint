@@ -344,43 +344,95 @@ export component DetailView inherits Rectangle {
                                 }
                             }
                             width: 100%;
-                            height: lt.preferred-height + 12px;
+                            height: d-stage.height + 12px;
                             border-radius: 10px;
-                            clip: true;
-                            background: row.is-active ? Theme.accent.with-alpha(Theme.night ? 0.08 : 0.06) : (App.lyrics-synced && lta.has-hover ? #FFFFFF10 : transparent);
-                            animate background { duration: 420ms; easing: ease-in-out; }
+                            background: App.lyrics-synced && lta.has-hover ? #FFFFFF10 : transparent;
+                            animate background { duration: 160ms; easing: ease-out; }
 
-                            // Smooth real-time karaoke progress sweep fill
-                            if row.is-active && App.lyrics-synced: Rectangle {
-                                x: 0;
-                                y: 0;
-                                width: parent.width * clamp(App.lyric-progress, 0.0, 1.0);
-                                height: parent.height;
-                                background: @linear-gradient(90deg, Theme.accent.with-alpha(0.08) 0%, Theme.accent.with-alpha(0.22) 100%);
-                                animate width { duration: 240ms; easing: linear; }
-                            }
-
-                            // Bottom glow progress bar
-                            if row.is-active && App.lyrics-synced: Rectangle {
-                                x: 0;
-                                y: parent.height - 2px;
-                                width: parent.width * clamp(App.lyric-progress, 0.0, 1.0);
-                                height: 2px;
-                                border-radius: 1px;
-                                background: Theme.accent;
-                                animate width { duration: 240ms; easing: linear; }
-                            }
-
-                            lt := Text {
+                            d-stage := Rectangle {
                                 x: 8px;
                                 y: 6px;
                                 width: parent.width - 16px;
-                                text: l;
-                                font-size: 20px;
-                                font-weight: 600;
-                                color: row.is-active ? Theme.ink-primary : Theme.ink-primary.with-alpha(0.36);
-                                animate color { duration: 420ms; easing: ease-in-out; }
-                                wrap: word-wrap;
+                                height: lt.preferred-height;
+                                background: transparent;
+
+                                d-measure := Text {
+                                    visible: false;
+                                    text: l;
+                                    font-size: 20px;
+                                    font-weight: 600;
+                                }
+
+                                lt := Text {
+                                    x: 0;
+                                    y: 0;
+                                    width: parent.width;
+                                    text: l;
+                                    font-size: 20px;
+                                    font-weight: 600;
+                                    color: row.is-active
+                                        ? (App.lyrics-synced ? Theme.ink-primary.with-alpha(0.32) : Theme.ink-primary)
+                                        : Theme.ink-primary.with-alpha(0.32);
+                                    animate color { duration: 420ms; easing: ease-in-out; }
+                                    wrap: word-wrap;
+                                }
+
+                                if row.is-active && App.lyrics-synced: d-glow := Rectangle {
+                                    x: 0;
+                                    y: 0;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    background: transparent;
+
+                                    property <float> p: clamp(App.lyric-progress, 0.0, 1.0);
+                                    animate p { duration: 240ms; easing: linear; }
+                                    property <int> lines: max(1, round(parent.height / max(1px, d-measure.preferred-height)));
+                                    property <length> line-h: parent.height / self.lines;
+                                    property <float> scaled: self.p * self.lines;
+                                    property <int> done-lines: min(self.lines, floor(self.scaled));
+                                    property <float> cur-frac: self.done-lines >= self.lines ? 0.0 : (self.scaled - self.done-lines);
+                                    property <length> single-w: min(parent.width, d-measure.preferred-width);
+
+                                    if d-glow.done-lines > 0: Rectangle {
+                                        x: 0;
+                                        y: 0;
+                                        width: parent.width;
+                                        height: d-glow.done-lines * d-glow.line-h;
+                                        clip: true;
+                                        background: transparent;
+
+                                        Text {
+                                            x: 0;
+                                            y: 0;
+                                            width: d-stage.width;
+                                            text: l;
+                                            font-size: 20px;
+                                            font-weight: 600;
+                                            color: Theme.ink-primary;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    if d-glow.done-lines < d-glow.lines: Rectangle {
+                                        x: 0;
+                                        y: d-glow.done-lines * d-glow.line-h;
+                                        width: (d-glow.lines == 1 ? d-glow.single-w : parent.width) * d-glow.cur-frac;
+                                        height: d-glow.line-h + 2px;
+                                        clip: true;
+                                        background: transparent;
+
+                                        Text {
+                                            x: 0;
+                                            y: -(d-glow.done-lines * d-glow.line-h);
+                                            width: d-stage.width;
+                                            text: l;
+                                            font-size: 20px;
+                                            font-weight: 600;
+                                            color: Theme.ink-primary;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
                             }
 
                             lta := TouchArea {
