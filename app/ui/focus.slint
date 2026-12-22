@@ -27,6 +27,8 @@ component KaraokeLyricsView inherits VerticalLayout {
                 property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
                 property <bool> is-past: App.lyric-line >= 0 && i < App.lyric-line;
                 property <length> row-y: self.y;
+                property <bool> in-view: self.y + self.height + lyr.content-y >= -160px
+                    && self.y + lyr.content-y <= lyr.visible-height + 160px;
                 property <bool> layout-ready: self.is-active && lyr.visible-height > 0px && lyr.content-height > lyr.visible-height;
                 changed layout-ready => {
                     if self.layout-ready {
@@ -63,14 +65,8 @@ component KaraokeLyricsView inherits VerticalLayout {
                         height: base-txt.preferred-height;
                         background: transparent;
 
-                        nowrap-measure := Text {
-                            visible: false;
-                            text: l;
-                            font-size: 33px;
-                            font-weight: 700;
-                        }
-
                         base-txt := Text {
+                            visible: row.in-view;
                             x: 0;
                             y: 0;
                             width: parent.width;
@@ -84,13 +80,20 @@ component KaraokeLyricsView inherits VerticalLayout {
                             wrap: word-wrap;
                         }
 
-                        // Direct letter-by-letter luminous white glow sweep across the sung text
-                        if row.is-active && App.lyrics-synced: glow := Rectangle {
+                        // Direct letter-by-letter luminous white glow sweep across the sung text (only on active row)
+                        if row.is-active && App.lyrics-synced && row.in-view: glow := Rectangle {
                             x: 0;
                             y: 0;
                             width: parent.width;
                             height: parent.height;
                             background: transparent;
+
+                            nowrap-measure := Text {
+                                visible: false;
+                                text: l;
+                                font-size: 33px;
+                                font-weight: 700;
+                            }
 
                             property <float> p: clamp(App.lyric-progress, 0.0, 1.0);
                             animate p { duration: 240ms; easing: linear; }
@@ -144,12 +147,12 @@ component KaraokeLyricsView inherits VerticalLayout {
                     }
 
                     if App.lyrics-translate && i < App.lyrics-tr.length && App.lyrics-tr[i] != "": Text {
+                        visible: row.in-view;
                         width: 100%;
                         text: App.lyrics-tr[i];
                         font-size: 18px;
-                        font-weight: 500;
-                        font-italic: true;
-                        color: row.is-active ? #FFFFFFCC : #FFFFFF88;
+                        font-weight: 400;
+                        color: row.is-active ? #FFFFFFB8 : #FFFFFF72;
                         animate color { duration: 480ms; easing: ease-in-out; }
                         wrap: word-wrap;
                     }

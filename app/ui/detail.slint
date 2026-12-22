@@ -326,6 +326,8 @@ export component DetailView inherits Rectangle {
                         for l[i] in App.lyrics: row := Rectangle {
                             property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
                             property <length> row-y: self.y;
+                            property <bool> in-view: self.y + self.height + lyr.content-y >= -140px
+                                && self.y + lyr.content-y <= lyr.visible-height + 140px;
                             property <bool> layout-ready: self.is-active && lyr.visible-height > 0px && lyr.content-height > lyr.visible-height;
                             changed layout-ready => {
                                 if self.layout-ready {
@@ -356,14 +358,8 @@ export component DetailView inherits Rectangle {
                                 height: lt.preferred-height;
                                 background: transparent;
 
-                                d-measure := Text {
-                                    visible: false;
-                                    text: l;
-                                    font-size: 20px;
-                                    font-weight: 600;
-                                }
-
                                 lt := Text {
+                                    visible: row.in-view;
                                     x: 0;
                                     y: 0;
                                     width: parent.width;
@@ -377,12 +373,19 @@ export component DetailView inherits Rectangle {
                                     wrap: word-wrap;
                                 }
 
-                                if row.is-active && App.lyrics-synced: d-glow := Rectangle {
+                                if row.is-active && App.lyrics-synced && row.in-view: d-glow := Rectangle {
                                     x: 0;
                                     y: 0;
                                     width: parent.width;
                                     height: parent.height;
                                     background: transparent;
+
+                                    d-measure := Text {
+                                        visible: false;
+                                        text: l;
+                                        font-size: 20px;
+                                        font-weight: 600;
+                                    }
 
                                     property <float> p: clamp(App.lyric-progress, 0.0, 1.0);
                                     animate p { duration: 240ms; easing: linear; }

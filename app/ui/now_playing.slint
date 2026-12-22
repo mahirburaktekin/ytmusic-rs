@@ -186,10 +186,12 @@ component LyricsView inherits VerticalLayout {
             spacing: 6px;
             padding-top: 20px;
             padding-bottom: 36px;
-            for l[i] in App.lyrics: Rectangle {
+            for l[i] in App.lyrics: lrow := Rectangle {
                 property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
                 property <bool> is-past: App.lyric-line >= 0 && i < App.lyric-line;
                 property <length> row-y: self.y;
+                property <bool> in-view: self.y + self.height + lyr.content-y >= -120px
+                    && self.y + lyr.content-y <= lyr.visible-height + 120px;
                 property <bool> layout-ready: self.is-active && lyr.visible-height > 0px && lyr.content-height > lyr.visible-height;
                 changed layout-ready => {
                     if self.layout-ready {
@@ -217,6 +219,7 @@ component LyricsView inherits VerticalLayout {
                 animate opacity { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
 
                 Rectangle {
+                    visible: lrow.in-view;
                     x: 3px;
                     y: 7px;
                     width: 3px;
@@ -243,6 +246,7 @@ component LyricsView inherits VerticalLayout {
                     padding-top: 7px;
                     padding-bottom: 7px;
                     Text {
+                        visible: lrow.in-view;
                         width: 100%;
                         text: l;
                         wrap: word-wrap;
@@ -252,12 +256,12 @@ component LyricsView inherits VerticalLayout {
                         animate color { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                     }
                     if App.lyrics-translate && i < App.lyrics-tr.length && App.lyrics-tr[i] != "": Text {
+                        visible: lrow.in-view;
                         width: 100%;
                         text: App.lyrics-tr[i];
                         wrap: word-wrap;
                         font-size: 13px;
                         font-weight: 400;
-                        font-italic: true;
                         color: is-active ? Theme.ink-secondary : Theme.ink-muted;
                         animate color { duration: 320ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                     }
