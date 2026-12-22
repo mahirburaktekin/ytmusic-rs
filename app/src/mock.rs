@@ -1028,6 +1028,14 @@ fn player_loop(cmd_rx: Receiver<PlayerCommand>, ev_tx: Sender<PlayerEvent>) {
                 log::debug!("mock eq enabled={enabled} bands={bands_db:?}")
             }
             Ok(PlayerCommand::SetCrossfade(secs)) => log::debug!("mock crossfade {secs}s"),
+            Ok(PlayerCommand::SetPlaybackRate { speed, pitch_semitones }) => {
+                log::debug!("mock playback_rate speed={speed} pitch_semitones={pitch_semitones}")
+            }
+            Ok(PlayerCommand::SetReverb(wet)) => log::debug!("mock reverb wet={wet}"),
+            Ok(PlayerCommand::SetSkipSilence(on)) => log::debug!("mock skip_silence={on}"),
+            Ok(PlayerCommand::SetAbLoop { start, end }) => {
+                log::debug!("mock ab_loop start={start:?} end={end:?}")
+            }
             Ok(PlayerCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
         }

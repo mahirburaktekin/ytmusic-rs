@@ -2,6 +2,7 @@
 // recent tracks, and editorial home feed shelves.
 import { ScrollView } from "std-widgets.slint";
 import { Theme, App, Src, Icon, Icons, Cover, Silhouette, SectionHeader, TrackRowItem, CardRow, ShelfView, Chip, Banner, Card, Shelf, PillButton } from "theme.slint";
+import { Tr } from "i18n.slint";
 
 export component FeaturedBanner inherits Rectangle {
     in property <Banner> banner;
@@ -277,7 +278,7 @@ component QuickPicksShelf inherits VerticalLayout {
             play-all-lbl := Text {
                 width: 100%;
                 height: 100%;
-                text: "Tümünü oynat";
+                text: Tr.play-all;
                 font-size: 12px;
                 font-weight: 600;
                 color: Theme.ink-primary;
@@ -489,7 +490,7 @@ export component HomeView inherits Rectangle {
             if App.home-artists.length > 0: VerticalLayout {
                 spacing: 14px;
                 SectionHeader {
-                    title: "Popüler sanatçılar";
+                    title: Tr.popular-artists;
                     see-all => {
                         App.see-all(Src.home-artists, 0);
                     }
@@ -502,7 +503,7 @@ export component HomeView inherits Rectangle {
             if App.home-recent.length > 0: VerticalLayout {
                 spacing: 4px;
                 SectionHeader {
-                    title: "Son çalınanlar";
+                    title: Tr.recent;
                     see-all => {
                         App.navigate(5);
                     }
@@ -540,7 +541,7 @@ export component HomeView inherits Rectangle {
                 alignment: center;
                 padding-top: 4px;
                 PillButton {
-                    text: "Daha fazla yükle";
+                    text: Tr.load-more;
                     clicked => {
                         App.load-more();
                     }

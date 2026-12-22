@@ -7,6 +7,7 @@ import "../fonts/Poppins-SemiBold.ttf";
 import "../fonts/Poppins-Bold.ttf";
 
 import { Theme, App, Src, Icons, Icon } from "theme.slint";
+import { Tr } from "i18n.slint";
 import { Sidebar } from "sidebar.slint";
 import { TopBar } from "topbar.slint";
 import { HomeView } from "home.slint";
@@ -16,9 +17,10 @@ import { NowPlaying } from "now_playing.slint";
 import { PlayerBar } from "player_bar.slint";
 import { DetailView } from "detail.slint";
 import { FocusOverlay } from "focus.slint";
+import { MiniPlayer } from "mini.slint";
 import { TitleBar, ResizeEdges, SettingsPopup, PlaylistPickerPopup, StatsPopup, ShortcutsPopup } from "chrome.slint";
 
-export { Theme, App, Src }
+export { Theme, App, Src, Tr }
 
 component MenuPopup inherits PopupWindow {
     width: 244px;
@@ -77,8 +79,8 @@ export component AppWindow inherits Window {
     icon: @image-url("../assets/icon.png");
     preferred-width: 1280px;
     preferred-height: 780px;
-    min-width: 960px;
-    min-height: 600px;
+    min-width: App.mini-mode ? 340px : 960px;
+    min-height: App.mini-mode ? 88px : 600px;
     no-frame: true;
     default-font-family: "Poppins";
     background: Theme.bg-base;
@@ -131,6 +133,10 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         key-pressed(event) => {
+            if event.modifiers.control && (event.text == "m" || event.text == "M") {
+                App.toggle-mini-mode();
+                return accept;
+            }
             if event.text == Key.F11 {
                 if App.has-track || App.focus-open {
                     App.focus-open = !App.focus-open;
@@ -207,7 +213,7 @@ export component AppWindow inherits Window {
             reject
         }
 
-        VerticalLayout {
+        if !App.mini-mode: VerticalLayout {
             width: parent.width;
             height: parent.height;
             spacing: 0px;
@@ -370,7 +376,7 @@ export component AppWindow inherits Window {
                                         border-width: 1px;
                                         border-color: Theme.border-hover;
                                         Text {
-                                            text: "Yükleniyor…";
+                                            text: Tr.loading;
                                             color: Theme.accent;
                                             font-size: 12.5px;
                                             font-weight: 500;
@@ -416,18 +422,23 @@ export component AppWindow inherits Window {
         }
 
         // Top-right Min/Max/Close window buttons only (never blocks TopBar controls)
-        if !App.focus-open: TitleBar {
+        if !App.focus-open && !App.mini-mode: TitleBar {
             x: root.width - 138px;
             y: 0px;
             width: 138px;
         }
 
-        if App.focus-open: FocusOverlay {
+        if App.mini-mode: MiniPlayer {
             width: parent.width;
             height: parent.height;
         }
 
-        if App.toast != "": Rectangle {
+        if App.focus-open && !App.mini-mode: FocusOverlay {
+            width: parent.width;
+            height: parent.height;
+        }
+
+        if App.toast != "" && !App.mini-mode: Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height - root.bar-h - 54px;
             width: toast-text.preferred-width + 36px;
@@ -447,7 +458,7 @@ export component AppWindow inherits Window {
             }
         }
 
-        if App.session-expired: Rectangle {
+        if App.session-expired && !App.mini-mode: Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height - root.bar-h - 104px;
             width: expired-row.preferred-width + 28px;
@@ -466,7 +477,7 @@ export component AppWindow inherits Window {
                 alignment: center;
                 Text {
                     vertical-alignment: center;
-                    text: "Oturumunun süresi dolmuş. Kitaplığın için yeniden giriş yap.";
+                    text: Tr.session-expired-msg;
                     font-size: 12.5px;
                     font-weight: 500;
                     color: Theme.ink-primary;
@@ -478,7 +489,7 @@ export component AppWindow inherits Window {
                     border-radius: 16px;
                     background: relogin-ta.pressed ? Theme.accent.darker(15%) : (relogin-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent);
                     relogin-text := Text {
-                        text: "Yeniden giriş yap";
+                        text: Tr.relogin-btn;
                         font-size: 12.5px;
                         font-weight: 600;
                         color: Theme.accent-ink;
@@ -507,7 +518,7 @@ export component AppWindow inherits Window {
             }
         }
 
-        if App.shortcuts-open: ShortcutsPopup {
+        if App.shortcuts-open && !App.mini-mode: ShortcutsPopup {
             width: parent.width;
             height: parent.height;
         }

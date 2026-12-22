@@ -90,12 +90,10 @@ impl Controller {
         }
         self.clear_page("");
         let n = tracks.len();
-        let m = self.track_model(super::S_PAGE_TRACKS, &tracks);
-        self.page.tracks = tracks;
+        self.set_page_tracks_unfiltered(tracks);
         self.with_app(|a| {
             a.set_list_title("İndirilenler".into());
             a.set_list_subtitle(format!("{n} şarkı · {dir}").into());
-            a.set_page_tracks(m);
             a.set_view(V_LIST);
         });
     }

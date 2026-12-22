@@ -58,6 +58,9 @@ impl Controller {
     pub(super) fn show_route(&mut self) {
         self.gen += 1;
         let gen = self.gen;
+        self.page_filter.clear();
+        self.all_page_tracks.clear();
+        self.filtered_track_indices.clear();
         let (nav, _) = Self::section(&self.route);
         let route = self.route.clone();
         let active_pl_id = match &route {
@@ -69,6 +72,7 @@ impl Controller {
                 a.set_nav(nav);
             }
             a.set_active_playlist_id(active_pl_id.into());
+            a.set_page_filter(SharedString::new());
             a.set_loading(false);
             a.set_empty_cta(false);
             a.set_show_create_playlist(false);
@@ -197,12 +201,10 @@ impl Controller {
                 } else {
                     self.clear_page("");
                     let n = tracks.len();
-                    let m = self.track_model(super::S_PAGE_TRACKS, &tracks);
-                    self.page.tracks = tracks;
+                    self.set_page_tracks_unfiltered(tracks);
                     self.with_app(|a| {
                         a.set_list_title("Yerel dosyalar".into());
                         a.set_list_subtitle(format!("{n} yerel dosya").into());
-                        a.set_page_tracks(m);
                     });
                     view(self, V_LIST);
                 }

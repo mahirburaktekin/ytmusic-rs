@@ -1,5 +1,6 @@
 // Window chrome: custom title bar, resize edges and the settings popup.
 import { Theme, App, Icon, Icons } from "theme.slint";
+import { Tr } from "i18n.slint";
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
 
 component WinButton inherits Rectangle {
@@ -277,8 +278,8 @@ export component SettingsPopup inherits PopupWindow {
     property <int> active-tab: 0;
     property <bool> show-advanced: false;
     property <int> log-subtab: 0;
-    width: 600px;
-    height: 470px;
+    width: 640px;
+    height: 500px;
     close-policy: PopupClosePolicy.close-on-click-outside;
 
     Rectangle {
@@ -305,7 +306,7 @@ export component SettingsPopup inherits PopupWindow {
                     alignment: space-between;
 
                     Text {
-                        text: "Ayarlar";
+                        text: Tr.settings-title;
                         font-size: 15.5px;
                         font-weight: 600;
                         color: Theme.ink-primary;
@@ -345,14 +346,14 @@ export component SettingsPopup inherits PopupWindow {
                 }
             }
 
-            // 2-column body: 148px left tab rail | right scrollable content pane
+            // 2-column body: 156px left tab rail | right scrollable content pane
             HorizontalLayout {
                 vertical-stretch: 1;
                 spacing: 0px;
 
-                // Left tab rail
+                // Left tab rail (8 tabs: 0..7)
                 Rectangle {
-                    width: 148px;
+                    width: 156px;
                     horizontal-stretch: 0;
                     background: Theme.bg-rail;
 
@@ -361,12 +362,21 @@ export component SettingsPopup inherits PopupWindow {
                         spacing: 4px;
                         alignment: start;
 
-                        for t[i] in ["Genel", "Oynatma", "Gizlilik", "Dil & Konum", "Hakkında", "Hesap", "Günlük"]: SettingsTabItem {
+                        for t[i] in [
+                            Tr.tab-general,
+                            Tr.tab-playback,
+                            Tr.tab-connections,
+                            Tr.tab-privacy,
+                            Tr.tab-language,
+                            Tr.tab-about,
+                            Tr.tab-account,
+                            Tr.tab-logs,
+                        ]: SettingsTabItem {
                             label: t;
                             active: root.active-tab == i;
                             clicked => {
                                 root.active-tab = i;
-                                if i == 6 {
+                                if i == 7 {
                                     App.refresh-logs();
                                 }
                             }
@@ -399,18 +409,18 @@ export component SettingsPopup inherits PopupWindow {
                             spacing: 12px;
                             alignment: start;
 
-                            // ---- TAB 5: HESAP
-                            if root.active-tab == 5: VerticalLayout {
+                            // ---- TAB 6: HESAP
+                            if root.active-tab == 6: VerticalLayout {
                                 spacing: 12px;
 
                                 SettingsSection {
-                                    text: "HESAP";
+                                    text: Tr.tab-account;
                                 }
 
                                 HorizontalLayout {
                                     spacing: 10px;
                                     Text {
-                                        text: App.signed-in ? "Google hesabı: " + App.account-name : "Google hesabıyla giriş";
+                                        text: App.signed-in ? "Google: " + App.account-name : Tr.sign-in-google;
                                         font-size: 13.5px;
                                         font-weight: 500;
                                         color: Theme.ink-primary;
@@ -420,7 +430,7 @@ export component SettingsPopup inherits PopupWindow {
                                     }
 
                                     if App.signed-in: Chip {
-                                        text: "Çıkış yap";
+                                        text: Tr.sign-out;
                                         chip-height: 28px;
                                         clicked => {
                                             App.sign-out();
@@ -449,7 +459,7 @@ export component SettingsPopup inherits PopupWindow {
                                         animate background { duration: 100ms; easing: ease-out; }
                                     }
                                     Text {
-                                        text: "Google ile giriş yap";
+                                        text: Tr.sign-in-google;
                                         font-size: 13px;
                                         font-weight: 600;
                                         color: App.signin-busy ? Theme.ink-muted : Theme.accent-ink;
@@ -487,7 +497,7 @@ export component SettingsPopup inherits PopupWindow {
                                     }
 
                                     Chip {
-                                        text: "İptal";
+                                        text: Tr.cancel;
                                         chip-height: 28px;
                                         clicked => {
                                             App.cancel-sign-in();
@@ -575,7 +585,7 @@ export component SettingsPopup inherits PopupWindow {
                                     }
 
                                     Chip {
-                                        text: "Giriş";
+                                        text: Tr.sign-in;
                                         chip-height: 30px;
                                         enabled: !App.signin-busy;
                                         clicked => {
@@ -591,49 +601,87 @@ export component SettingsPopup inherits PopupWindow {
                                 spacing: 14px;
 
                                 SettingsSection {
-                                    text: "GENEL";
+                                    text: Tr.tab-general;
+                                }
+
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: Tr.theme-preset;
+                                        font-size: 13px;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "Apple", key: "apple" },
+                                            { label: "OLED", key: "oled" },
+                                            { label: "Midnight", key: "midnight" },
+                                            { label: "Paper", key: "paper" },
+                                            { label: "Rose", key: "rose" },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.theme-preset == opt.key;
+                                            clicked => { App.set-theme-preset(opt.key); }
+                                        }
+                                    }
                                 }
 
                                 ToggleRow {
-                                    label: "Gece teması";
+                                    label: Tr.dark-mode;
                                     checked: Theme.night;
                                     toggled => { App.toggle-night(); }
                                 }
 
                                 ToggleRow {
-                                    label: "Sağ panel (\"Şu An Çalıyor\")";
+                                    label: Tr.right-panel;
                                     checked: App.right-panel-open;
                                     toggled => { App.right-panel-open = !App.right-panel-open; }
                                 }
 
                                 ToggleRow {
-                                    label: "Son oturumu hatırla";
+                                    label: Tr.remember-session;
                                     checked: App.remember-session;
                                     toggled => { App.toggle-remember-session(); }
                                 }
 
                                 ToggleRow {
-                                    label: "Kapatınca tepsiye küçült";
+                                    label: Tr.minimize-to-tray;
                                     checked: App.minimize-to-tray;
                                     toggled => { App.toggle-minimize-to-tray(); }
                                 }
 
                                 ToggleRow {
-                                    label: "Açılışta tam ekran başlat";
+                                    label: Tr.start-maximized;
                                     checked: App.start-maximized;
                                     toggled => { App.toggle-start-maximized(); }
                                 }
 
                                 ToggleRow {
-                                    label: "Müziğe tepki veren arka plan";
+                                    label: Tr.global-hotkeys;
+                                    checked: App.global-hotkeys;
+                                    toggled => { App.toggle-global-hotkeys(); }
+                                }
+
+                                ToggleRow {
+                                    label: Tr.reactive-bg;
                                     checked: App.viz-enabled;
                                     toggled => { App.toggle-viz(); }
+                                }
+
+                                ToggleRow {
+                                    label: Tr.spectrum-vis;
+                                    checked: App.spectrum-enabled;
+                                    toggled => { App.toggle-spectrum(); }
                                 }
 
                                 if App.viz-enabled: VerticalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: "Arka plan kalitesi";
+                                        text: Tr.quality-label;
                                         font-size: 13px;
                                         color: Theme.ink-primary;
                                     }
@@ -642,21 +690,21 @@ export component SettingsPopup inherits PopupWindow {
                                         spacing: 8px;
                                         alignment: start;
                                         Chip {
-                                            text: "Düşük";
+                                            text: Tr.low;
                                             chip-height: 30px;
                                             active: App.viz-quality == "low";
                                             clicked => { App.set-viz-quality("low"); }
                                         }
 
                                         Chip {
-                                            text: "Orta";
+                                            text: Tr.medium;
                                             chip-height: 30px;
                                             active: App.viz-quality == "medium";
                                             clicked => { App.set-viz-quality("medium"); }
                                         }
 
                                         Chip {
-                                            text: "Yüksek";
+                                            text: Tr.high;
                                             chip-height: 30px;
                                             active: App.viz-quality == "high";
                                             clicked => { App.set-viz-quality("high"); }
@@ -667,7 +715,7 @@ export component SettingsPopup inherits PopupWindow {
                                 if App.viz-enabled: VerticalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: "Arka plan hareketi";
+                                        text: Tr.motion-label;
                                         font-size: 13px;
                                         color: Theme.ink-primary;
                                     }
@@ -676,21 +724,21 @@ export component SettingsPopup inherits PopupWindow {
                                         spacing: 8px;
                                         alignment: start;
                                         Chip {
-                                            text: "Sakin";
+                                            text: Tr.motion-calm;
                                             chip-height: 30px;
                                             active: App.viz-intensity == "low";
                                             clicked => { App.set-viz-intensity("low"); }
                                         }
 
                                         Chip {
-                                            text: "Orta";
+                                            text: Tr.medium;
                                             chip-height: 30px;
                                             active: App.viz-intensity == "medium";
                                             clicked => { App.set-viz-intensity("medium"); }
                                         }
 
                                         Chip {
-                                            text: "Canlı";
+                                            text: Tr.motion-lively;
                                             chip-height: 30px;
                                             active: App.viz-intensity == "high";
                                             clicked => { App.set-viz-intensity("high"); }
@@ -706,7 +754,7 @@ export component SettingsPopup inherits PopupWindow {
                                 }
 
                                 ToggleRow {
-                                    label: "Kısıtlı Mod";
+                                    label: Tr.restricted-mode;
                                     checked: App.restricted-mode;
                                     toggled => { App.toggle-restricted-mode(); }
                                 }
@@ -724,13 +772,13 @@ export component SettingsPopup inherits PopupWindow {
                                 spacing: 14px;
 
                                 SettingsSection {
-                                    text: "OYNATMA";
+                                    text: Tr.tab-playback;
                                 }
 
                                 VerticalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: "Ses kalitesi";
+                                        text: Tr.audio-quality;
                                         font-size: 13px;
                                         color: Theme.ink-primary;
                                     }
@@ -739,21 +787,21 @@ export component SettingsPopup inherits PopupWindow {
                                         spacing: 8px;
                                         alignment: start;
                                         Chip {
-                                            text: "Düşük";
+                                            text: Tr.low;
                                             chip-height: 30px;
                                             active: App.audio-quality == "low";
                                             clicked => { App.set-audio-quality("low"); }
                                         }
 
                                         Chip {
-                                            text: "Normal";
+                                            text: Tr.preset-normal;
                                             chip-height: 30px;
                                             active: App.audio-quality == "normal";
                                             clicked => { App.set-audio-quality("normal"); }
                                         }
 
                                         Chip {
-                                            text: "Yüksek";
+                                            text: Tr.high;
                                             chip-height: 30px;
                                             active: App.audio-quality == "high";
                                             clicked => { App.set-audio-quality("high"); }
@@ -769,13 +817,13 @@ export component SettingsPopup inherits PopupWindow {
                                 VerticalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: "İndirme klasörü";
+                                        text: Tr.downloads-folder;
                                         font-size: 13px;
                                         color: Theme.ink-primary;
                                     }
 
                                     Text {
-                                        text: App.download-dir != "" ? App.download-dir : "Bulunamadı";
+                                        text: App.download-dir != "" ? App.download-dir : "—";
                                         font-size: 11.5px;
                                         color: Theme.ink-secondary;
                                         wrap: word-wrap;
@@ -785,19 +833,19 @@ export component SettingsPopup inherits PopupWindow {
                                         spacing: 8px;
                                         alignment: start;
                                         Chip {
-                                            text: "Değiştir…";
+                                            text: Tr.choose;
                                             chip-height: 30px;
                                             clicked => { App.pick-download-dir(); }
                                         }
 
                                         Chip {
-                                            text: "Klasörü aç";
+                                            text: Tr.open-folder;
                                             chip-height: 30px;
                                             clicked => { App.open-download-dir(); }
                                         }
 
                                         if App.download-dir-custom: Chip {
-                                            text: "Varsayılana dön";
+                                            text: Tr.reset-default;
                                             chip-height: 30px;
                                             clicked => { App.reset-download-dir(); }
                                         }
@@ -817,15 +865,205 @@ export component SettingsPopup inherits PopupWindow {
                                 }
 
                                 ToggleRow {
-                                    label: "Dinamik sıra (Otomatik çalma)";
+                                    label: Tr.autoplay;
                                     checked: App.autoplay;
                                     toggled => { App.toggle-autoplay(); }
                                 }
 
                                 ToggleRow {
-                                    label: "Ses dengeleme";
+                                    label: Tr.loudness-norm;
                                     checked: App.loudness-norm;
                                     toggled => { App.toggle-loudness-norm(); }
+                                }
+
+                                ToggleRow {
+                                    label: Tr.skip-silence;
+                                    checked: App.skip-silence;
+                                    toggled => { App.toggle-skip-silence(); }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                // ---- Speed, Pitch & Effects
+                                VerticalLayout {
+                                    spacing: 10px;
+
+                                    Text {
+                                        text: Tr.speed-pitch;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    // Quick FX Presets
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+
+                                        Chip {
+                                            text: Tr.preset-normal;
+                                            chip-height: 28px;
+                                            active: abs(App.playback-speed - 1.0) < 0.02 && abs(App.pitch-semitones) < 0.1 && App.reverb-wet < 0.02;
+                                            clicked => { App.apply-fx-preset("normal"); }
+                                        }
+
+                                        Chip {
+                                            text: Tr.preset-slowed;
+                                            chip-height: 28px;
+                                            active: abs(App.playback-speed - 0.85) < 0.02 && abs(App.pitch-semitones + 2.0) < 0.1 && abs(App.reverb-wet - 0.45) < 0.05;
+                                            clicked => { App.apply-fx-preset("slowed"); }
+                                        }
+
+                                        Chip {
+                                            text: Tr.preset-nightcore;
+                                            chip-height: 28px;
+                                            active: abs(App.playback-speed - 1.25) < 0.02 && abs(App.pitch-semitones - 2.0) < 0.1 && App.reverb-wet < 0.02;
+                                            clicked => { App.apply-fx-preset("nightcore"); }
+                                        }
+                                    }
+
+                                    // Speed chips
+                                    Text {
+                                        text: Tr.speed-label;
+                                        font-size: 12px;
+                                        color: Theme.ink-secondary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "0.5×", val: 0.5 },
+                                            { label: "0.75×", val: 0.75 },
+                                            { label: "0.85×", val: 0.85 },
+                                            { label: "1.0×", val: 1.0 },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 26px;
+                                            active: abs(App.playback-speed - opt.val) < 0.02;
+                                            clicked => { App.set-playback-speed(opt.val); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "1.25×", val: 1.25 },
+                                            { label: "1.5×", val: 1.5 },
+                                            { label: "2.0×", val: 2.0 },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 26px;
+                                            active: abs(App.playback-speed - opt.val) < 0.02;
+                                            clicked => { App.set-playback-speed(opt.val); }
+                                        }
+                                    }
+
+                                    // Pitch chips
+                                    Text {
+                                        text: Tr.pitch-label;
+                                        font-size: 12px;
+                                        color: Theme.ink-secondary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "-4", val: -4.0 },
+                                            { label: "-2", val: -2.0 },
+                                            { label: "0", val: 0.0 },
+                                            { label: "+2", val: 2.0 },
+                                            { label: "+4", val: 4.0 },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 26px;
+                                            active: abs(App.pitch-semitones - opt.val) < 0.1;
+                                            clicked => { App.set-pitch(opt.val); }
+                                        }
+                                    }
+
+                                    // Reverb chips
+                                    Text {
+                                        text: Tr.reverb-label;
+                                        font-size: 12px;
+                                        color: Theme.ink-secondary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "0%", val: 0.0 },
+                                            { label: "25%", val: 0.25 },
+                                            { label: "45%", val: 0.45 },
+                                            { label: "70%", val: 0.70 },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 26px;
+                                            active: abs(App.reverb-wet - opt.val) < 0.04;
+                                            clicked => { App.set-reverb(opt.val); }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                // ---- A-B Loop
+                                VerticalLayout {
+                                    spacing: 8px;
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text {
+                                            text: Tr.ab-loop;
+                                            font-size: 13px;
+                                            color: Theme.ink-primary;
+                                            vertical-alignment: center;
+                                        }
+                                        if App.ab-label != "": Text {
+                                            text: App.ab-label;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: Theme.accent;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+
+                                        Chip {
+                                            text: Tr.set-a;
+                                            chip-height: 28px;
+                                            active: App.ab-a-frac >= 0.0;
+                                            enabled: App.has-track;
+                                            clicked => { App.set-ab-a(); }
+                                        }
+
+                                        Chip {
+                                            text: Tr.set-b;
+                                            chip-height: 28px;
+                                            active: App.ab-b-frac >= 0.0;
+                                            enabled: App.has-track;
+                                            clicked => { App.set-ab-b(); }
+                                        }
+
+                                        Chip {
+                                            text: Tr.clear-ab;
+                                            chip-height: 28px;
+                                            enabled: App.ab-a-frac >= 0.0 || App.ab-b-frac >= 0.0;
+                                            clicked => { App.clear-ab-loop(); }
+                                        }
+                                    }
                                 }
 
                                 Rectangle {
@@ -834,7 +1072,7 @@ export component SettingsPopup inherits PopupWindow {
                                 }
 
                                 ToggleRow {
-                                    label: "Şarkı sözü çevirisi";
+                                    label: Tr.translate;
                                     checked: App.lyrics-translate;
                                     toggled => { App.toggle-lyrics-translate(); }
                                 }
@@ -842,7 +1080,7 @@ export component SettingsPopup inherits PopupWindow {
                                 VerticalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: "Çeviri dili";
+                                        text: Tr.translation-lang;
                                         font-size: 13px;
                                         color: Theme.ink-primary;
                                     }
@@ -894,7 +1132,7 @@ export component SettingsPopup inherits PopupWindow {
                                 }
 
                                 ToggleRow {
-                                    label: "SponsorBlock (bölüm atlama)";
+                                    label: Tr.sponsorblock;
                                     checked: App.sponsorblock;
                                     toggled => { App.toggle-sponsorblock(); }
                                 }
@@ -945,7 +1183,7 @@ export component SettingsPopup inherits PopupWindow {
                                 VerticalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: "Crossfade (Geçiş yumuşatma)";
+                                        text: Tr.crossfade;
                                         font-size: 13px;
                                         color: Theme.ink-primary;
                                     }
@@ -954,7 +1192,7 @@ export component SettingsPopup inherits PopupWindow {
                                         spacing: 6px;
                                         alignment: start;
                                         for opt in [
-                                            { label: "Kapalı", secs: 0 },
+                                            { label: Tr.off, secs: 0 },
                                             { label: "2s", secs: 2 },
                                             { label: "4s", secs: 4 },
                                             { label: "6s", secs: 6 },
@@ -978,7 +1216,7 @@ export component SettingsPopup inherits PopupWindow {
                                     HorizontalLayout {
                                         alignment: space-between;
                                         Text {
-                                            text: "Uyku zamanlayıcısı";
+                                            text: Tr.sleep-timer;
                                             font-size: 13px;
                                             color: Theme.ink-primary;
                                             vertical-alignment: center;
@@ -996,7 +1234,7 @@ export component SettingsPopup inherits PopupWindow {
                                         spacing: 6px;
                                         alignment: start;
                                         for opt in [
-                                            { label: "Kapalı", val: 0 },
+                                            { label: Tr.off, val: 0 },
                                             { label: "15 dk", val: 15 },
                                             { label: "30 dk", val: 30 },
                                             { label: "45 dk", val: 45 },
@@ -1013,7 +1251,7 @@ export component SettingsPopup inherits PopupWindow {
                                         alignment: start;
                                         for opt in [
                                             { label: "60 dk", val: 60 },
-                                            { label: "Şarkı sonu", val: -1 },
+                                            { label: Tr.end-of-track, val: -1 },
                                         ]: Chip {
                                             text: opt.label;
                                             chip-height: 28px;
@@ -1032,7 +1270,7 @@ export component SettingsPopup inherits PopupWindow {
                                     spacing: 10px;
 
                                     ToggleRow {
-                                        label: "15-Bant Ekolayzer";
+                                        label: Tr.equalizer;
                                         checked: App.eq-enabled;
                                         toggled => { App.toggle-eq(); }
                                     }
@@ -1041,11 +1279,11 @@ export component SettingsPopup inherits PopupWindow {
                                         spacing: 5px;
                                         alignment: start;
                                         for p in [
-                                            { label: "Düz", key: "flat" },
-                                            { label: "Bas", key: "bass" },
-                                            { label: "Vokal", key: "vocal" },
-                                            { label: "Rock", key: "rock" },
-                                            { label: "Elektronik", key: "electronic" },
+                                            { label: Tr.eq-flat, key: "flat" },
+                                            { label: Tr.eq-bass, key: "bass" },
+                                            { label: Tr.eq-vocal, key: "vocal" },
+                                            { label: Tr.eq-rock, key: "rock" },
+                                            { label: Tr.eq-electronic, key: "electronic" },
                                         ]: Chip {
                                             text: p.label;
                                             chip-height: 26px;
@@ -1055,7 +1293,7 @@ export component SettingsPopup inherits PopupWindow {
                                         }
 
                                         Chip {
-                                            text: "Sıfırla";
+                                            text: Tr.reset;
                                             chip-height: 26px;
                                             clicked => { App.reset-eq(); }
                                         }
@@ -1159,16 +1397,214 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 2: GİZLİLİK
+                            // ---- TAB 2: BAĞLANTILAR (Discord, ListenBrainz, Last.fm, Spotify Import)
                             if root.active-tab == 2: VerticalLayout {
                                 spacing: 14px;
 
                                 SettingsSection {
-                                    text: "GİZLİLİK";
+                                    text: Tr.tab-connections;
+                                }
+
+                                // Discord Rich Presence
+                                ToggleRow {
+                                    label: Tr.discord-rpc;
+                                    checked: App.discord-rpc;
+                                    toggled => { App.toggle-discord(); }
+                                }
+
+                                Text {
+                                    text: Tr.discord-desc;
+                                    font-size: 11.5px;
+                                    color: Theme.ink-muted;
+                                    wrap: word-wrap;
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                // ListenBrainz Scrobbling
+                                VerticalLayout {
+                                    spacing: 8px;
+
+                                    ToggleRow {
+                                        label: Tr.listenbrainz;
+                                        checked: App.lb-enabled;
+                                        toggled => {
+                                            App.save-scrobble-settings(
+                                                !App.lb-enabled,
+                                                App.lb-token,
+                                                App.lb-server,
+                                                App.lastfm-enabled,
+                                                App.lastfm-key,
+                                                App.lastfm-secret,
+                                                App.lastfm-session,
+                                            );
+                                        }
+                                    }
+
+                                    LineEdit {
+                                        text <=> App.lb-server;
+                                        placeholder-text: "https://api.listenbrainz.org";
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        LineEdit {
+                                            text <=> App.lb-token;
+                                            placeholder-text: "ListenBrainz User Token";
+                                            input-type: password;
+                                            horizontal-stretch: 1;
+                                        }
+
+                                        Chip {
+                                            text: Tr.save;
+                                            chip-height: 30px;
+                                            active: true;
+                                            clicked => {
+                                                App.save-scrobble-settings(
+                                                    App.lb-enabled,
+                                                    App.lb-token,
+                                                    App.lb-server,
+                                                    App.lastfm-enabled,
+                                                    App.lastfm-key,
+                                                    App.lastfm-secret,
+                                                    App.lastfm-session,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                // Last.fm Scrobbling
+                                VerticalLayout {
+                                    spacing: 8px;
+
+                                    ToggleRow {
+                                        label: Tr.lastfm;
+                                        checked: App.lastfm-enabled;
+                                        toggled => {
+                                            App.save-scrobble-settings(
+                                                App.lb-enabled,
+                                                App.lb-token,
+                                                App.lb-server,
+                                                !App.lastfm-enabled,
+                                                App.lastfm-key,
+                                                App.lastfm-secret,
+                                                App.lastfm-session,
+                                            );
+                                        }
+                                    }
+
+                                    LineEdit {
+                                        text <=> App.lastfm-key;
+                                        placeholder-text: "Last.fm API Key";
+                                    }
+
+                                    LineEdit {
+                                        text <=> App.lastfm-secret;
+                                        placeholder-text: "Last.fm API Secret";
+                                        input-type: password;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        LineEdit {
+                                            text <=> App.lastfm-session;
+                                            placeholder-text: "Last.fm Session Key";
+                                            input-type: password;
+                                            horizontal-stretch: 1;
+                                        }
+
+                                        Chip {
+                                            text: Tr.save;
+                                            chip-height: 30px;
+                                            active: true;
+                                            clicked => {
+                                                App.save-scrobble-settings(
+                                                    App.lb-enabled,
+                                                    App.lb-token,
+                                                    App.lb-server,
+                                                    App.lastfm-enabled,
+                                                    App.lastfm-key,
+                                                    App.lastfm-secret,
+                                                    App.lastfm-session,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
+                                }
+
+                                // Spotify Public Playlist Importer
+                                VerticalLayout {
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: Tr.spotify-import;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        sp-url := LineEdit {
+                                            placeholder-text: Tr.spotify-placeholder;
+                                            horizontal-stretch: 1;
+                                            enabled: !App.spotify-busy;
+                                            accepted => {
+                                                if !App.spotify-busy && self.text != "" {
+                                                    App.import-spotify-playlist(self.text);
+                                                }
+                                            }
+                                        }
+
+                                        Chip {
+                                            text: App.spotify-busy ? Tr.importing : Tr.import-btn;
+                                            chip-height: 30px;
+                                            active: !App.spotify-busy;
+                                            enabled: !App.spotify-busy;
+                                            clicked => {
+                                                if sp-url.text != "" {
+                                                    App.import-spotify-playlist(sp-url.text);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if App.spotify-status != "": Text {
+                                        text: App.spotify-status;
+                                        font-size: 12px;
+                                        color: Theme.ink-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            // ---- TAB 3: GİZLİLİK
+                            if root.active-tab == 3: VerticalLayout {
+                                spacing: 14px;
+
+                                SettingsSection {
+                                    text: Tr.tab-privacy;
                                 }
 
                                 ToggleRow {
-                                    label: "Arama geçmişini duraklat";
+                                    label: Tr.pause-search-history;
                                     checked: App.pause-search-history;
                                     toggled => { App.toggle-pause-search-history(); }
                                 }
@@ -1188,7 +1624,7 @@ export component SettingsPopup inherits PopupWindow {
                                 HorizontalLayout {
                                     alignment: start;
                                     Chip {
-                                        text: "Arama geçmişini temizle";
+                                        text: Tr.clear-search-history;
                                         chip-height: 32px;
                                         enabled: App.search-history.length > 0;
                                         clicked => { App.clear-search-history(); }
@@ -1198,23 +1634,86 @@ export component SettingsPopup inherits PopupWindow {
                                 HorizontalLayout {
                                     alignment: start;
                                     Chip {
-                                        text: "Akış önbelleğini temizle";
+                                        text: Tr.clear-cache;
                                         chip-height: 32px;
                                         clicked => { App.clear-stream-cache(); }
                                     }
                                 }
                             }
 
-                            // ---- TAB 3: DİL & KONUM
-                            if root.active-tab == 3: VerticalLayout {
+                            // ---- TAB 4: DİL & KONUM
+                            if root.active-tab == 4: VerticalLayout {
                                 spacing: 14px;
 
                                 SettingsSection {
-                                    text: "DİL & KONUM";
+                                    text: Tr.tab-language;
+                                }
+
+                                VerticalLayout {
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: Tr.ui-language;
+                                        font-size: 13px;
+                                        color: Theme.ink-primary;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "Türkçe", code: "tr" },
+                                            { label: "English", code: "en" },
+                                            { label: "Español", code: "es" },
+                                            { label: "Deutsch", code: "de" },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.ui-lang == opt.code;
+                                            clicked => { App.set-ui-lang(opt.code); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "Français", code: "fr" },
+                                            { label: "Português", code: "pt" },
+                                            { label: "Русский", code: "ru" },
+                                            { label: "日本語", code: "ja" },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.ui-lang == opt.code;
+                                            clicked => { App.set-ui-lang(opt.code); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for opt in [
+                                            { label: "한국어", code: "ko" },
+                                            { label: "简体中文", code: "zh" },
+                                            { label: "Italiano", code: "it" },
+                                            { label: "العربية", code: "ar" },
+                                        ]: Chip {
+                                            text: opt.label;
+                                            chip-height: 28px;
+                                            active: App.ui-lang == opt.code;
+                                            clicked => { App.set-ui-lang(opt.code); }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 1px;
+                                    background: Theme.border-hairline;
                                 }
 
                                 Text {
-                                    text: "Listeler ülkesi";
+                                    text: Tr.charts-country;
                                     font-size: 13px;
                                     color: Theme.ink-primary;
                                 }
@@ -1240,12 +1739,12 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 4: HAKKINDA
-                            if root.active-tab == 4: VerticalLayout {
+                            // ---- TAB 5: HAKKINDA
+                            if root.active-tab == 5: VerticalLayout {
                                 spacing: 14px;
 
                                 SettingsSection {
-                                    text: "HAKKINDA";
+                                    text: Tr.tab-about;
                                 }
 
                                 HorizontalLayout {
@@ -1279,7 +1778,7 @@ export component SettingsPopup inherits PopupWindow {
                                         }
 
                                         Text {
-                                            text: "Hafif yerel YouTube Music istemcisi (Rust + Slint)";
+                                            text: Tr.about-tagline;
                                             font-size: 12px;
                                             color: Theme.ink-secondary;
                                             wrap: word-wrap;
@@ -1297,7 +1796,7 @@ export component SettingsPopup inherits PopupWindow {
                                         padding: 14px;
                                         spacing: 10px;
                                         Text {
-                                            text: "Yeni sürüm mevcut: " + App.update-version;
+                                            text: Tr.update-available + ": " + App.update-version;
                                             font-size: 13px;
                                             font-weight: 600;
                                             color: Theme.ink-primary;
@@ -1307,14 +1806,14 @@ export component SettingsPopup inherits PopupWindow {
                                             spacing: 8px;
                                             alignment: start;
                                             Chip {
-                                                text: "İndir";
+                                                text: Tr.download;
                                                 chip-height: 28px;
                                                 active: true;
                                                 clicked => { App.open-update-url(); }
                                             }
 
                                             Chip {
-                                                text: "Bağlantıyı kopyala";
+                                                text: Tr.copy-link;
                                                 chip-height: 28px;
                                                 clicked => { App.copy-update-url(); }
                                             }
@@ -1330,7 +1829,7 @@ export component SettingsPopup inherits PopupWindow {
                                 HorizontalLayout {
                                     alignment: start;
                                     Chip {
-                                        text: "Klavye kısayolları (?)";
+                                        text: Tr.shortcuts-btn;
                                         chip-height: 32px;
                                         clicked => {
                                             root.close();
@@ -1340,8 +1839,8 @@ export component SettingsPopup inherits PopupWindow {
                                 }
                             }
 
-                            // ---- TAB 6: GÜNLÜK & BAŞLATMA SÜRELERİ
-                            if root.active-tab == 6: VerticalLayout {
+                            // ---- TAB 7: GÜNLÜK & BAŞLATMA SÜRELERİ
+                            if root.active-tab == 7: VerticalLayout {
                                 spacing: 10px;
 
                                 HorizontalLayout {
@@ -1349,7 +1848,7 @@ export component SettingsPopup inherits PopupWindow {
                                     alignment: start;
 
                                     Chip {
-                                        text: "Günlük";
+                                        text: Tr.tab-logs;
                                         chip-height: 28px;
                                         active: root.log-subtab == 0;
                                         clicked => {
@@ -1359,7 +1858,7 @@ export component SettingsPopup inherits PopupWindow {
                                     }
 
                                     Chip {
-                                        text: "Başlatma Süreleri";
+                                        text: Tr.start-times;
                                         chip-height: 28px;
                                         active: root.log-subtab == 1;
                                         clicked => {
@@ -1374,19 +1873,19 @@ export component SettingsPopup inherits PopupWindow {
                                     alignment: start;
 
                                     Chip {
-                                        text: "Yenile";
+                                        text: Tr.refresh;
                                         chip-height: 28px;
                                         clicked => { App.refresh-logs(); }
                                     }
 
                                     Chip {
-                                        text: "Kopyala";
+                                        text: Tr.copy;
                                         chip-height: 28px;
                                         clicked => { App.copy-logs(); }
                                     }
 
                                     Chip {
-                                        text: "Temizle";
+                                        text: Tr.clear;
                                         chip-height: 28px;
                                         clicked => { App.clear-logs(); }
                                     }
@@ -1407,19 +1906,19 @@ export component SettingsPopup inherits PopupWindow {
                                     HorizontalLayout {
                                         spacing: 6px;
                                         Chip {
-                                            text: "Yenile";
+                                            text: Tr.refresh;
                                             chip-height: 28px;
                                             clicked => { App.refresh-logs(); }
                                         }
 
                                         Chip {
-                                            text: "Kopyala";
+                                            text: Tr.copy;
                                             chip-height: 28px;
                                             clicked => { App.copy-start-times(); }
                                         }
 
                                         Chip {
-                                            text: "Temizle";
+                                            text: Tr.clear;
                                             chip-height: 28px;
                                             clicked => { App.clear-start-times(); }
                                         }
@@ -1488,7 +1987,7 @@ export component PlaylistPickerPopup inherits PopupWindow {
             padding: 18px;
             spacing: 12px;
             Text {
-                text: "Çalma listesine ekle";
+                text: Tr.add-to-playlist-title;
                 font-size: 15.5px;
                 font-weight: 600;
                 color: Theme.ink-primary;
@@ -1497,14 +1996,14 @@ export component PlaylistPickerPopup inherits PopupWindow {
             Rectangle {
                 vertical-stretch: 1;
                 if App.picker-loading: Text {
-                    text: "Listeler yükleniyor…";
+                    text: Tr.loading-playlists;
                     font-size: 13px;
                     color: Theme.ink-secondary;
                     vertical-alignment: center;
                     horizontal-alignment: center;
                 }
                 if !App.picker-loading && App.picker-playlists.length == 0: Text {
-                    text: "Henüz çalma listen yok.";
+                    text: Tr.no-playlists;
                     font-size: 13px;
                     color: Theme.ink-secondary;
                     vertical-alignment: center;
@@ -1546,7 +2045,7 @@ export component PlaylistPickerPopup inherits PopupWindow {
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for label[i] in ["Gizli", "Liste dışı", "Herkese açık"]: Chip {
+                for label[i] in [Tr.privacy-private, Tr.privacy-unlisted, Tr.privacy-public]: Chip {
                     text: label;
                     active: root.new-privacy == i;
                     clicked => {
@@ -1558,7 +2057,7 @@ export component PlaylistPickerPopup inherits PopupWindow {
             HorizontalLayout {
                 spacing: 8px;
                 new-pl := LineEdit {
-                    placeholder-text: "Yeni liste adı…";
+                    placeholder-text: Tr.playlist-name-placeholder;
                     horizontal-stretch: 1;
                     accepted => {
                         if self.text != "" {
@@ -1571,7 +2070,7 @@ export component PlaylistPickerPopup inherits PopupWindow {
                 }
 
                 Chip {
-                    text: "Oluştur";
+                    text: Tr.create;
                     clicked => {
                         if new-pl.text != "" {
                             App.create-and-add-playlist(new-pl.text, root.new-privacy);
@@ -1637,7 +2136,7 @@ export component StatsPopup inherits PopupWindow {
                     padding-right: 12px;
                     alignment: space-between;
                     Text {
-                        text: "Meraklısı için istatistikler";
+                        text: Tr.stats-for-nerds;
                         font-size: 14.5px;
                         font-weight: 600;
                         color: Theme.ink-primary;
@@ -1688,7 +2187,7 @@ export component StatsPopup inherits PopupWindow {
                     StatsRow { label: "Loudness (dB)"; value: App.stats-loudness; }
                     StatsRow { label: "Dosya Boyutu"; value: App.stats-size; }
                     StatsRow { label: "Tampon (%)"; value: App.stats-buffer; }
-                    StatsRow { label: "Ses Kalitesi"; value: App.stats-quality; }
+                    StatsRow { label: Tr.audio-quality; value: App.stats-quality; }
                 }
             }
         }
@@ -1774,7 +2273,7 @@ export component ShortcutsPopup inherits Rectangle {
                     alignment: space-between;
 
                     Text {
-                        text: "Klavye Kısayolları";
+                        text: Tr.shortcuts-title;
                         font-size: 15px;
                         font-weight: 600;
                         color: Theme.ink-primary;
@@ -1839,11 +2338,12 @@ export component ShortcutsPopup inherits Rectangle {
                             { keys: "Ctrl + ← / →", desc: "Önceki / Sonraki şarkı" },
                             { keys: "↑ / ↓", desc: "Ses +%5 / -%5" },
                             { keys: "M", desc: "Sesi kapat / aç" },
+                            { keys: "Ctrl + M", desc: Tr.mini-player },
                             { keys: "L", desc: "Beğen / Beğeniyi kaldır" },
                             { keys: "Ctrl + K / Ctrl + F", desc: "Arama çubuğuna odaklan" },
                             { keys: "Alt + ←", desc: "Geri git" },
-                            { keys: "F11", desc: "Tam Ekran Odak / Karaoke Modu" },
-                            { keys: "?", desc: "Klavye kısayolları" },
+                            { keys: "F11", desc: Tr.focus-mode },
+                            { keys: "?", desc: Tr.shortcuts-title },
                             { keys: "Esc", desc: "Açık pencereyi / Odak modunu kapat" },
                         ]: ShortcutRow {
                             keys: row.keys;

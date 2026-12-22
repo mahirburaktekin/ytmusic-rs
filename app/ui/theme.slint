@@ -2,29 +2,81 @@
 // small building blocks (icons, icon buttons, covers) used by every view.
 // Visual system: Obsidian Studio (Dark) & Warm Paper (Light).
 
+import { Tr } from "i18n.slint";
+
 export global Theme {
     in-out property <bool> night: true;
+    in-out property <string> preset: "apple";
 
-    // Signature Apple Music red accent
-    in-out property <color> accent: root.night ? #FA435C : #D9233D;
+    // Signature accent (dynamically updated per preset in Rust)
+    in-out property <color> accent:
+        root.preset == "paper" || !root.night ? #D9233D :
+        root.preset == "midnight" ? #5B9BFF :
+        root.preset == "rose" ? #FB568C :
+        #FA435C;
     in-out property <color> accent-ink: #FFFFFF;
-    out property <color> apple-red: #FA435C;
+    out property <color> apple-red: root.accent;
 
-    // Core Apple Music Pure Black (Dark) & Warm Paper (Light) surfaces
-    out property <color> bg-base: root.night ? #000000 : #F6F5F1;
-    out property <color> bg-rail: root.night ? #000000 : #EFEDE7;
-    out property <color> bg-panel: root.night ? #000000 : #FFFFFF;
-    out property <color> bg-elevated: root.night ? #141416 : #E9E6DF;
-    out property <color> bg-glass: root.night ? #000000 : #FFFFFFEB;
+    // 5 curated theme presets: Apple Dark, OLED Black, Midnight Indigo, Warm Paper Light, Rose Noir
+    out property <color> bg-base:
+        root.preset == "paper" || !root.night ? #F6F5F1 :
+        root.preset == "oled" ? #000000 :
+        root.preset == "midnight" ? #080C17 :
+        root.preset == "rose" ? #12090D :
+        #0B0B0E;
+    out property <color> bg-rail:
+        root.preset == "paper" || !root.night ? #EFEDE7 :
+        root.preset == "oled" ? #000000 :
+        root.preset == "midnight" ? #050811 :
+        root.preset == "rose" ? #0C0609 :
+        #070709;
+    out property <color> bg-panel:
+        root.preset == "paper" || !root.night ? #FFFFFF :
+        root.preset == "oled" ? #000000 :
+        root.preset == "midnight" ? #0D1324 :
+        root.preset == "rose" ? #190D13 :
+        #111115;
+    out property <color> bg-elevated:
+        root.preset == "paper" || !root.night ? #E9E6DF :
+        root.preset == "oled" ? #0E0E10 :
+        root.preset == "midnight" ? #161F36 :
+        root.preset == "rose" ? #27151F :
+        #1A1A20;
+    out property <color> bg-glass:
+        root.preset == "paper" || !root.night ? #FFFFFFEB :
+        root.preset == "oled" ? #000000F2 :
+        root.preset == "midnight" ? #080C17EE :
+        root.preset == "rose" ? #12090DEE :
+        #0B0B0EEF;
 
     // Crisp 1px borders
-    out property <color> border-hairline: root.night ? #FFFFFF16 : #11121514;
-    out property <color> border-hover: root.night ? #FFFFFF2A : #11121528;
+    out property <color> border-hairline:
+        root.preset == "paper" || !root.night ? #11121514 :
+        root.preset == "midnight" ? #93C5FD1E :
+        root.preset == "rose" ? #FBCFE81E :
+        #FFFFFF16;
+    out property <color> border-hover:
+        root.preset == "paper" || !root.night ? #11121528 :
+        root.preset == "midnight" ? #93C5FD38 :
+        root.preset == "rose" ? #FBCFE836 :
+        #FFFFFF2A;
 
     // Typography inks
-    out property <color> ink-primary: root.night ? #F5F5F7 : #121316;
-    out property <color> ink-secondary: root.night ? #A0A0A8 : #525866;
-    out property <color> ink-muted: root.night ? #72727A : #7C8494;
+    out property <color> ink-primary:
+        root.preset == "paper" || !root.night ? #121316 :
+        root.preset == "midnight" ? #F0F5FF :
+        root.preset == "rose" ? #FDF2F8 :
+        #F5F5F7;
+    out property <color> ink-secondary:
+        root.preset == "paper" || !root.night ? #525866 :
+        root.preset == "midnight" ? #94A3C4 :
+        root.preset == "rose" ? #C49EB0 :
+        #A0A0A8;
+    out property <color> ink-muted:
+        root.preset == "paper" || !root.night ? #7C8494 :
+        root.preset == "midnight" ? #647499 :
+        root.preset == "rose" ? #8C6A7B :
+        #72727A;
 
     // Semantic aliases kept for component compatibility
     out property <color> orange: root.accent;
@@ -42,8 +94,8 @@ export global Theme {
     out property <color> line: root.border-hairline;
     out property <color> divider: root.border-hover;
     out property <color> icon: root.ink-secondary;
-    out property <color> hover: root.night ? #FFFFFF10 : #1112150D;
-    out property <color> bell-dot: #FA435C;
+    out property <color> hover: root.preset == "paper" || !root.night ? #1112150D : #FFFFFF10;
+    out property <color> bell-dot: root.accent;
 
     // Placeholder cover art gradients. Index 8 is the "now playing" gradient.
     out property <[brush]> covers: [
@@ -447,6 +499,57 @@ export global App {
     callback win-maximize();
     callback win-close();
     callback win-resize(int);
+
+    // ---- localization, theme presets, live spectrum, DSP, A-B loop, karaoke, mini player, connections
+    in property <string> ui-lang: "tr";
+    in property <string> theme-preset: "apple";
+    in property <[float]> spectrum;
+    in property <bool> spectrum-enabled: true;
+    in property <float> playback-speed: 1.0;
+    in property <float> pitch-semitones: 0.0;
+    in property <float> reverb-wet: 0.0;
+    in property <bool> skip-silence: false;
+    in property <float> ab-a-frac: -1.0;
+    in property <float> ab-b-frac: -1.0;
+    in property <string> ab-label;
+    in property <float> lyric-progress: 0.0;
+    in property <string> lyric-sung;
+    in property <string> lyric-unsung;
+    in property <string> lyric-offset-text: "0.00s";
+    in-out property <bool> mini-mode: false;
+    in-out property <bool> always-on-top: false;
+    in-out property <string> page-filter;
+    in property <bool> discord-rpc: true;
+    in property <bool> global-hotkeys: true;
+    in property <bool> lb-enabled: false;
+    in-out property <string> lb-token;
+    in-out property <string> lb-server: "https://api.listenbrainz.org";
+    in property <bool> lastfm-enabled: false;
+    in-out property <string> lastfm-key;
+    in-out property <string> lastfm-secret;
+    in-out property <string> lastfm-session;
+    in property <bool> spotify-busy: false;
+    in property <string> spotify-status;
+
+    callback set-ui-lang(string);
+    callback set-theme-preset(string);
+    callback toggle-spectrum();
+    callback set-playback-speed(float);
+    callback set-pitch(float);
+    callback set-reverb(float);
+    callback apply-fx-preset(string);
+    callback toggle-skip-silence();
+    callback set-ab-a();
+    callback set-ab-b();
+    callback clear-ab-loop();
+    callback adjust-lyric-offset(int);
+    callback toggle-mini-mode();
+    callback toggle-always-on-top();
+    callback set-page-filter(string);
+    callback toggle-discord();
+    callback toggle-global-hotkeys();
+    callback save-scrobble-settings(bool, string, string, bool, string, string, string);
+    callback import-spotify-playlist(string);
 }
 
 // ------------------------------------------------------------- building blocks
@@ -510,6 +613,8 @@ export global Icons {
     out property <string> maximize: "M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7";
     out property <string> minimize: "M4 14h6v6 M20 10h-6V4 M14 10l7-7 M3 21l7-7";
     out property <string> chart: "M4 20h16 M7 16v-5 M12 16V6 M17 16v-8";
+    out property <string> mini-player: "M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2z M12 13h7v5h-7z";
+    out property <string> pin: "M12 17v5 M9 4h6l-1 6 3 3v2H7v-2l3-3z";
 }
 
 /// Transparent icon button with crisp 100ms hover tint.
@@ -599,7 +704,7 @@ export component SectionHeader inherits HorizontalLayout {
     }
 
     if root.link: Text {
-        text: "Tümünü gör";
+        text: Tr.see-all;
         font-size: 13px;
         font-weight: 500;
         color: ta.has-hover ? Theme.accent : Theme.ink-muted;
@@ -672,21 +777,21 @@ export component PillButton inherits Rectangle {
     }
 }
 
-/// Lyrics header: "Çeviri" on/off pill plus the translation status.
+/// Lyrics header: "Çeviri" on/off pill, synced lyric offset pills (-0.25s / offset / +0.25s), and translation status.
 export component LyricsTranslateBar inherits HorizontalLayout {
-    spacing: 8px;
+    spacing: 6px;
     alignment: start;
     height: 26px;
     pill := Rectangle {
-        width: label.preferred-width + 22px;
+        width: label.preferred-width + 20px;
         border-radius: 13px;
         background: App.lyrics-translate ? Theme.accent : (ta.has-hover ? Theme.hover : transparent);
         border-width: 1px;
         border-color: App.lyrics-translate ? Theme.accent : (ta.has-hover ? Theme.border-hover : Theme.border-hairline);
         animate background { duration: 140ms; easing: ease-out; }
         label := Text {
-            text: "Çeviri";
-            font-size: 12px;
+            text: Tr.translate;
+            font-size: 11.5px;
             font-weight: 600;
             color: App.lyrics-translate ? Theme.accent-ink : Theme.ink-secondary;
         }
@@ -695,9 +800,67 @@ export component LyricsTranslateBar inherits HorizontalLayout {
             clicked => { App.toggle-lyrics-translate(); }
         }
     }
+
+    if App.lyrics-synced: HorizontalLayout {
+        spacing: 3px;
+        alignment: start;
+
+        Rectangle {
+            width: minus-lbl.preferred-width + 12px;
+            border-radius: 12px;
+            background: minus-ta.has-hover ? Theme.hover : transparent;
+            border-width: 1px;
+            border-color: minus-ta.has-hover ? Theme.border-hover : Theme.border-hairline;
+            animate background { duration: 120ms; easing: ease-out; }
+            minus-lbl := Text {
+                text: "-0.25s";
+                font-size: 10.5px;
+                font-weight: 600;
+                color: minus-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+            }
+            minus-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { App.adjust-lyric-offset(-250); }
+            }
+        }
+
+        Rectangle {
+            width: off-lbl.preferred-width + 12px;
+            border-radius: 12px;
+            background: App.lyric-offset-text != "0.00s" ? Theme.accent.with-alpha(0.16) : transparent;
+            border-width: 1px;
+            border-color: App.lyric-offset-text != "0.00s" ? Theme.accent.with-alpha(0.42) : Theme.border-hairline;
+            off-lbl := Text {
+                text: App.lyric-offset-text;
+                font-size: 10.5px;
+                font-weight: 600;
+                color: App.lyric-offset-text != "0.00s" ? Theme.accent : Theme.ink-muted;
+            }
+        }
+
+        Rectangle {
+            width: plus-lbl.preferred-width + 12px;
+            border-radius: 12px;
+            background: plus-ta.has-hover ? Theme.hover : transparent;
+            border-width: 1px;
+            border-color: plus-ta.has-hover ? Theme.border-hover : Theme.border-hairline;
+            animate background { duration: 120ms; easing: ease-out; }
+            plus-lbl := Text {
+                text: "+0.25s";
+                font-size: 10.5px;
+                font-weight: 600;
+                color: plus-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;
+            }
+            plus-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { App.adjust-lyric-offset(250); }
+            }
+        }
+    }
+
     if App.lyrics-translate && App.lyrics-tr-status != "": Text {
         text: App.lyrics-tr-status;
-        font-size: 11.5px;
+        font-size: 11px;
         color: Theme.ink-muted;
         vertical-alignment: center;
         overflow: elide;
@@ -1071,7 +1234,7 @@ export component ShelfView inherits VerticalLayout {
             background: see-ta.has-hover ? Theme.hover : transparent;
             animate background { duration: 100ms; easing: ease-out; }
             see-all-txt := Text {
-                text: "Tümünü gör";
+                text: Tr.see-all;
                 font-size: 12.5px;
                 font-weight: 500;
                 color: see-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary;

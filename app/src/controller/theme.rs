@@ -1,19 +1,76 @@
 //! Theme switching, cover-derived window tint and waveform helpers.
 
 use slint::{ComponentHandle, Image};
+use ytm_core::{PlaylistPrivacy, Request, SearchFilter, SearchResults, ShelfItem};
 
 use crate::convert::cover_index;
 use crate::{App, Theme};
 
-use super::{Controller, WAVE_BARS};
+use super::{dispatch, friendly_error, Controller, Pending, SpotifyImportState, WAVE_BARS};
+
+pub(super) fn normalize_preset(preset: &str) -> &'static str {
+    match preset.trim().to_ascii_lowercase().as_str() {
+        "oled" => "oled",
+        "midnight" => "midnight",
+        "paper" => "paper",
+        "rose" => "rose",
+        _ => "apple",
+    }
+}
+
+pub(super) fn preset_accent_color(preset: &str, night: bool) -> (slint::Color, slint::Color) {
+    let white = slint::Color::from_rgb_u8(0xFF, 0xFF, 0xFF);
+    match preset {
+        "midnight" => (slint::Color::from_rgb_u8(0x5B, 0x9B, 0xFF), white),
+        "rose" => (slint::Color::from_rgb_u8(0xFB, 0x56, 0x8C), white),
+        _ => accent_color(None, night),
+    }
+}
 
 impl Controller {
+    pub(super) fn set_ui_lang(&mut self, code: String) {
+        let lang = crate::i18n::normalize_lang(&code);
+        self.prefs.ui_lang = lang.to_owned();
+        self.save_prefs();
+        self.with_app(|a| a.set_ui_lang(lang.into()));
+        if let Some(ui) = self.ui.upgrade() {
+            crate::i18n::apply_to_ui(&ui, lang);
+        }
+        self.toast(crate::i18n::language_name(lang));
+    }
+
+    pub(super) fn set_theme_preset(&mut self, preset: String) {
+        let norm = normalize_preset(&preset);
+        let night = norm != "paper";
+        self.prefs.theme_preset = norm.to_owned();
+        self.save_prefs();
+        crate::config::save_night(night);
+        if let Some(ui) = self.ui.upgrade() {
+            let t = ui.global::<Theme>();
+            t.set_preset(norm.into());
+            t.set_night(night);
+            ui.global::<App>().set_theme_preset(norm.into());
+        }
+        self.apply_tint();
+    }
+
     pub(super) fn toggle_night(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let t = ui.global::<Theme>();
         let night = !t.get_night();
-        t.set_night(night);
+        let next_preset = if !night {
+            "paper"
+        } else if self.prefs.theme_preset == "paper" {
+            "apple"
+        } else {
+            normalize_preset(&self.prefs.theme_preset)
+        };
+        self.prefs.theme_preset = next_preset.to_owned();
+        self.save_prefs();
         crate::config::save_night(night);
+        t.set_preset(next_preset.into());
+        t.set_night(night);
+        ui.global::<App>().set_theme_preset(next_preset.into());
         self.apply_tint();
     }
 
@@ -34,13 +91,14 @@ impl Controller {
     }
 
     /// Window ambient tint and dynamic signature accent colour derived from the
-    /// current cover art.
+    /// current cover art & theme preset.
     pub(super) fn apply_tint(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let t = ui.global::<Theme>();
         let night = t.get_night();
+        let preset = normalize_preset(&self.prefs.theme_preset);
         let tint = tint_color(self.cover_rgb, night);
-        let (accent, accent_ink) = accent_color(self.cover_rgb, night);
+        let (accent, accent_ink) = preset_accent_color(preset, night);
         t.set_accent(accent);
         t.set_accent_ink(accent_ink);
         ui.global::<App>().set_tint(tint);
@@ -79,6 +137,251 @@ impl Controller {
         self.prefs.viz_intensity = i;
         self.save_prefs();
         self.apply_viz_settings();
+    }
+
+    pub(super) fn toggle_spectrum(&mut self) {
+        self.prefs.spectrum_enabled = !self.prefs.spectrum_enabled;
+        let on = self.prefs.spectrum_enabled;
+        self.save_prefs();
+        crate::visualizer::set_spectrum_enabled(on);
+        self.with_app(|a| a.set_spectrum_enabled(on));
+    }
+
+    pub(super) fn toggle_discord(&mut self) {
+        self.prefs.discord_rpc = !self.prefs.discord_rpc;
+        let on = self.prefs.discord_rpc;
+        self.save_prefs();
+        self.discord.set_enabled(on);
+        self.with_app(|a| a.set_discord_rpc(on));
+        if on {
+            self.sync_discord();
+        }
+    }
+
+    pub(super) fn toggle_global_hotkeys(&mut self) {
+        self.prefs.global_hotkeys = !self.prefs.global_hotkeys;
+        let on = self.prefs.global_hotkeys;
+        self.save_prefs();
+        self.hotkeys.set_enabled(on);
+        self.with_app(|a| a.set_global_hotkeys(on));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn save_scrobble_settings(
+        &mut self,
+        lb_on: bool,
+        lb_token: String,
+        lb_server: String,
+        lfm_on: bool,
+        lfm_key: String,
+        lfm_secret: String,
+        lfm_session: String,
+    ) {
+        let server = lb_server.trim();
+        let lb_server_norm = if server.is_empty() {
+            crate::scrobble::DEFAULT_LB_SERVER.to_owned()
+        } else {
+            server.to_owned()
+        };
+        let cfg = crate::scrobble::ScrobbleConfig {
+            lb_enabled: lb_on,
+            lb_token: lb_token.trim().to_owned(),
+            lb_server: lb_server_norm,
+            lastfm_enabled: lfm_on,
+            lastfm_api_key: lfm_key.trim().to_owned(),
+            lastfm_api_secret: lfm_secret.trim().to_owned(),
+            lastfm_session_key: lfm_session.trim().to_owned(),
+        };
+        self.prefs.scrobble = cfg.clone();
+        self.save_prefs();
+        self.scrobble.set_config(cfg.clone());
+        self.with_app(|a| {
+            a.set_lb_enabled(cfg.lb_enabled);
+            a.set_lb_token(cfg.lb_token.as_str().into());
+            a.set_lb_server(cfg.lb_server.as_str().into());
+            a.set_lastfm_enabled(cfg.lastfm_enabled);
+            a.set_lastfm_key(cfg.lastfm_api_key.as_str().into());
+            a.set_lastfm_secret(cfg.lastfm_api_secret.as_str().into());
+            a.set_lastfm_session(cfg.lastfm_session_key.as_str().into());
+        });
+        self.toast("Scrobble ayarları kaydedildi");
+    }
+
+    // ------------------------------------------------------------ Spotify public playlist import
+
+    pub(super) fn import_spotify_playlist(&mut self, url: String) {
+        let trimmed = url.trim().to_owned();
+        if trimmed.is_empty() || self.spotify_import.is_some() {
+            return;
+        }
+        if !self.signed_in {
+            let msg = "Çalma listesi içe aktarmak için Google hesabınla giriş yap";
+            self.with_app(|a| {
+                a.set_spotify_busy(false);
+                a.set_spotify_status(msg.into());
+            });
+            self.toast(msg);
+            return;
+        }
+        self.spotify_import = Some(SpotifyImportState {
+            name: String::new(),
+            tracks: Vec::new(),
+            next_idx: 0,
+            matched_ids: Vec::new(),
+        });
+        self.with_app(|a| {
+            a.set_spotify_busy(true);
+            a.set_spotify_status("Spotify çalma listesi alınıyor…".into());
+        });
+        let _ = std::thread::Builder::new()
+            .name("ytm-spotify-import".into())
+            .spawn(move || {
+                let res = crate::spotify_import::fetch_public_playlist(&trimmed);
+                let _ = slint::invoke_from_event_loop(move || {
+                    dispatch(move |c| c.on_spotify_playlist_fetched(res));
+                });
+            });
+    }
+
+    pub(super) fn on_spotify_playlist_fetched(
+        &mut self,
+        res: Result<crate::spotify_import::SpotifyPlaylist, String>,
+    ) {
+        match res {
+            Err(e) => {
+                self.spotify_import = None;
+                self.with_app(|a| {
+                    a.set_spotify_busy(false);
+                    a.set_spotify_status(e.as_str().into());
+                });
+                self.toast(&e);
+            }
+            Ok(playlist) => {
+                let tracks: Vec<_> = playlist.tracks.into_iter().take(40).collect();
+                if tracks.is_empty() {
+                    let msg = "Spotify çalma listesinde parça bulunamadı";
+                    self.spotify_import = None;
+                    self.with_app(|a| {
+                        a.set_spotify_busy(false);
+                        a.set_spotify_status(msg.into());
+                    });
+                    self.toast(msg);
+                    return;
+                }
+                self.spotify_import = Some(SpotifyImportState {
+                    name: playlist.name,
+                    tracks,
+                    next_idx: 0,
+                    matched_ids: Vec::new(),
+                });
+                self.spotify_search_next();
+            }
+        }
+    }
+
+    fn spotify_search_next(&mut self) {
+        let Some(state) = self.spotify_import.as_ref() else { return };
+        let total = state.tracks.len();
+        if state.next_idx < total {
+            let idx = state.next_idx;
+            let track = &state.tracks[idx];
+            let query = if track.artist.trim().is_empty() {
+                track.title.trim().to_owned()
+            } else {
+                format!("{} {}", track.title.trim(), track.artist.trim())
+            };
+            let matched = state.matched_ids.len();
+            let status = format!("Eşleştiriliyor {}/{} ({} bulundu)…", idx + 1, total, matched);
+            self.with_app(|a| a.set_spotify_status(status.into()));
+            self.send(
+                Request::Search {
+                    query,
+                    filter: SearchFilter::Songs,
+                    continuation: None,
+                },
+                Pending::SpotifySearch { idx },
+            );
+        } else {
+            let name = state.name.clone();
+            let video_ids = state.matched_ids.clone();
+            let matched = video_ids.len();
+            if video_ids.is_empty() {
+                let msg = "YouTube Music'te eşleşen parça bulunamadı.";
+                self.spotify_import = None;
+                self.with_app(|a| {
+                    a.set_spotify_busy(false);
+                    a.set_spotify_status(msg.into());
+                });
+                self.toast(msg);
+                return;
+            }
+            let status = format!("\"{name}\" oluşturuluyor ({matched}/{total} parça)…");
+            self.with_app(|a| a.set_spotify_status(status.into()));
+            self.send(
+                Request::CreatePlaylist {
+                    title: name.clone(),
+                    description: "Spotify'dan içe aktarıldı".to_owned(),
+                    video_ids,
+                    privacy: PlaylistPrivacy::Private,
+                },
+                Pending::SpotifyCreate { name, matched, total },
+            );
+        }
+    }
+
+    pub(super) fn on_spotify_search_result(&mut self, idx: usize, r: SearchResults) {
+        let Some(state) = self.spotify_import.as_mut() else { return };
+        if state.next_idx != idx {
+            return;
+        }
+        let found_id = r
+            .songs
+            .first()
+            .map(|t| t.video_id.clone())
+            .or(match r.top_result {
+                Some(ShelfItem::Track(t)) => Some(t.video_id),
+                _ => None,
+            })
+            .or_else(|| r.videos.first().map(|t| t.video_id.clone()));
+        if let Some(vid) = found_id {
+            if !vid.is_empty() && !state.matched_ids.contains(&vid) {
+                state.matched_ids.push(vid);
+            }
+        }
+        state.next_idx = idx + 1;
+        self.spotify_search_next();
+    }
+
+    pub(super) fn on_spotify_search_error(&mut self, idx: usize) {
+        let Some(state) = self.spotify_import.as_mut() else { return };
+        if state.next_idx != idx {
+            return;
+        }
+        state.next_idx = idx + 1;
+        self.spotify_search_next();
+    }
+
+    pub(super) fn on_spotify_created(&mut self, name: String, matched: usize, total: usize) {
+        self.spotify_import = None;
+        self.user_playlists.clear();
+        self.user_playlists_loaded = false;
+        self.fetch_sidebar_playlists();
+        let msg = format!("İçe aktarıldı: \"{name}\" ({matched}/{total} parça)");
+        self.with_app(|a| {
+            a.set_spotify_busy(false);
+            a.set_spotify_status(msg.as_str().into());
+        });
+        self.toast(&msg);
+    }
+
+    pub(super) fn on_spotify_create_error(&mut self, message: &str) {
+        self.spotify_import = None;
+        let msg = format!("Çalma listesi oluşturulamadı: {}", friendly_error(message));
+        self.with_app(|a| {
+            a.set_spotify_busy(false);
+            a.set_spotify_status(msg.as_str().into());
+        });
+        self.toast(&msg);
     }
 }
 

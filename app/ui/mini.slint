@@ -1,0 +1,271 @@
+// Compact Apple Liquid Glass Mini Player (396×96px, resizable down to 340×88px):
+// music-reactive ambient backdrop, draggable surface, 56×56 cover art, elided title/artist,
+// Prev/Play-Pause/Next controls, Always-on-Top pin, Expand & Close buttons, bottom clickable progress bar.
+import { Theme, App, Icon, Icons, IconButton, Cover } from "theme.slint";
+import { Tr } from "i18n.slint";
+
+export component MiniPlayer inherits Rectangle {
+    background: Theme.bg-base;
+    clip: true;
+
+    // Live music-reactive background behind Liquid Glass surface
+    if App.viz-on: Image {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        source: App.viz;
+        image-fit: fill;
+        image-rendering: smooth;
+        opacity: 0.72;
+    }
+
+    // Apple Liquid Glass frosted sheen + inner luminous rim
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.night
+            ? @linear-gradient(145deg, #101016CC 0%, #09090ECC 55%, #12121ACC 100%)
+            : @linear-gradient(145deg, #FFFFFFDD 0%, #F7F5F0DD 60%, #FFFFFFE5 100%);
+        border-width: 1px;
+        border-color: Theme.border-hover;
+    }
+
+    // Draggable background (double-click restores full window)
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height - 6px;
+        moved => {
+            if self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+                App.win-drag();
+            }
+        }
+        double-clicked => {
+            App.toggle-mini-mode();
+        }
+    }
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height - 3px;
+        padding-left: 12px;
+        padding-right: 8px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 11px;
+
+        // 56×56 album art
+        Cover {
+            y: (parent.height - 56px) / 2;
+            width: 56px;
+            height: 56px;
+            radius: 10px;
+            horizontal-stretch: 0;
+            cover: App.np-cover;
+            art: App.np-art;
+            has-art: App.np-has-art;
+        }
+
+        // Title / Artist + compact transport controls
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 80px;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: App.has-track ? App.np-title : Tr.pick-track;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.ink-primary;
+                overflow: elide;
+            }
+
+            Text {
+                text: App.has-track ? App.np-artist : "ytmusic-rs";
+                font-size: 11px;
+                color: Theme.ink-secondary;
+                overflow: elide;
+            }
+
+            HorizontalLayout {
+                padding-top: 3px;
+                spacing: 6px;
+                alignment: start;
+
+                IconButton {
+                    y: (parent.height - 26px) / 2;
+                    width: 26px;
+                    height: 26px;
+                    icon: Icons.prev;
+                    icon-size: 13px;
+                    filled: true;
+                    tint: Theme.ink-primary;
+                    clicked => {
+                        App.previous();
+                    }
+                }
+
+                Rectangle {
+                    y: (parent.height - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: pta.pressed ? (Theme.night ? #D8D8D8 : #26282E) : (Theme.night ? #FAFAFA : #121316);
+                    animate background { duration: 80ms; easing: ease-out; }
+
+                    Icon {
+                        commands: App.playing ? Icons.pause : Icons.play;
+                        filled: true;
+                        width: 12px;
+                        height: 12px;
+                        tint: Theme.night ? #080808 : #FFFFFF;
+                    }
+
+                    pta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            App.play-pause();
+                        }
+                    }
+                }
+
+                IconButton {
+                    y: (parent.height - 26px) / 2;
+                    width: 26px;
+                    height: 26px;
+                    icon: Icons.next;
+                    icon-size: 13px;
+                    filled: true;
+                    tint: Theme.ink-primary;
+                    clicked => {
+                        App.next();
+                    }
+                }
+            }
+        }
+
+        // Right utility buttons: Always-on-Top pin, Expand, Close + compact time
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: space-between;
+            spacing: 4px;
+
+            HorizontalLayout {
+                spacing: 2px;
+                alignment: end;
+
+                // Always-on-Top pin toggle
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 7px;
+                    background: App.always-on-top ? Theme.accent.with-alpha(0.20) : (pin-ta.has-hover ? Theme.hover : transparent);
+                    animate background { duration: 100ms; easing: ease-out; }
+
+                    Icon {
+                        commands: Icons.pin;
+                        filled: App.always-on-top;
+                        width: 13px;
+                        height: 13px;
+                        tint: App.always-on-top ? Theme.accent : (pin-ta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+                    }
+
+                    pin-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            App.toggle-always-on-top();
+                        }
+                    }
+                }
+
+                // Expand back to full window
+                IconButton {
+                    width: 26px;
+                    height: 26px;
+                    icon: Icons.maximize;
+                    icon-size: 13px;
+                    tint: Theme.ink-secondary;
+                    clicked => {
+                        App.toggle-mini-mode();
+                    }
+                }
+
+                // Close window
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 7px;
+                    background: close-ta.has-hover ? #C42B1C : transparent;
+                    animate background { duration: 100ms; easing: ease-out; }
+
+                    Icon {
+                        commands: Icons.close;
+                        width: 12px;
+                        height: 12px;
+                        tint: close-ta.has-hover ? #FFFFFF : Theme.ink-secondary;
+                    }
+
+                    close-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            App.win-close();
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: App.has-track ? App.time-text : "";
+                font-size: 10px;
+                color: Theme.ink-muted;
+                horizontal-alignment: right;
+            }
+        }
+    }
+
+    // Bottom 3px clickable progress bar (with 9px touch target)
+    Rectangle {
+        x: 0;
+        y: parent.height - 9px;
+        width: parent.width;
+        height: 9px;
+        background: transparent;
+
+        Rectangle {
+            x: 0;
+            y: parent.height - 3px;
+            width: parent.width;
+            height: 3px;
+            background: Theme.night ? #FFFFFF1A : #00000014;
+
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width * clamp(App.progress, 0.0, 1.0);
+                height: parent.height;
+                background: Theme.accent;
+            }
+        }
+
+        TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(ev) => {
+                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                    App.seek(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                }
+            }
+            moved => {
+                if self.pressed {
+                    App.seek(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                }
+            }
+        }
+    }
+}

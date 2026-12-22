@@ -31,6 +31,7 @@ use symphonia::core::units::{Time, TimeBase};
 
 use crate::buffer::{is_interrupted, Interrupt};
 use crate::eq::{EqProcessor, EqState};
+use crate::fx::{SharedFx, SilenceDetector, StereoReverb};
 use crate::levels::LevelMeter;
 
 /// Capacity of the PCM chunk channel (one chunk = one codec packet, ~23 ms
@@ -498,40 +499,81 @@ pub struct PcmSource {
     idx: usize,
     cur_gen: u64,
     cur_start: u64,
-    /// Remaining zero samples to finish a silent frame.
-    silence: u16,
     eq: EqProcessor,
+    fx: Arc<SharedFx>,
+    reverb: StereoReverb,
+    silence_det: SilenceDetector,
     meter: LevelMeter,
     /// Fade-in / fade-out length in frames (`0` disables crossfade envelope).
     fade_frames: u64,
     /// Total track length in frames when container duration is known.
     total_frames: Option<u64>,
+    /// Resampler & per-frame output buffers (pre-allocated once for zero callback allocs).
+    prev_frame: Vec<f32>,
+    curr_frame: Vec<f32>,
+    out_frame: Vec<f32>,
+    out_ch: usize,
+    has_curr: bool,
+    resample_phase: f64,
+    curr_frame_index: u64,
+    curr_frame_gen: u64,
+    frame_is_real: bool,
+    /// Generation ended early by trailing silence detection.
+    silence_ended_gen: Option<u64>,
 }
 
 impl PcmSource {
     pub fn new(shared: Arc<TrackShared>, rx: Receiver<Chunk>, rate: u32, channels: u16) -> Self {
         let rate_nz = NonZero::new(rate.max(1)).unwrap();
+        let ch_nz = NonZero::new(channels.max(1)).unwrap();
+        let ch = ch_nz.get() as usize;
         Self {
             shared,
             rx,
             alive: Arc::new(AtomicBool::new(true)),
-            channels: NonZero::new(channels.max(1)).unwrap(),
+            channels: ch_nz,
             rate: rate_nz,
             cur: Vec::new(),
             idx: 0,
             cur_gen: 0,
             cur_start: 0,
-            silence: 0,
             eq: EqProcessor::new(Arc::new(EqState::new()), rate_nz.get()),
+            fx: Arc::new(SharedFx::new()),
+            reverb: StereoReverb::new(rate_nz.get()),
+            silence_det: SilenceDetector::new(rate_nz.get()),
             meter: LevelMeter::new(rate_nz.get()),
             fade_frames: 0,
             total_frames: None,
+            prev_frame: vec![0.0; ch],
+            curr_frame: vec![0.0; ch],
+            out_frame: vec![0.0; ch],
+            out_ch: ch,
+            has_curr: false,
+            resample_phase: 0.0,
+            curr_frame_index: 0,
+            curr_frame_gen: 0,
+            frame_is_real: false,
+            silence_ended_gen: None,
         }
     }
 
     /// Attach a shared lock-free equalizer state to this source.
     pub fn with_eq(mut self, eq: Arc<EqState>) -> Self {
         self.eq = EqProcessor::new(eq, self.rate.get());
+        self
+    }
+
+    /// Attach shared lock-free DSP effect parameters (playback rate/pitch,
+    /// stereo reverb wet mix, and skip-silence) to this source.
+    pub fn with_fx(mut self, fx: Arc<SharedFx>) -> Self {
+        self.fx = fx;
+        self
+    }
+
+    /// Provide the known track duration (in frames) for envelope & silence detection.
+    pub fn with_duration(mut self, duration: Option<Duration>) -> Self {
+        let rate = self.rate.get() as u64;
+        self.total_frames = duration.map(|d| (d.as_secs_f64() * rate as f64).round() as u64);
         self
     }
 
@@ -591,9 +633,67 @@ impl PcmSource {
         self.channels.get()
     }
 
-    fn silent(&mut self) -> Option<f32> {
-        self.silence = self.channels.get() - 1;
+    #[inline]
+    fn emit_silent_frame(&mut self) -> Option<f32> {
+        self.out_frame.fill(0.0);
+        self.frame_is_real = false;
+        self.out_ch = 1;
         Some(0.0)
+    }
+
+    /// Pull the next decoded source frame of generation `gen` into `self.curr_frame`
+    /// (shifting the previous `curr_frame` into `self.prev_frame` when `self.has_curr`
+    /// is true). Applies leading-silence fast-skip and trailing-silence early-end.
+    fn pull_next_source_frame(&mut self, gen: u64, skip_silence: bool) -> bool {
+        let ch = self.channels.get() as usize;
+        loop {
+            while self.idx + ch > self.cur.len() {
+                match self.rx.try_recv() {
+                    Ok(Chunk::Pcm { gen: g, start_frame, samples }) => {
+                        if g != gen || samples.len() < ch {
+                            continue;
+                        }
+                        self.cur = samples;
+                        self.idx = 0;
+                        self.cur_start = start_frame;
+                    }
+                    Ok(Chunk::End { gen: g }) => {
+                        if g == gen && !self.shared.ended.swap(true, Ordering::AcqRel) {
+                            (self.shared.on_ended)();
+                        }
+                    }
+                    Err(_) => return false, // underrun / ended
+                }
+            }
+
+            let frame_idx = self.cur_start + (self.idx / ch) as u64;
+            let raw = &self.cur[self.idx..self.idx + ch];
+            self.idx += ch;
+
+            if self.silence_det.should_skip_leading(frame_idx, raw, skip_silence) {
+                continue;
+            }
+            if self
+                .silence_det
+                .observe_trailing(frame_idx, raw, self.total_frames, skip_silence)
+            {
+                self.silence_ended_gen = Some(gen);
+                if !self.shared.ended.swap(true, Ordering::AcqRel) {
+                    (self.shared.on_ended)();
+                }
+                return false;
+            }
+
+            if self.has_curr {
+                self.prev_frame.copy_from_slice(&self.curr_frame);
+            } else {
+                self.prev_frame.copy_from_slice(raw);
+            }
+            self.curr_frame.copy_from_slice(raw);
+            self.curr_frame_index = frame_idx;
+            self.curr_frame_gen = gen;
+            return true;
+        }
     }
 
     /// Fill `out` (interleaved). Used by non-rodio outputs.
@@ -615,13 +715,9 @@ impl Iterator for PcmSource {
 
     #[inline]
     fn next(&mut self) -> Option<f32> {
-        if self.silence > 0 {
-            self.silence -= 1;
-            return Some(0.0);
-        }
         let ch = self.channels.get() as usize;
-        // Frame boundary: the only place where we may switch to silence.
-        if self.idx.is_multiple_of(ch) {
+        // Frame boundary: the only place where we may terminate or switch to silence.
+        if self.out_ch >= ch {
             if !self.alive.load(Ordering::Relaxed) {
                 return None;
             }
@@ -629,44 +725,84 @@ impl Iterator for PcmSource {
             if self.cur_gen != gen {
                 self.cur.clear();
                 self.idx = 0;
+                self.cur_gen = gen;
+                self.has_curr = false;
+                self.resample_phase = 0.0;
+                self.prev_frame.fill(0.0);
+                self.curr_frame.fill(0.0);
+                self.silence_ended_gen = None;
                 self.eq.reset();
+                self.reverb.reset();
+                self.silence_det.on_seek();
                 self.meter.reset();
             }
-            if self.shared.paused.load(Ordering::Relaxed) {
-                return self.silent();
+            if self.shared.paused.load(Ordering::Relaxed) || self.silence_ended_gen == Some(gen) {
+                return self.emit_silent_frame();
             }
-            while self.idx >= self.cur.len() {
-                match self.rx.try_recv() {
-                    Ok(Chunk::Pcm { gen: g, start_frame, samples }) => {
-                        if g != gen || samples.is_empty() {
-                            continue;
-                        }
-                        self.cur = samples;
-                        self.idx = 0;
-                        self.cur_gen = g;
-                        self.cur_start = start_frame;
+
+            let skip_silence = self.fx.skip_silence();
+            let eff_rate = self.fx.effective_rate() as f64;
+
+            if !self.has_curr {
+                if !self.pull_next_source_frame(gen, skip_silence) {
+                    return self.emit_silent_frame();
+                }
+                self.has_curr = true;
+                self.resample_phase = 1.0;
+            } else {
+                if self.resample_phase <= 1.0 {
+                    self.resample_phase += eff_rate;
+                }
+                while self.resample_phase > 1.0 {
+                    if !self.pull_next_source_frame(gen, skip_silence) {
+                        return self.emit_silent_frame();
                     }
-                    Ok(Chunk::End { gen: g }) => {
-                        if g == gen && !self.shared.ended.swap(true, Ordering::AcqRel) {
-                            (self.shared.on_ended)();
-                        }
-                    }
-                    Err(_) => return self.silent(), // underrun / ended
+                    self.resample_phase -= 1.0;
                 }
             }
+
+            // Resample between prev_frame and curr_frame (exact bypass at phase == 1.0).
+            if (self.resample_phase - 1.0).abs() < 1e-6 {
+                self.out_frame.copy_from_slice(&self.curr_frame);
+            } else {
+                let t = self.resample_phase as f32;
+                for c in 0..ch {
+                    let a = self.prev_frame[c];
+                    let b = self.curr_frame[c];
+                    self.out_frame[c] = a + (b - a) * t;
+                }
+            }
+
+            // 15-band peaking EQ.
+            for c in 0..ch {
+                self.out_frame[c] = self.eq.process_sample(c, self.out_frame[c]);
+            }
+
+            // Lush stereo reverb (zero-cost bypass when wet <= 0.001).
+            let reverb_wet = self.fx.reverb_wet();
+            self.reverb.process_frame(&mut self.out_frame, reverb_wet);
+
+            // Crossfade envelope, real-time level/spectrum meter, and output gain.
+            let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
+            let fade = self.crossfade_gain(self.curr_frame_index);
+            for c in 0..ch {
+                let post_fx = self.out_frame[c] * fade;
+                self.meter.push(c, ch, post_fx);
+                self.out_frame[c] = post_fx * gain;
+            }
+
+            self.frame_is_real = true;
+            self.out_ch = 0;
         }
-        let ch_idx = self.idx % ch;
-        let frame = self.cur_start + (self.idx / ch) as u64;
-        let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
-        let fade = self.crossfade_gain(frame);
-        let eqed = self.eq.process_sample(ch_idx, self.cur[self.idx]);
-        self.meter.push(ch_idx, ch, eqed * fade);
-        let v = eqed * gain * fade;
-        self.idx += 1;
-        if self.idx.is_multiple_of(ch) {
+
+        let v = self.out_frame[self.out_ch];
+        self.out_ch += 1;
+        if self.out_ch == ch && self.frame_is_real
+            && self.shared.generation.load(Ordering::Acquire) == self.curr_frame_gen
+        {
             self.shared
                 .pos_frames
-                .store(self.cur_start + (self.idx / ch) as u64, Ordering::Relaxed);
+                .store(self.curr_frame_index + 1, Ordering::Relaxed);
         }
         Some(v)
     }
@@ -982,4 +1118,81 @@ mod tests {
         assert_eq!(src.next(), Some(1.5)); // finishes the frame
         assert_eq!(src.next(), None);
     }
+
+    #[test]
+    fn source_resampling_preserves_decoded_position() {
+        let shared = TrackShared::new(Arc::new(AtomicU32::new(1.0f32.to_bits())), || {});
+        shared.paused.store(false, Ordering::SeqCst);
+        let fx = Arc::new(SharedFx::new());
+        fx.set_playback_rate(2.0, 0.0);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        // 10 mono frames: 0.0, 0.1, 0.2, ..., 0.9
+        let samples: Vec<f32> = (0..10).map(|i| i as f32 * 0.1).collect();
+        tx.send(Chunk::Pcm { gen: 0, start_frame: 0, samples }).unwrap();
+        let mut src = PcmSource::new(shared.clone(), rx, 100, 1).with_fx(fx.clone());
+
+        // At 2.0x, output frames sample indices 0, 2, 4, 6, 8.
+        let mut out = [0.0f32; 5];
+        assert_eq!(src.fill(&mut out), 5);
+        for (k, &v) in out.iter().enumerate() {
+            let expected = (k * 2) as f32 * 0.1;
+            assert!((v - expected).abs() < 1e-5, "k={k} v={v} expected={expected}");
+        }
+        assert_eq!(shared.pos_frames.load(Ordering::SeqCst), 9);
+
+        // At 0.5x on a fresh chunk (generation 1): interpolates midpoints 0.0, 0.5, 1.0, 1.5, 2.0.
+        fx.set_playback_rate(0.5, 0.0);
+        shared.generation.store(1, Ordering::SeqCst);
+        tx.send(Chunk::Pcm { gen: 1, start_frame: 0, samples: vec![0.0, 1.0, 2.0] }).unwrap();
+        let mut half = [0.0f32; 5];
+        assert_eq!(src.fill(&mut half), 5);
+        for (k, &v) in half.iter().enumerate() {
+            let expected = k as f32 * 0.5;
+            assert!((v - expected).abs() < 1e-5, "half k={k} v={v} expected={expected}");
+        }
+    }
+
+    #[test]
+    fn source_skip_silence_leading_and_trailing() {
+        let rate = 1_000u32;
+        let ended = Arc::new(AtomicBool::new(false));
+        let e2 = ended.clone();
+        let shared = TrackShared::new(Arc::new(AtomicU32::new(1.0f32.to_bits())), move || {
+            e2.store(true, Ordering::SeqCst);
+        });
+        shared.paused.store(false, Ordering::SeqCst);
+        let fx = Arc::new(SharedFx::new());
+        fx.set_skip_silence(true);
+        let (tx, rx) = crossbeam_channel::unbounded();
+
+        // 10-second mono track: 1.5s leading digital silence, 5.5s audio (0.5), 3.0s trailing silence.
+        let mut samples = vec![0.0f32; 1500];
+        samples.extend(std::iter::repeat_n(0.5f32, 5500));
+        samples.extend(std::iter::repeat_n(0.001f32, 3000));
+        tx.send(Chunk::Pcm { gen: 0, start_frame: 0, samples }).unwrap();
+        tx.send(Chunk::End { gen: 0 }).unwrap();
+
+        let mut src = PcmSource::new(shared.clone(), rx, rate, 1)
+            .with_fx(fx)
+            .with_duration(Some(Duration::from_secs(10)));
+
+        // First output sample immediately jumps past the 1.5s leading silence to audible audio!
+        let first = src.next().unwrap();
+        assert!((first - 0.5).abs() < 1e-5, "expected leading silence skipped, got {first}");
+        assert_eq!(shared.pos_frames.load(Ordering::SeqCst), 1501);
+
+        // Play until trailing silence fires ended early (past 75% = 7.5s + 1.2s = ~8.7s < 10s).
+        let mut pulled = 1usize;
+        while !ended.load(Ordering::SeqCst) && pulled < 10_000 {
+            let _ = src.next();
+            pulled += 1;
+        }
+        assert!(ended.load(Ordering::SeqCst), "trailing silence did not end track");
+        let end_frame = shared.pos_frames.load(Ordering::SeqCst);
+        assert!(
+            (8600..9100).contains(&end_frame),
+            "expected early end near ~8.7s (frame 8700), ended at frame {end_frame}"
+        );
+    }
 }
+

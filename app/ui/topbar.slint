@@ -1,5 +1,6 @@
 // 44px main stage top bar: breadcrumb | frosted search pill + tabs | settings, bell, avatar.
 import { Theme, App, Icon, Icons, IconButton } from "theme.slint";
+import { Tr } from "i18n.slint";
 
 component Tab inherits Rectangle {
     in property <string> text;
@@ -90,7 +91,7 @@ export component TopBar inherits Rectangle {
             }
             Text {
                 text: (App.nav == 0 && App.view == 0)
-                    ? (App.crumb-parent != "" ? App.crumb-parent : "Göz at")
+                    ? (App.crumb-parent != "" && App.crumb-parent != "Göz at" ? App.crumb-parent : Tr.browse)
                     : App.crumb-current;
                 font-size: 13.5px;
                 font-weight: 600;
@@ -105,7 +106,7 @@ export component TopBar inherits Rectangle {
             spacing: 6px;
             alignment: center;
 
-            for t[i] in ["Yeni çıkanlar", "Akış", "Karışık çal"]: Tab {
+            for t[i] in [Tr.new-releases, Tr.feed, Tr.mixes]: Tab {
                 y: (parent.height - 36px) / 2;
                 text: t;
                 active: App.nav == 0 && App.tab == i && App.view != 1;

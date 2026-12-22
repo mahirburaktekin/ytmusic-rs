@@ -1,6 +1,70 @@
 // Album, playlist, artist, library list, grid, shelves and info pages.
 import { ScrollView, ListView, LineEdit } from "std-widgets.slint";
 import { Theme, App, Src, Icon, Icons, Cover, Silhouette, PillButton, Chip, SectionHeader, TrackRowItem, CardGrid, ShelfView, PageHeader, StatRow, SkeletonPulse } from "theme.slint";
+import { Tr } from "i18n.slint";
+
+/// Compact glass-styled in-list filter bar for playlists, albums and track lists.
+component PageFilterBar inherits Rectangle {
+    height: 34px;
+    border-radius: 10px;
+    background: Theme.night ? #FFFFFF0E : #FFFFFF99;
+    border-width: 1px;
+    border-color: filter-edit.has-focus
+        ? Theme.accent
+        : (Theme.night ? #FFFFFF1A : Theme.border-hairline);
+    animate border-color { duration: 120ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 8px;
+
+        Icon {
+            y: (parent.height - 14px) / 2;
+            commands: Icons.search;
+            width: 14px;
+            height: 14px;
+            tint: filter-edit.has-focus ? Theme.accent : Theme.ink-muted;
+        }
+
+        filter-edit := LineEdit {
+            horizontal-stretch: 1;
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            font-size: 12.5px;
+            placeholder-text: Tr.filter-placeholder;
+            text <=> App.page-filter;
+            edited(t) => {
+                App.set-page-filter(t);
+            }
+        }
+
+        if App.page-filter != "": Rectangle {
+            y: (parent.height - 24px) / 2;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: clr-ta.has-hover ? Theme.hover : transparent;
+            animate background { duration: 100ms; easing: ease-out; }
+
+            Text {
+                text: "×";
+                font-size: 14px;
+                font-weight: 600;
+                color: clr-ta.has-hover ? Theme.ink-primary : Theme.ink-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            clr-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    App.set-page-filter("");
+                }
+            }
+        }
+    }
+}
 
 /// Shimmering skeleton placeholder shown while pages load empty state.
 export component LoadingSkeleton inherits VerticalLayout {
@@ -183,7 +247,7 @@ component Header inherits Rectangle {
                 rename-input := LineEdit {
                     horizontal-stretch: 1;
                     text: root.page.title;
-                    placeholder-text: "Yeni çalma listesi adı…";
+                    placeholder-text: Tr.playlist-name-placeholder;
                     accepted => {
                         if self.text != "" {
                             App.rename-playlist(self.text);
@@ -193,7 +257,7 @@ component Header inherits Rectangle {
                 }
 
                 PillButton {
-                    text: "Kaydet";
+                    text: Tr.save;
                     primary: true;
                     clicked => {
                         if rename-input.text != "" {
@@ -204,7 +268,7 @@ component Header inherits Rectangle {
                 }
 
                 PillButton {
-                    text: "İptal";
+                    text: Tr.cancel;
                     clicked => {
                         root.renaming = false;
                     }
@@ -242,7 +306,7 @@ component Header inherits Rectangle {
                 spacing: 8px;
                 alignment: start;
                 PillButton {
-                    text: "Çal";
+                    text: Tr.play;
                     icon: Icons.play;
                     primary: true;
                     clicked => {
@@ -251,7 +315,7 @@ component Header inherits Rectangle {
                 }
 
                 PillButton {
-                    text: "Karıştır";
+                    text: Tr.shuffle;
                     icon: Icons.shuffle;
                     clicked => {
                         App.play-page(true);
@@ -273,7 +337,7 @@ component Header inherits Rectangle {
                 }
 
                 if App.view == 4 && App.page-owned && !root.renaming: PillButton {
-                    text: "Adını değiştir";
+                    text: Tr.rename;
                     icon: Icons.edit;
                     clicked => {
                         root.renaming = true;
@@ -281,7 +345,7 @@ component Header inherits Rectangle {
                 }
 
                 if App.view == 4 && App.page-owned: PillButton {
-                    text: "Sil";
+                    text: Tr.delete;
                     clicked => {
                         App.delete-playlist();
                     }
@@ -299,9 +363,9 @@ component Header inherits Rectangle {
     }
 }
 
-/// Album and playlist pages: header + virtualised track list.
+/// Album and playlist pages: header + in-list filter + virtualised track list.
 export component CollectionView inherits Rectangle {
-    property <bool> is-loading-empty: App.loading && App.page-tracks.length == 0;
+    property <bool> is-loading-empty: App.loading && App.page-tracks.length == 0 && App.page-filter == "";
 
     if root.is-loading-empty: LoadingSkeleton {
         x: 0;
@@ -313,10 +377,12 @@ export component CollectionView inherits Rectangle {
         visible: !root.is-loading-empty;
         width: root.width;
         height: root.height;
-        spacing: 18px;
+        spacing: 14px;
         Header {
             page: App.page;
         }
+
+        if App.page-tracks.length > 0 || App.page-filter != "": PageFilterBar { }
 
         Rectangle {
             vertical-stretch: 1;
@@ -331,6 +397,14 @@ export component CollectionView inherits Rectangle {
                     index: i;
                     show-album: App.view == 4;
                 }
+            }
+            if App.page-tracks.length == 0 && App.page-filter != "": Text {
+                width: parent.width;
+                y: 28px;
+                text: Tr.no-results;
+                font-size: 13.5px;
+                color: Theme.ink-muted;
+                horizontal-alignment: center;
             }
         }
     }
@@ -371,7 +445,7 @@ export component ArtistView inherits Rectangle {
             if App.page-tracks.length > 0: VerticalLayout {
                 spacing: 4px;
                 SectionHeader {
-                    title: "Popüler şarkılar";
+                    title: Tr.popular-songs;
                     link: false;
                 }
 
@@ -418,7 +492,7 @@ component ListTitle inherits VerticalLayout {
             alignment: end;
             PillButton {
                 y: (parent.height - self.height) / 2;
-                text: "Çal";
+                text: Tr.play;
                 icon: Icons.play;
                 primary: true;
                 clicked => {
@@ -428,7 +502,7 @@ component ListTitle inherits VerticalLayout {
 
             PillButton {
                 y: (parent.height - self.height) / 2;
-                text: "Karıştır";
+                text: Tr.shuffle;
                 icon: Icons.shuffle;
                 clicked => {
                     App.play-page(true);
@@ -438,9 +512,9 @@ component ListTitle inherits VerticalLayout {
     }
 }
 
-/// Library songs, liked songs, history: title + virtualised list.
+/// Library songs, liked songs, history: title + in-list filter + virtualised list.
 export component TrackListView inherits Rectangle {
-    property <bool> is-loading-empty: App.loading && App.page-tracks.length == 0;
+    property <bool> is-loading-empty: App.loading && App.page-tracks.length == 0 && App.page-filter == "";
 
     if root.is-loading-empty: LoadingSkeleton {
         x: 0;
@@ -457,6 +531,8 @@ export component TrackListView inherits Rectangle {
             playable: App.page-tracks.length > 0;
         }
 
+        if App.page-tracks.length > 0 || App.page-filter != "": PageFilterBar { }
+
         Rectangle {
             vertical-stretch: 1;
             list := ListView {
@@ -470,6 +546,14 @@ export component TrackListView inherits Rectangle {
                     index: i;
                     show-album: true;
                 }
+            }
+            if App.page-tracks.length == 0 && App.page-filter != "": Text {
+                width: parent.width;
+                y: 28px;
+                text: Tr.no-results;
+                font-size: 13.5px;
+                color: Theme.ink-muted;
+                horizontal-alignment: center;
             }
         }
     }
@@ -509,7 +593,7 @@ export component GridView inherits Rectangle {
                 alignment: end;
                 PillButton {
                     y: (parent.height - self.height) / 2;
-                    text: "Yeni çalma listesi";
+                    text: Tr.create-playlist;
                     icon: Icons.plus;
                     primary: true;
                     clicked => {
@@ -525,7 +609,7 @@ export component GridView inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
                 new-title := LineEdit {
-                    placeholder-text: "Çalma listesi adı…";
+                    placeholder-text: Tr.playlist-name-placeholder;
                     horizontal-stretch: 1;
                     accepted => {
                         if self.text != "" {
@@ -538,7 +622,7 @@ export component GridView inherits Rectangle {
                 }
 
                 PillButton {
-                    text: "Oluştur";
+                    text: Tr.create;
                     primary: true;
                     clicked => {
                         if new-title.text != "" {
@@ -551,7 +635,7 @@ export component GridView inherits Rectangle {
                 }
 
                 PillButton {
-                    text: "İptal";
+                    text: Tr.cancel;
                     clicked => {
                         new-title.text = "";
                         root.new-privacy = 0;
@@ -563,7 +647,7 @@ export component GridView inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
-                for label[i] in ["Gizli", "Liste dışı", "Herkese açık"]: Chip {
+                for label[i] in [Tr.privacy-private, Tr.privacy-unlisted, Tr.privacy-public]: Chip {
                     text: label;
                     active: root.new-privacy == i;
                     clicked => {
@@ -680,7 +764,7 @@ export component InfoView inherits VerticalLayout {
         padding-top: 8px;
         alignment: center;
         PillButton {
-            text: "Google ile giriş yap";
+            text: Tr.sign-in-google;
             primary: true;
             enabled: !App.signin-busy;
             clicked => {
@@ -690,7 +774,7 @@ export component InfoView inherits VerticalLayout {
     }
 
     if App.empty-cta && !App.signed-in && App.signin-busy: Text {
-        text: App.signin-status != "" ? App.signin-status : "Tarayıcıda giriş bekleniyor…";
+        text: App.signin-status != "" ? App.signin-status : Tr.loading;
         font-size: 12px;
         color: Theme.muted;
         horizontal-alignment: center;
@@ -854,7 +938,7 @@ export component StatsView inherits Rectangle {
                     horizontal-stretch: 1;
                     spacing: 3px;
                     Text {
-                        text: "Dinleme İstatistikleri";
+                        text: Tr.listening-stats;
                         font-size: 26px;
                         font-weight: 700;
                         color: Theme.ink-primary;
@@ -862,7 +946,7 @@ export component StatsView inherits Rectangle {
                     }
 
                     Text {
-                        text: App.stats-tab == 0 ? "YouTube Music dinleme geçmişinden hesap özetin" : "Bu cihazdaki yerel dinleme özetin";
+                        text: App.stats-tab == 0 ? Tr.stats-youtube-account : Tr.stats-this-app;
                         font-size: 13px;
                         color: Theme.ink-secondary;
                     }
@@ -870,7 +954,7 @@ export component StatsView inherits Rectangle {
 
                 if App.stats-tab == 1 && App.stats-total-plays != "0": PillButton {
                     y: (parent.height - self.height) / 2;
-                    text: "Sıfırla";
+                    text: Tr.reset;
                     icon: Icons.trash;
                     clicked => {
                         App.clear-stats();
@@ -884,7 +968,7 @@ export component StatsView inherits Rectangle {
                 spacing: 8px;
 
                 Chip {
-                    text: "YouTube Hesabım";
+                    text: Tr.stats-youtube-account;
                     active: App.stats-tab == 0;
                     clicked => {
                         App.select-stats-tab(0);
@@ -892,7 +976,7 @@ export component StatsView inherits Rectangle {
                 }
 
                 Chip {
-                    text: "Bu Uygulama";
+                    text: Tr.stats-this-app;
                     active: App.stats-tab == 1;
                     clicked => {
                         App.select-stats-tab(1);
@@ -925,10 +1009,10 @@ export component StatsView inherits Rectangle {
 
                     Text {
                         text: App.stats-tab == 0 && !App.signed-in
-                            ? "YouTube hesabınla giriş yap"
+                            ? Tr.sign-in-google
                             : (App.stats-tab == 0 && App.loading
-                                ? "YouTube geçmişi yükleniyor…"
-                                : "Henüz dinleme istatistiği yok");
+                                ? Tr.loading
+                                : Tr.no-results);
                         font-size: 17px;
                         font-weight: 600;
                         color: Theme.ink-primary;
@@ -954,18 +1038,18 @@ export component StatsView inherits Rectangle {
                 spacing: 14px;
 
                 StatsSummaryCard {
-                    label: "TOPLAM SÜRE";
+                    label: Tr.stats-total-time;
                     value: App.stats-total-time;
                     accented: true;
                 }
 
                 StatsSummaryCard {
-                    label: "DİNLENEN ŞARKI";
+                    label: Tr.stats-total-plays;
                     value: App.stats-total-plays;
                 }
 
                 StatsSummaryCard {
-                    label: "FARKLI SANATÇI";
+                    label: Tr.stats-unique-artists;
                     value: App.stats-unique-artists;
                 }
             }
@@ -975,7 +1059,7 @@ export component StatsView inherits Rectangle {
                 spacing: 10px;
 
                 SectionHeader {
-                    title: "En Çok Dinlenen Şarkılar";
+                    title: Tr.stats-top-tracks;
                     link: false;
                 }
 
@@ -995,7 +1079,7 @@ export component StatsView inherits Rectangle {
                 spacing: 10px;
 
                 SectionHeader {
-                    title: "En Çok Dinlenen Sanatçılar";
+                    title: Tr.stats-top-artists;
                     link: false;
                 }
 

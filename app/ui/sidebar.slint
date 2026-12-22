@@ -3,6 +3,7 @@
 // and understated bottom account/settings row.
 import { ScrollView } from "std-widgets.slint";
 import { Theme, App, Icon, Icons } from "theme.slint";
+import { Tr } from "i18n.slint";
 
 component SideItem inherits Rectangle {
     in property <string> text;
@@ -162,7 +163,7 @@ export component Sidebar inherits Rectangle {
 
                 Text {
                     horizontal-stretch: 1;
-                    text: App.query != "" ? App.query : "Ara";
+                    text: App.query != "" ? App.query : Tr.search-placeholder;
                     font-size: 13px;
                     color: App.query != "" ? Theme.ink-primary : Theme.ink-muted;
                     vertical-alignment: center;
@@ -202,19 +203,19 @@ export component Sidebar inherits Rectangle {
                     padding-left: 10px;
                     padding-bottom: 5px;
                     SideHeading {
-                        text: "KEŞFET";
+                        text: Tr.discover;
                     }
                 }
 
                 SideItem {
-                    text: "Ana Sayfa";
+                    text: Tr.home;
                     icon: Icons.compass;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 0;
                     clicked => { App.navigate(0); }
                 }
 
                 SideItem {
-                    text: "Radyo";
+                    text: Tr.radio;
                     icon: Icons.radio;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 4;
                     clicked => { App.navigate(4); }
@@ -225,61 +226,61 @@ export component Sidebar inherits Rectangle {
                     padding-top: 16px;
                     padding-bottom: 5px;
                     SideHeading {
-                        text: "KİTAPLIK";
+                        text: Tr.library;
                     }
                 }
 
                 SideItem {
-                    text: "Son çalınanlar";
+                    text: Tr.recent;
                     icon: Icons.clock;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 5;
                     clicked => { App.navigate(5); }
                 }
 
                 SideItem {
-                    text: "Sanatçılar";
+                    text: Tr.artists;
                     icon: Icons.mic;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 3;
                     clicked => { App.navigate(3); }
                 }
 
                 SideItem {
-                    text: "Albümler";
+                    text: Tr.albums;
                     icon: Icons.disc;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 2;
                     clicked => { App.navigate(2); }
                 }
 
                 SideItem {
-                    text: "Şarkılar";
+                    text: Tr.songs;
                     icon: Icons.music;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 1;
                     clicked => { App.navigate(1); }
                 }
 
                 SideItem {
-                    text: "Beğenilenler";
+                    text: Tr.liked;
                     icon: Icons.heart;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 6;
                     clicked => { App.navigate(6); }
                 }
 
                 SideItem {
-                    text: "Yerel dosyalar";
+                    text: Tr.local-files;
                     icon: Icons.folder;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 8;
                     clicked => { App.navigate(8); }
                 }
 
                 SideItem {
-                    text: "İndirilenler";
+                    text: Tr.downloads;
                     icon: Icons.download;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 10;
                     clicked => { App.navigate(10); }
                 }
 
                 SideItem {
-                    text: "İstatistikler";
+                    text: Tr.stats;
                     icon: Icons.chart;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 9;
                     clicked => { App.navigate(9); }
@@ -290,12 +291,12 @@ export component Sidebar inherits Rectangle {
                     padding-top: 16px;
                     padding-bottom: 5px;
                     SideHeading {
-                        text: "ÇALMA LİSTELERİ";
+                        text: Tr.playlists-heading;
                     }
                 }
 
                 SideItem {
-                    text: "Tüm listeler";
+                    text: Tr.all-playlists;
                     icon: Icons.playlist;
                     active: !App.detail-open && !root.viewing-playlist && App.nav == 7;
                     has-toggle: true;
@@ -351,7 +352,7 @@ export component Sidebar inherits Rectangle {
 
                 Text {
                     horizontal-stretch: 1;
-                    text: App.signed-in && App.account-name != "" ? App.account-name : "Ayarlar & Giriş";
+                    text: App.signed-in && App.account-name != "" ? App.account-name : (App.signed-in ? Tr.settings-title : Tr.settings-title + " & " + Tr.sign-in);
                     font-size: 12.5px;
                     font-weight: 500;
                     color: sta.has-hover ? Theme.ink-primary : Theme.ink-secondary;

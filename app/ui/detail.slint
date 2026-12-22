@@ -3,6 +3,7 @@
 // and the music-reactive ambient background (App.viz) active behind it.
 import { ScrollView } from "std-widgets.slint";
 import { Theme, App, Icon, Icons, Cover } from "theme.slint";
+import { Tr } from "i18n.slint";
 
 export component DetailView inherits Rectangle {
     background: transparent;
@@ -58,7 +59,7 @@ export component DetailView inherits Rectangle {
                         tint: Theme.ink-primary;
                     }
                     Text {
-                        text: "Küçült";
+                        text: Tr.collapse;
                         font-size: 12.5px;
                         font-weight: 500;
                         color: Theme.ink-primary;
@@ -75,7 +76,7 @@ export component DetailView inherits Rectangle {
             }
 
             Text {
-                text: "ŞİMDİ ÇALIYOR";
+                text: Tr.now-playing;
                 font-size: 11px;
                 font-weight: 600;
                 letter-spacing: 2.0px;
@@ -115,11 +116,38 @@ export component DetailView inherits Rectangle {
                     }
                 }
 
+                // Subtle compact 20-band live audio spectrum bar below cover
+                if App.spectrum-enabled && App.spectrum.length > 0: Rectangle {
+                    height: 22px;
+                    background: transparent;
+
+                    HorizontalLayout {
+                        width: parent.width;
+                        height: parent.height;
+                        spacing: 4px;
+
+                        for val in App.spectrum: Rectangle {
+                            horizontal-stretch: 1;
+                            height: parent.height;
+                            background: transparent;
+
+                            Rectangle {
+                                x: 0;
+                                y: parent.height - self.height;
+                                width: parent.width;
+                                height: max(3px, parent.height * clamp(val, 0.0, 1.0));
+                                border-radius: 2px;
+                                background: Theme.accent.with-alpha(0.75);
+                            }
+                        }
+                    }
+                }
+
                 VerticalLayout {
                     spacing: 4px;
 
                     Text {
-                        text: App.has-track ? App.np-title : "Çalan bir şey yok";
+                        text: App.has-track ? App.np-title : Tr.pick-track;
                         font-size: 26px;
                         font-weight: 700;
                         color: Theme.ink-primary;
@@ -184,7 +212,7 @@ export component DetailView inherits Rectangle {
                                 tint: #FFFFFF;
                             }
                             Text {
-                                text: App.playing ? "Duraklat" : "Oynat";
+                                text: App.playing ? "Duraklat" : Tr.play;
                                 font-size: 13px;
                                 font-weight: 600;
                                 color: #FFFFFF;
@@ -241,7 +269,7 @@ export component DetailView inherits Rectangle {
                             padding-right: 16px;
                             alignment: center;
                             Text {
-                                text: "Albüm";
+                                text: Tr.album;
                                 font-size: 12.5px;
                                 font-weight: 500;
                                 color: Theme.ink-primary;
@@ -269,7 +297,7 @@ export component DetailView inherits Rectangle {
                 padding-bottom: 12px;
 
                 Text {
-                    text: "SÖZLER";
+                    text: Tr.lyrics;
                     font-size: 10.5px;
                     font-weight: 600;
                     letter-spacing: 2.0px;
@@ -289,7 +317,7 @@ export component DetailView inherits Rectangle {
                         padding-top: 8px;
                         padding-bottom: 48px;
 
-                        for l[i] in App.lyrics: Rectangle {
+                        for l[i] in App.lyrics: row := Rectangle {
                             property <bool> is-active: App.lyric-line >= 0 && i == App.lyric-line;
                             property <length> row-y: self.y;
                             property <bool> layout-ready: self.is-active && lyr.visible-height > 0px && lyr.content-height > lyr.visible-height;
@@ -310,20 +338,42 @@ export component DetailView inherits Rectangle {
                                 }
                             }
                             width: 100%;
-                            height: lt.preferred-height + 8px;
+                            height: lt.preferred-height + 10px;
                             border-radius: 10px;
-                            background: App.lyrics-synced && lta.has-hover ? #FFFFFF10 : transparent;
-                            animate background { duration: 120ms; easing: ease-out; }
+                            clip: true;
+                            background: row.is-active ? Theme.accent.with-alpha(Theme.night ? 0.08 : 0.06) : (App.lyrics-synced && lta.has-hover ? #FFFFFF10 : transparent);
+                            animate background { duration: 160ms; easing: ease-out; }
+
+                            // Smooth real-time karaoke progress sweep fill
+                            if row.is-active && App.lyrics-synced: Rectangle {
+                                x: 0;
+                                y: 0;
+                                width: parent.width * clamp(App.lyric-progress, 0.0, 1.0);
+                                height: parent.height;
+                                background: @linear-gradient(90deg, Theme.accent.with-alpha(0.08) 0%, Theme.accent.with-alpha(0.22) 100%);
+                                animate width { duration: 240ms; easing: linear; }
+                            }
+
+                            // Bottom glow progress bar
+                            if row.is-active && App.lyrics-synced: Rectangle {
+                                x: 0;
+                                y: parent.height - 2px;
+                                width: parent.width * clamp(App.lyric-progress, 0.0, 1.0);
+                                height: 2px;
+                                border-radius: 1px;
+                                background: Theme.accent;
+                                animate width { duration: 240ms; easing: linear; }
+                            }
 
                             lt := Text {
-                                x: 4px;
+                                x: 6px;
                                 y: 4px;
-                                width: parent.width - 8px;
+                                width: parent.width - 12px;
                                 text: l;
                                 font-size: self.is-active ? 22px : 19px;
-                                property <bool> is-active: parent.is-active;
-                                font-weight: parent.is-active ? 700 : 600;
-                                color: parent.is-active ? Theme.ink-primary : Theme.ink-primary.with-alpha(0.36);
+                                property <bool> is-active: row.is-active;
+                                font-weight: row.is-active ? 700 : 600;
+                                color: row.is-active ? Theme.ink-primary : Theme.ink-primary.with-alpha(0.36);
                                 animate color { duration: 240ms; easing: ease-out; }
                                 wrap: word-wrap;
                             }

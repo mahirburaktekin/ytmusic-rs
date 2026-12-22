@@ -190,7 +190,16 @@ pub(super) enum Pending {
     AddToPlaylist { title: String },
     RemoveFromPlaylist,
     StatsHistory,
+    SpotifySearch { idx: usize },
+    SpotifyCreate { name: String, matched: usize, total: usize },
     Silent,
+}
+
+pub(super) struct SpotifyImportState {
+    pub(super) name: String,
+    pub(super) tracks: Vec<crate::spotify_import::SpotifyTrack>,
+    pub(super) next_idx: usize,
+    pub(super) matched_ids: Vec<String>,
 }
 
 pub(super) enum MenuAction {
@@ -261,6 +270,10 @@ pub struct Controller {
 
     // OS media controls (SMTC on Windows, no-op elsewhere)
     pub(super) media: crate::media_controls::MediaBridge,
+    // Discord Rich Presence, Scrobbler, and Global Hotkeys bridges
+    pub(super) discord: crate::discord::DiscordBridge,
+    pub(super) scrobble: crate::scrobble::ScrobbleBridge,
+    pub(super) hotkeys: crate::hotkeys::HotkeyBridge,
 
     // auth
     pub(super) signed_in: bool,
@@ -328,8 +341,21 @@ pub struct Controller {
     pub(super) meta_inflight: HashSet<String>,
     pub(super) lyrics_for: Option<String>,
     pub(super) synced: Vec<u32>,
+    pub(super) ext_lyrics: Vec<crate::lyrics_ext::ExtLyricLine>,
+    pub(super) lyric_offset_ms: i64,
+    pub(super) last_lyric_progress: f32,
     /// Text of the lyric lines on screen (source for translation).
     pub(super) lyrics_lines: Vec<String>,
+    pub(super) ab_start: Option<Duration>,
+    pub(super) ab_end: Option<Duration>,
+    pub(super) scrobbled_current: bool,
+    pub(super) scrobble_np_sent: bool,
+    pub(super) track_started_unix: u64,
+    pub(super) track_listened_secs: u64,
+    pub(super) page_filter: String,
+    pub(super) all_page_tracks: Vec<Track>,
+    pub(super) filtered_track_indices: Vec<usize>,
+    pub(super) spotify_import: Option<SpotifyImportState>,
     pub(super) related_for: Option<String>,
     pub(super) comments_for: Option<String>,
     pub(super) liked: HashMap<String, LikeStatus>,
@@ -370,6 +396,11 @@ impl Controller {
         let media = crate::media_controls::MediaBridge::new(crate::window::window_hwnd(ui), |action| {
             let _ = slint::invoke_from_event_loop(move || dispatch(move |c| c.on_media_action(action)));
         });
+        let discord = crate::discord::DiscordBridge::new(prefs.discord_rpc);
+        let scrobble = crate::scrobble::ScrobbleBridge::new(prefs.scrobble.clone());
+        let hotkeys = crate::hotkeys::HotkeyBridge::new(prefs.global_hotkeys, |action| {
+            let _ = slint::invoke_from_event_loop(move || dispatch(move |c| c.on_hotkey_action(action)));
+        });
         Controller {
             ui: ui.as_weak(),
             req_tx,
@@ -378,6 +409,9 @@ impl Controller {
             pending: HashMap::new(),
             prefs,
             media,
+            discord,
+            scrobble,
+            hotkeys,
             signed_in: had_cookie,
             had_startup_cookie: had_cookie,
             gen: 0,
@@ -432,7 +466,20 @@ impl Controller {
             meta_inflight: HashSet::new(),
             lyrics_for: None,
             synced: Vec::new(),
+            ext_lyrics: Vec::new(),
+            lyric_offset_ms: 0,
+            last_lyric_progress: -1.0,
             lyrics_lines: Vec::new(),
+            ab_start: None,
+            ab_end: None,
+            scrobbled_current: false,
+            scrobble_np_sent: false,
+            track_started_unix: 0,
+            track_listened_secs: 0,
+            page_filter: String::new(),
+            all_page_tracks: Vec::new(),
+            filtered_track_indices: Vec::new(),
+            spotify_import: None,
             related_for: None,
             comments_for: None,
             liked: HashMap::new(),
@@ -511,8 +558,21 @@ impl Controller {
     }
 
     fn start(&mut self) {
+        let ui_lang = crate::i18n::normalize_lang(&self.prefs.ui_lang);
+        self.prefs.ui_lang = ui_lang.to_owned();
+        let saved_night = crate::config::load_night();
+        let theme_preset = if self.prefs.theme_preset == "apple" && !saved_night {
+            "paper"
+        } else {
+            theme::normalize_preset(&self.prefs.theme_preset)
+        };
+        self.prefs.theme_preset = theme_preset.to_owned();
+        let night = theme_preset != "paper";
         if let Some(ui) = self.ui.upgrade() {
-            ui.global::<Theme>().set_night(crate::config::load_night());
+            crate::i18n::apply_to_ui(&ui, ui_lang);
+            let t = ui.global::<Theme>();
+            t.set_preset(theme_preset.into());
+            t.set_night(night);
         }
         self.apply_tint();
         let volume = self.volume;
@@ -524,7 +584,23 @@ impl Controller {
         let minimize_to_tray = self.prefs.minimize_to_tray;
         let start_maximized = self.prefs.start_maximized;
         let sidebar_width = crate::config::clamp_sidebar_width(self.prefs.sidebar_width);
+        let spectrum_enabled = self.prefs.spectrum_enabled;
+        crate::visualizer::set_spectrum_enabled(spectrum_enabled);
         self.apply_viz_settings();
+        let playback_speed = ytm_player::fx::clamp_speed(self.prefs.playback_speed);
+        let pitch_semitones = ytm_player::fx::clamp_pitch(self.prefs.pitch_semitones);
+        let reverb_wet = if self.prefs.reverb_wet.is_finite() {
+            self.prefs.reverb_wet.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let skip_silence = self.prefs.skip_silence;
+        self.prefs.playback_speed = playback_speed;
+        self.prefs.pitch_semitones = pitch_semitones;
+        self.prefs.reverb_wet = reverb_wet;
+        let discord_rpc = self.prefs.discord_rpc;
+        let global_hotkeys = self.prefs.global_hotkeys;
+        let scrobble_cfg = self.prefs.scrobble.clone();
         let audio_quality = self.prefs.audio_quality.clone();
         let crossfade_secs = self.prefs.crossfade_secs;
         let eq_enabled = self.prefs.eq_enabled;
@@ -545,6 +621,31 @@ impl Controller {
         let hist = strings(self.search_history.iter().map(String::as_str));
         let eq_model = ModelRc::new(VecModel::from(eq_bands.to_vec()));
         self.with_app(|a| {
+            a.set_ui_lang(ui_lang.into());
+            a.set_theme_preset(theme_preset.into());
+            a.set_spectrum_enabled(spectrum_enabled);
+            a.set_playback_speed(playback_speed);
+            a.set_pitch_semitones(pitch_semitones);
+            a.set_reverb_wet(reverb_wet);
+            a.set_skip_silence(skip_silence);
+            a.set_ab_a_frac(-1.0);
+            a.set_ab_b_frac(-1.0);
+            a.set_ab_label(SharedString::new());
+            a.set_lyric_progress(0.0);
+            a.set_lyric_sung(SharedString::new());
+            a.set_lyric_unsung(SharedString::new());
+            a.set_lyric_offset_text("0.00s".into());
+            a.set_discord_rpc(discord_rpc);
+            a.set_global_hotkeys(global_hotkeys);
+            a.set_lb_enabled(scrobble_cfg.lb_enabled);
+            a.set_lb_token(scrobble_cfg.lb_token.as_str().into());
+            a.set_lb_server(scrobble_cfg.lb_server.as_str().into());
+            a.set_lastfm_enabled(scrobble_cfg.lastfm_enabled);
+            a.set_lastfm_key(scrobble_cfg.lastfm_api_key.as_str().into());
+            a.set_lastfm_secret(scrobble_cfg.lastfm_api_secret.as_str().into());
+            a.set_lastfm_session(scrobble_cfg.lastfm_session_key.as_str().into());
+            a.set_spotify_busy(false);
+            a.set_spotify_status(SharedString::new());
             a.set_volume(volume);
             a.set_muted(muted);
             a.set_autoplay(autoplay);
@@ -580,6 +681,9 @@ impl Controller {
         self.player(PlayerCommand::SetLoudnessNorm(loudness_norm));
         self.player(PlayerCommand::SetCrossfade(crossfade_secs));
         self.player(PlayerCommand::SetEq { enabled: eq_enabled, bands_db: eq_bands });
+        self.player(PlayerCommand::SetPlaybackRate { speed: playback_speed, pitch_semitones });
+        self.player(PlayerCommand::SetReverb(reverb_wet));
+        self.player(PlayerCommand::SetSkipSilence(skip_silence));
         self.send(Request::SetQuality(playback::stream_quality(&audio_quality)), Pending::Silent);
         crate::updater::check_latest_async(|info| {
             if let Some(info) = info {
@@ -792,6 +896,8 @@ impl Controller {
                         self.with_app(|a| a.set_loading(false));
                     }
                 }
+                Pending::SpotifySearch { idx } => self.on_spotify_search_error(idx),
+                Pending::SpotifyCreate { .. } => self.on_spotify_create_error(message),
                 Pending::HomeRecent
                 | Pending::BannerDetails
                 | Pending::SidebarPlaylists
@@ -931,6 +1037,10 @@ impl Controller {
                     self.with_app(|a| a.set_loading(false));
                     self.refresh_listen_stats_ui();
                 }
+            }
+            (Pending::SpotifySearch { idx }, Response::Search(r)) => self.on_spotify_search_result(idx, r),
+            (Pending::SpotifyCreate { name, matched, total }, Response::Done { .. }) => {
+                self.on_spotify_created(name, matched, total);
             }
             (p, r) => log::debug!("ignored response {p:?}: {}", resp_name(&r)),
         }
@@ -1143,6 +1253,37 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_sign_out(|| dispatch(|c| c.sign_out()));
     a.on_relogin(|| dispatch(|c| c.relogin()));
     a.on_dismiss_session_expired(|| dispatch(|c| c.set_session_expired(false)));
+    a.on_set_ui_lang(|code| dispatch(move |c| c.set_ui_lang(code.into())));
+    a.on_set_theme_preset(|p| dispatch(move |c| c.set_theme_preset(p.into())));
+    a.on_toggle_spectrum(|| dispatch(|c| c.toggle_spectrum()));
+    a.on_set_playback_speed(|s| dispatch(move |c| c.set_playback_speed(s)));
+    a.on_set_pitch(|p| dispatch(move |c| c.set_pitch(p)));
+    a.on_set_reverb(|w| dispatch(move |c| c.set_reverb(w)));
+    a.on_apply_fx_preset(|p| dispatch(move |c| c.apply_fx_preset(p.into())));
+    a.on_toggle_skip_silence(|| dispatch(|c| c.toggle_skip_silence()));
+    a.on_set_ab_a(|| dispatch(|c| c.set_ab_a()));
+    a.on_set_ab_b(|| dispatch(|c| c.set_ab_b()));
+    a.on_clear_ab_loop(|| dispatch(|c| c.clear_ab_loop()));
+    a.on_adjust_lyric_offset(|d| dispatch(move |c| c.adjust_lyric_offset(d)));
+    a.on_toggle_mini_mode(|| dispatch(|c| c.toggle_mini_mode()));
+    a.on_toggle_always_on_top(|| dispatch(|c| c.toggle_always_on_top()));
+    a.on_set_page_filter(|q| dispatch(move |c| c.set_page_filter(q.into())));
+    a.on_toggle_discord(|| dispatch(|c| c.toggle_discord()));
+    a.on_toggle_global_hotkeys(|| dispatch(|c| c.toggle_global_hotkeys()));
+    a.on_save_scrobble_settings(|lb_on, lb_tok, lb_srv, lfm_on, lfm_k, lfm_s, lfm_sess| {
+        dispatch(move |c| {
+            c.save_scrobble_settings(
+                lb_on,
+                lb_tok.into(),
+                lb_srv.into(),
+                lfm_on,
+                lfm_k.into(),
+                lfm_s.into(),
+                lfm_sess.into(),
+            )
+        });
+    });
+    a.on_import_spotify_playlist(|url| dispatch(move |c| c.import_spotify_playlist(url.into())));
 
     dispatch(|c| c.start());
 }

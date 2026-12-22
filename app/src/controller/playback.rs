@@ -76,9 +76,91 @@ pub(super) fn eq_bands_array(bands: &[f32]) -> [f32; 15] {
     out
 }
 
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 impl Controller {
     pub(super) fn current_id(&self) -> Option<&str> {
         self.current.as_ref().map(|t| t.video_id.as_str())
+    }
+
+    pub(super) fn sync_discord(&self) {
+        let Some(t) = self.current.as_ref() else {
+            self.discord.clear();
+            return;
+        };
+        let cover_url = crate::thumbs::pick(&t.thumbnails, PX_NOW).map(str::to_string);
+        let duration_secs = self
+            .duration
+            .map(|d| d.as_secs())
+            .or_else(|| t.duration_secs.map(u64::from));
+        let presence = crate::discord::PresenceTrack {
+            title: t.title.clone(),
+            artist: t.artist_line(),
+            album: t.album.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+            cover_url,
+            video_id: t.video_id.clone(),
+            duration_secs,
+            position_secs: self.position.as_secs(),
+            playing: self.playing,
+        };
+        self.discord.update(Some(presence));
+    }
+
+    fn current_scrobble_track(&self) -> Option<crate::scrobble::ScrobbleTrack> {
+        let t = self.current.as_ref()?;
+        let duration_secs = self
+            .duration
+            .map(|d| d.as_secs().min(u32::MAX as u64) as u32)
+            .or(t.duration_secs);
+        Some(crate::scrobble::ScrobbleTrack {
+            title: t.title.clone(),
+            artist: t.artist_line(),
+            album: t.album.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+            duration_secs,
+            started_unix: if self.track_started_unix > 0 {
+                self.track_started_unix
+            } else {
+                unix_now()
+            },
+        })
+    }
+
+    pub(super) fn sync_ab_ui(&self) {
+        let dur_secs = self.duration.filter(|d| !d.is_zero()).map(|d| d.as_secs_f64());
+        let frac = |opt: Option<Duration>| -> f32 {
+            match (opt, dur_secs) {
+                (Some(p), Some(d)) => (p.as_secs_f64() / d).clamp(0.0, 1.0) as f32,
+                (Some(_), None) => 0.0,
+                (None, _) => -1.0,
+            }
+        };
+        let a_frac = frac(self.ab_start);
+        let b_frac = frac(self.ab_end);
+        let label = match (self.ab_start, self.ab_end) {
+            (Some(a), Some(b)) => format!("{} – {}", clock(a.as_secs()), clock(b.as_secs())),
+            (Some(a), None) => format!("A: {}", clock(a.as_secs())),
+            (None, Some(b)) => format!("B: {}", clock(b.as_secs())),
+            (None, None) => String::new(),
+        };
+        self.with_app(|a| {
+            a.set_ab_a_frac(a_frac);
+            a.set_ab_b_frac(b_frac);
+            a.set_ab_label(label.into());
+        });
+    }
+
+    pub(super) fn on_hotkey_action(&mut self, action: crate::hotkeys::HotkeyAction) {
+        match action {
+            crate::hotkeys::HotkeyAction::PlayPause => self.play_pause(),
+            crate::hotkeys::HotkeyAction::Next => self.next(),
+            crate::hotkeys::HotkeyAction::Previous => self.previous(),
+            crate::hotkeys::HotkeyAction::ToggleLike => self.toggle_like(),
+        }
     }
 
     pub(super) fn sync_media_metadata(&mut self) {
@@ -221,6 +303,15 @@ impl Controller {
         self.restored_seek = Some(pos);
         self.counted_current_play = false;
         self.last_stat_pos_secs = None;
+        self.ext_lyrics.clear();
+        self.lyric_offset_ms = 0;
+        self.last_lyric_progress = -1.0;
+        self.ab_start = None;
+        self.ab_end = None;
+        self.scrobbled_current = false;
+        self.scrobble_np_sent = false;
+        self.track_started_unix = unix_now();
+        self.track_listened_secs = 0;
         self.last_secs = u64::MAX;
         self.last_bars = -1;
         self.last_progress = -1.0;
@@ -245,10 +336,18 @@ impl Controller {
             a.set_buffered(0.0);
             a.set_wave(ModelRc::new(VecModel::from(placeholder_wave(&id))));
             a.set_shuffle(self.queue.is_shuffled());
+            a.set_ab_a_frac(-1.0);
+            a.set_ab_b_frac(-1.0);
+            a.set_ab_label(SharedString::new());
+            a.set_lyric_progress(0.0);
+            a.set_lyric_sung(SharedString::new());
+            a.set_lyric_unsung(SharedString::new());
+            a.set_lyric_offset_text("0.00s".into());
         });
         self.current = Some(t.clone());
         self.sync_media_metadata();
         self.sync_media_playback(false);
+        self.sync_discord();
         self.update_position_ui();
         if !t.thumbnails.is_empty() {
             let want = id.clone();
@@ -286,6 +385,7 @@ impl Controller {
         self.last_bars = -1;
         self.last_progress = -1.0;
         self.last_line = -2;
+        self.last_lyric_progress = -1.0;
         self.last_buffered = 0.0;
         self.lyrics_for = None;
         self.related_for = None;
@@ -294,6 +394,15 @@ impl Controller {
         self.sponsor_segments = None;
         self.request_sponsor_segments(&id);
         self.synced.clear();
+        self.ext_lyrics.clear();
+        self.lyric_offset_ms = 0;
+        self.ab_start = None;
+        self.ab_end = None;
+        self.scrobbled_current = false;
+        self.scrobble_np_sent = false;
+        self.track_started_unix = unix_now();
+        self.track_listened_secs = 0;
+        self.player(PlayerCommand::SetAbLoop { start: None, end: None });
         self.related.clear();
         let status = self.liked.get(&id).copied().unwrap_or(t.like_status);
         let liked = status == LikeStatus::Like;
@@ -311,10 +420,17 @@ impl Controller {
             a.set_duration_text(duration_text(t.duration_secs));
             a.set_buffered(0.0);
             a.set_wave(ModelRc::new(VecModel::from(placeholder_wave(&id))));
+            a.set_ab_a_frac(-1.0);
+            a.set_ab_b_frac(-1.0);
+            a.set_ab_label(SharedString::new());
             a.set_lyrics(ModelRc::default());
             a.set_lyrics_synced(false);
             a.set_lyrics_source(slint::SharedString::new());
             a.set_lyric_line(-1);
+            a.set_lyric_progress(0.0);
+            a.set_lyric_sung(SharedString::new());
+            a.set_lyric_unsung(SharedString::new());
+            a.set_lyric_offset_text("0.00s".into());
             a.set_lyrics_note("Sözler yükleniyor…".into());
             a.set_related(ModelRc::default());
             a.set_related_note("İlgili içerik yükleniyor…".into());
@@ -323,6 +439,7 @@ impl Controller {
         });
         self.current = Some(t.clone());
         self.sync_media_metadata();
+        self.sync_discord();
         self.update_position_ui();
         if !t.thumbnails.is_empty() {
             let want = id.clone();
@@ -380,6 +497,7 @@ impl Controller {
             loudness_db: None,
             load_id,
         });
+        self.sync_discord();
     }
 
     fn load(&mut self, video_id: &str, info: StreamInfo) {
@@ -395,6 +513,7 @@ impl Controller {
             loudness_db: info.loudness_db,
             load_id,
         });
+        self.sync_discord();
         self.preloaded.remove(video_id);
         // Resolve the next tracks' urls now (background lane, one at a time;
         // cheap next to the audio download) so a quick "next" click does not
@@ -646,6 +765,7 @@ impl Controller {
         self.player(PlayerCommand::Stop);
         self.playing = false;
         self.sync_media_playback(true);
+        self.discord.clear();
         self.with_app(|a| {
             a.set_playing(false);
             a.set_buffering(false);
@@ -738,6 +858,7 @@ impl Controller {
             self.playing = false;
             self.player(PlayerCommand::Unload);
             self.sync_media_playback(false);
+            self.discord.clear();
             self.with_app(|a| {
                 a.set_buffering(false);
                 a.set_playing(false);
@@ -748,6 +869,7 @@ impl Controller {
         self.with_app(|a| a.set_playing(self.playing));
         self.player(if self.playing { PlayerCommand::Play } else { PlayerCommand::Pause });
         self.sync_media_playback(false);
+        self.sync_discord();
         if !self.playing {
             self.last_stat_pos_secs = None;
             self.flush_listen_stats();
@@ -771,6 +893,7 @@ impl Controller {
             self.player(PlayerCommand::Seek(to));
         }
         self.sync_media_playback(false);
+        self.sync_discord();
         self.update_position_ui();
     }
 
@@ -992,6 +1115,7 @@ impl Controller {
                 self.with_app(|a| a.set_playing(false));
                 self.player(PlayerCommand::Pause);
                 self.sync_media_playback(false);
+                self.sync_discord();
                 self.save_session();
             }
             self.toast("Uyku zamanlayıcısı: oynatma durduruldu");
@@ -1109,7 +1233,13 @@ impl Controller {
             S_HOME_RECENT => self.home.recent.get(i).cloned(),
             S_SEARCH_SONGS => self.search.songs.get(i).cloned(),
             S_SEARCH_VIDEOS => self.search.videos.get(i).cloned(),
-            S_PAGE_TRACKS => self.page.tracks.get(i).cloned(),
+            S_PAGE_TRACKS => self
+                .filtered_track_indices
+                .get(i)
+                .copied()
+                .and_then(|orig| self.all_page_tracks.get(orig))
+                .or_else(|| self.page.tracks.get(i))
+                .cloned(),
             S_QUEUE => {
                 let start = self.queue.position().map_or(0, |p| p + 1);
                 self.queue.tracks().nth(start + i).cloned()
@@ -1121,8 +1251,14 @@ impl Controller {
     pub(super) fn play_track(&mut self, src: i32, idx: i32) {
         match src {
             S_PAGE_TRACKS => {
-                let tracks = self.page.tracks.clone();
-                self.play_list(tracks, idx.max(0) as usize, false);
+                let i = idx.max(0) as usize;
+                let orig = self.filtered_track_indices.get(i).copied().unwrap_or(i);
+                let tracks = if self.all_page_tracks.is_empty() {
+                    self.page.tracks.clone()
+                } else {
+                    self.all_page_tracks.clone()
+                };
+                self.play_list(tracks, orig, false);
             }
             S_QUEUE => self.play_queue(idx),
             _ => {
@@ -1176,12 +1312,26 @@ impl Controller {
                         }
                     }
                     self.last_stat_pos_secs = Some(self.position.as_secs());
+                    if !self.scrobble_np_sent {
+                        self.scrobble_np_sent = true;
+                        if self.track_started_unix == 0 {
+                            self.track_started_unix = unix_now();
+                        }
+                        if let Some(st) = self.current_scrobble_track() {
+                            self.scrobble.now_playing(st);
+                        }
+                    }
                     self.maybe_trigger_after_load();
                 } else {
                     self.last_stat_pos_secs = None;
                     self.flush_listen_stats();
                 }
                 self.sync_media_playback(s == PlaybackState::Stopped);
+                if s == PlaybackState::Stopped {
+                    self.discord.clear();
+                } else {
+                    self.sync_discord();
+                }
                 let buffering = s == PlaybackState::Loading || self.want_play.is_some();
                 self.with_app(|a| {
                     a.set_playing(self.playing);
@@ -1220,6 +1370,10 @@ impl Controller {
                         self.duration = Some(d);
                         let secs = d.as_secs().min(u32::MAX as u64) as u32;
                         self.with_app(|a| a.set_duration_text(duration_text(Some(secs))));
+                        if self.ab_start.is_some() || self.ab_end.is_some() {
+                            self.sync_ab_ui();
+                        }
+                        self.sync_discord();
                     }
                 }
                 if self.playing {
@@ -1228,6 +1382,21 @@ impl Controller {
                         if cur_secs > prev {
                             let delta = cur_secs - prev;
                             if delta <= 5 {
+                                self.track_listened_secs = self.track_listened_secs.saturating_add(delta);
+                                if !self.scrobbled_current {
+                                    let dur_secs = self
+                                        .duration
+                                        .map(|d| d.as_secs())
+                                        .or_else(|| {
+                                            self.current.as_ref().and_then(|t| t.duration_secs.map(u64::from))
+                                        });
+                                    if crate::scrobble::should_scrobble(self.track_listened_secs, dur_secs) {
+                                        self.scrobbled_current = true;
+                                        if let Some(st) = self.current_scrobble_track() {
+                                            self.scrobble.scrobble(st);
+                                        }
+                                    }
+                                }
                                 if let Some(t) = self.current.clone() {
                                     self.listen_stats.add_listen_secs(&t, delta);
                                     self.stats_dirty = true;
@@ -1329,7 +1498,7 @@ impl Controller {
         }
     }
 
-    /// Push time text / played bars / continuous progress / lyric line, only when they change.
+    /// Push time text / played bars / continuous progress / lyric line & karaoke sweep, only when they change.
     pub(super) fn update_position_ui(&mut self) {
         let secs = self.position.as_secs();
         let frac = match self.duration {
@@ -1338,23 +1507,59 @@ impl Controller {
         };
         let bars = (frac * WAVE_BARS as f64).floor() as i32;
         let progress = frac as f32;
+        let pos_ms = (self.position.as_millis() as i64 + self.lyric_offset_ms).max(0) as u64;
         let line = if self.synced.is_empty() {
             -1
         } else {
-            let ms = self.position.as_millis() as u32;
-            self.synced.partition_point(|&s| s <= ms) as i32 - 1
+            let ms_u32 = pos_ms.min(u32::MAX as u64) as u32;
+            self.synced.partition_point(|&s| s <= ms_u32) as i32 - 1
+        };
+        let (lyric_progress, lyric_sung, lyric_unsung) = if line >= 0 {
+            let idx = line as usize;
+            if let Some(ext) = self.ext_lyrics.get(idx) {
+                let lp = crate::lyrics_ext::line_progress(ext.start_ms, ext.end_ms, &ext.words, pos_ms);
+                let (sung, unsung) = crate::lyrics_ext::split_sung_unsung(
+                    &ext.text,
+                    &ext.words,
+                    ext.start_ms,
+                    ext.end_ms,
+                    pos_ms,
+                );
+                (lp, sung, unsung)
+            } else if let Some(&start_u32) = self.synced.get(idx) {
+                let start_ms = start_u32 as u64;
+                let end_ms = self
+                    .synced
+                    .get(idx + 1)
+                    .map(|&n| n as u64)
+                    .or_else(|| self.duration.map(|d| d.as_millis() as u64))
+                    .unwrap_or(start_ms.saturating_add(4_000))
+                    .max(start_ms.saturating_add(1));
+                let text = self.lyrics_lines.get(idx).map(String::as_str).unwrap_or("");
+                let lp = crate::lyrics_ext::line_progress(start_ms, end_ms, &[], pos_ms);
+                let (sung, unsung) = crate::lyrics_ext::split_sung_unsung(text, &[], start_ms, end_ms, pos_ms);
+                (lp, sung, unsung)
+            } else {
+                (0.0, String::new(), String::new())
+            }
+        } else {
+            (0.0, String::new(), String::new())
         };
         let ds = secs != self.last_secs;
         let db = bars != self.last_bars;
         let dp = (progress - self.last_progress).abs() >= 0.001;
         let dl = line != self.last_line;
-        if !ds && !db && !dp && !dl {
+        let dlp = dl || (lyric_progress - self.last_lyric_progress).abs() >= 0.004;
+        if !ds && !db && !dp && !dl && !dlp {
             return;
         }
         self.last_secs = secs;
         self.last_bars = bars;
         self.last_progress = progress;
         self.last_line = line;
+        if dlp {
+            self.last_lyric_progress = lyric_progress;
+        }
         self.with_app(|a| {
             if ds {
                 a.set_time_text(clock(secs));
@@ -1367,6 +1572,11 @@ impl Controller {
             }
             if dl {
                 a.set_lyric_line(line);
+            }
+            if dlp {
+                a.set_lyric_progress(lyric_progress);
+                a.set_lyric_sung(lyric_sung.into());
+                a.set_lyric_unsung(lyric_unsung.into());
             }
         });
     }
@@ -1478,5 +1688,127 @@ impl Controller {
         self.stats_dirty = false;
         self.refresh_listen_stats_ui();
         self.toast("Dinleme istatistikleri sıfırlandı");
+    }
+
+    // ------------------------------------------------------------ DSP, A-B loop, lyric offset, mini mode
+
+    pub(super) fn set_playback_speed(&mut self, speed: f32) {
+        let s = ytm_player::fx::clamp_speed(speed);
+        let p = ytm_player::fx::clamp_pitch(self.prefs.pitch_semitones);
+        self.prefs.playback_speed = s;
+        self.save_prefs();
+        self.player(PlayerCommand::SetPlaybackRate { speed: s, pitch_semitones: p });
+        self.with_app(|a| a.set_playback_speed(s));
+    }
+
+    pub(super) fn set_pitch(&mut self, semitones: f32) {
+        let p = ytm_player::fx::clamp_pitch(semitones);
+        let s = ytm_player::fx::clamp_speed(self.prefs.playback_speed);
+        self.prefs.pitch_semitones = p;
+        self.save_prefs();
+        self.player(PlayerCommand::SetPlaybackRate { speed: s, pitch_semitones: p });
+        self.with_app(|a| a.set_pitch_semitones(p));
+    }
+
+    pub(super) fn set_reverb(&mut self, wet: f32) {
+        let w = if wet.is_finite() { wet.clamp(0.0, 1.0) } else { 0.0 };
+        self.prefs.reverb_wet = w;
+        self.save_prefs();
+        self.player(PlayerCommand::SetReverb(w));
+        self.with_app(|a| a.set_reverb_wet(w));
+    }
+
+    pub(super) fn apply_fx_preset(&mut self, preset: String) {
+        let (speed, pitch, reverb) = match preset.as_str() {
+            "slowed" => (0.85_f32, -2.0_f32, 0.45_f32),
+            "nightcore" => (1.25_f32, 2.0_f32, 0.0_f32),
+            _ => (1.0_f32, 0.0_f32, 0.0_f32),
+        };
+        self.prefs.playback_speed = speed;
+        self.prefs.pitch_semitones = pitch;
+        self.prefs.reverb_wet = reverb;
+        self.save_prefs();
+        self.player(PlayerCommand::SetPlaybackRate { speed, pitch_semitones: pitch });
+        self.player(PlayerCommand::SetReverb(reverb));
+        self.with_app(|a| {
+            a.set_playback_speed(speed);
+            a.set_pitch_semitones(pitch);
+            a.set_reverb_wet(reverb);
+        });
+    }
+
+    pub(super) fn toggle_skip_silence(&mut self) {
+        self.prefs.skip_silence = !self.prefs.skip_silence;
+        let on = self.prefs.skip_silence;
+        self.save_prefs();
+        self.player(PlayerCommand::SetSkipSilence(on));
+        self.with_app(|a| a.set_skip_silence(on));
+    }
+
+    pub(super) fn set_ab_a(&mut self) {
+        if self.current.is_none() {
+            return;
+        }
+        let pos = self.position;
+        self.ab_start = Some(pos);
+        if self.ab_end.is_some_and(|e| e <= pos) {
+            self.ab_end = None;
+        }
+        self.player(PlayerCommand::SetAbLoop { start: self.ab_start, end: self.ab_end });
+        self.sync_ab_ui();
+    }
+
+    pub(super) fn set_ab_b(&mut self) {
+        if self.current.is_none() {
+            return;
+        }
+        let pos = self.position;
+        if let Some(a) = self.ab_start {
+            if pos <= a {
+                self.toast("B noktası A noktasından sonra olmalı");
+                return;
+            }
+            self.ab_end = Some(pos);
+        } else {
+            self.ab_start = Some(Duration::ZERO);
+            self.ab_end = Some(pos);
+        }
+        self.player(PlayerCommand::SetAbLoop { start: self.ab_start, end: self.ab_end });
+        self.sync_ab_ui();
+    }
+
+    pub(super) fn clear_ab_loop(&mut self) {
+        self.ab_start = None;
+        self.ab_end = None;
+        self.player(PlayerCommand::SetAbLoop { start: None, end: None });
+        self.sync_ab_ui();
+    }
+
+    pub(super) fn adjust_lyric_offset(&mut self, delta_ms: i32) {
+        self.lyric_offset_ms = (self.lyric_offset_ms + delta_ms as i64).clamp(-15_000, 15_000);
+        let secs = self.lyric_offset_ms as f64 / 1000.0;
+        let label = if self.lyric_offset_ms > 0 {
+            format!("+{secs:.2}s")
+        } else {
+            format!("{secs:.2}s")
+        };
+        self.last_line = -2;
+        self.last_lyric_progress = -1.0;
+        self.with_app(|a| a.set_lyric_offset_text(label.into()));
+        self.update_position_ui();
+    }
+
+    pub(super) fn toggle_mini_mode(&mut self) {
+        if let Some(ui) = self.ui.upgrade() {
+            let next = !ui.global::<App>().get_mini_mode();
+            crate::window::set_mini_mode(&ui, next);
+        }
+    }
+
+    pub(super) fn toggle_always_on_top(&mut self) {
+        if let Some(ui) = self.ui.upgrade() {
+            let next = !ui.global::<App>().get_always_on_top();
+            crate::window::set_always_on_top(&ui, next);
+        }
     }
 }

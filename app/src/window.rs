@@ -206,3 +206,77 @@ pub fn show_window(ui: &AppWindow) {
     crate::visualizer::set_window_active(true);
 }
 
+thread_local! {
+    /// Saved `(was_maximized, logical_width, logical_height)` before entering mini mode.
+    static PREV_WINDOW_STATE: std::cell::RefCell<Option<(bool, f64, f64)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Toggle compact Apple Liquid Glass mini-player window mode (`396×96`, min `340×88`),
+/// saving and restoring the previous logical window size and maximized state.
+pub fn set_mini_mode(ui: &AppWindow, on: bool) {
+    let app = ui.global::<App>();
+    if app.get_mini_mode() == on {
+        return;
+    }
+    if on {
+        let saved = ui
+            .window()
+            .with_winit_window(|win: &winit::window::Window| {
+                let was_max = win.is_maximized();
+                let sf = win.scale_factor().max(0.5);
+                let sz = win.inner_size().to_logical::<f64>(sf);
+                let (w, h) = if !was_max && sz.width >= 600.0 && sz.height >= 400.0 {
+                    (sz.width, sz.height)
+                } else {
+                    (1280.0, 780.0)
+                };
+                (was_max, w, h)
+            })
+            .unwrap_or((ui.window().is_maximized(), 1280.0, 780.0));
+        PREV_WINDOW_STATE.with(|cell| *cell.borrow_mut() = Some(saved));
+
+        app.set_mini_mode(true);
+        ui.window().set_maximized(false);
+        app.set_maximized(false);
+        ui.window().with_winit_window(|win: &winit::window::Window| {
+            win.set_maximized(false);
+            win.set_min_inner_size(Some(winit::dpi::LogicalSize::new(340.0_f64, 88.0_f64)));
+            let _ = win.request_inner_size(winit::dpi::LogicalSize::new(396.0_f64, 96.0_f64));
+        });
+    } else {
+        let (was_max, prev_w, prev_h) = PREV_WINDOW_STATE
+            .with(|cell| cell.borrow_mut().take())
+            .unwrap_or((false, 1280.0, 780.0));
+        let restore_w = prev_w.max(960.0);
+        let restore_h = prev_h.max(600.0);
+
+        app.set_mini_mode(false);
+        ui.window().with_winit_window(|win: &winit::window::Window| {
+            win.set_min_inner_size(Some(winit::dpi::LogicalSize::new(960.0_f64, 600.0_f64)));
+            let _ = win.request_inner_size(winit::dpi::LogicalSize::new(restore_w, restore_h));
+            if was_max {
+                win.set_maximized(true);
+            }
+        });
+        if was_max {
+            ui.window().set_maximized(true);
+            app.set_maximized(true);
+        }
+    }
+}
+
+/// Pin or unpin the window above other desktop windows.
+pub fn set_always_on_top(ui: &AppWindow, on: bool) {
+    let level = if on {
+        winit::window::WindowLevel::AlwaysOnTop
+    } else {
+        winit::window::WindowLevel::Normal
+    };
+    ui.window().with_winit_window(|win: &winit::window::Window| {
+        win.set_window_level(level);
+    });
+    ui.global::<App>().set_always_on_top(on);
+}
+
+

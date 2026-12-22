@@ -193,13 +193,19 @@ impl Controller {
                     Request::RemoveFromPlaylist { playlist_id, tracks: vec![track] },
                     Pending::RemoveFromPlaylist,
                 );
-                if index < self.page.tracks.len() {
-                    self.page.tracks.remove(index);
-                }
-                if let Some((m, data)) = self.row_models.get_mut(&S_PAGE_TRACKS) {
-                    if index < data.len() {
-                        data.remove(index);
-                        m.remove(index);
+                let real_idx = self.filtered_track_indices.get(index).copied().unwrap_or(index);
+                if real_idx < self.all_page_tracks.len() {
+                    self.all_page_tracks.remove(real_idx);
+                    self.apply_page_filter();
+                } else {
+                    if index < self.page.tracks.len() {
+                        self.page.tracks.remove(index);
+                    }
+                    if let Some((m, data)) = self.row_models.get_mut(&S_PAGE_TRACKS) {
+                        if index < data.len() {
+                            data.remove(index);
+                            m.remove(index);
+                        }
                     }
                 }
                 self.toast("Listeden çıkarıldı");

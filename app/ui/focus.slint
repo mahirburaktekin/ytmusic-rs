@@ -3,6 +3,7 @@
 // and minimalist bottom transport bar. Dismiss with Esc, F11, or ×.
 import { ScrollView } from "std-widgets.slint";
 import { Theme, App, Icon, Icons, IconButton, Cover, LyricsTranslateBar } from "theme.slint";
+import { Tr } from "i18n.slint";
 
 component KaraokeLyricsView inherits VerticalLayout {
     spacing: 12px;
@@ -46,10 +47,32 @@ component KaraokeLyricsView inherits VerticalLayout {
                 width: 100%;
                 height: row-col.preferred-height + 18px;
                 border-radius: 16px;
+                clip: true;
                 background: row.is-active ? #FFFFFF0C : (App.lyrics-synced && lta.has-hover ? #FFFFFF0E : transparent);
                 opacity: App.lyric-line < 0 ? 0.92 : (row.is-active ? 1.0 : (row.is-past ? 0.32 : (App.lyrics-synced && lta.has-hover ? 0.78 : 0.48)));
                 animate background { duration: 540ms; easing: ease-in-out; }
                 animate opacity { duration: 540ms; easing: ease-in-out; }
+
+                // Real-time karaoke progress sweep fill (zero layout reflow on wrapped multi-line lyrics)
+                if row.is-active && App.lyrics-synced: Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width * clamp(App.lyric-progress, 0.0, 1.0);
+                    height: parent.height;
+                    background: @linear-gradient(90deg, Theme.accent.with-alpha(0.08) 0%, Theme.accent.with-alpha(0.24) 100%);
+                    animate width { duration: 240ms; easing: linear; }
+                }
+
+                // Bottom luminous karaoke progress glow bar
+                if row.is-active && App.lyrics-synced: Rectangle {
+                    x: 0;
+                    y: parent.height - 2.5px;
+                    width: parent.width * clamp(App.lyric-progress, 0.0, 1.0);
+                    height: 2.5px;
+                    border-radius: 1.25px;
+                    background: Theme.accent;
+                    animate width { duration: 240ms; easing: linear; }
+                }
 
                 Rectangle {
                     x: 4px;
@@ -160,7 +183,7 @@ export component FocusOverlay inherits Rectangle {
                     alignment: center;
                     spacing: 2px;
                     Text {
-                        text: App.has-track ? App.np-title : "Şarkı seçilmedi";
+                        text: App.has-track ? App.np-title : Tr.pick-track;
                         font-size: 15px;
                         font-weight: 700;
                         color: #FFFFFF;
@@ -225,6 +248,35 @@ export component FocusOverlay inherits Rectangle {
                     color: #FFFFFF88;
                     horizontal-alignment: center;
                     wrap: word-wrap;
+                }
+            }
+        }
+
+        // 20-Band GPU Live Audio Spectrum Visualizer
+        if App.spectrum-enabled && App.spectrum.length > 0: Rectangle {
+            height: 44px;
+            background: transparent;
+
+            HorizontalLayout {
+                x: (parent.width - self.width) / 2;
+                y: 0;
+                width: min(parent.width, 460px);
+                height: parent.height;
+                spacing: 6px;
+
+                for val in App.spectrum: Rectangle {
+                    horizontal-stretch: 1;
+                    height: parent.height;
+                    background: transparent;
+
+                    Rectangle {
+                        x: 0;
+                        y: parent.height - self.height;
+                        width: parent.width;
+                        height: max(4px, parent.height * clamp(val, 0.0, 1.0));
+                        border-radius: min(4px, parent.width / 2);
+                        background: @linear-gradient(180deg, Theme.accent.brighter(20%) 0%, Theme.accent.with-alpha(0.55) 100%);
+                    }
                 }
             }
         }

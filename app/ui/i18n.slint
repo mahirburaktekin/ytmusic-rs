@@ -1,0 +1,186 @@
+// Runtime-localizable UI string table (`Tr` global).
+//
+// Defaults are Turkish (`tr`) so every view renders complete copy even before
+// `crate::i18n::apply_to_ui(&ui, lang)` runs at startup. Every property uses
+// kebab-case here and maps 1-to-1 to snake_case fields on `i18n::Strings` and
+// `Tr::set_<field>` setters in Rust.
+
+export global Tr {
+    // --------------------------------------------------------- Navigation & Sidebar
+    in-out property <string> search-placeholder: "Ara";
+    in-out property <string> discover: "KEŞFET";
+    in-out property <string> home: "Ana Sayfa";
+    in-out property <string> radio: "Radyo";
+    in-out property <string> library: "KİTAPLIK";
+    in-out property <string> recent: "Son çalınanlar";
+    in-out property <string> artists: "Sanatçılar";
+    in-out property <string> albums: "Albümler";
+    in-out property <string> songs: "Şarkılar";
+    in-out property <string> liked: "Beğenilenler";
+    in-out property <string> local-files: "Yerel dosyalar";
+    in-out property <string> downloads: "İndirilenler";
+    in-out property <string> stats: "İstatistikler";
+    in-out property <string> playlists-heading: "ÇALMA LİSTELERİ";
+    in-out property <string> all-playlists: "Tüm listeler";
+    in-out property <string> sign-in: "Giriş yap";
+
+    // ------------------------------------------------------------- TopBar & Home
+    in-out property <string> browse: "Göz at";
+    in-out property <string> new-releases: "Yeni çıkanlar";
+    in-out property <string> feed: "Akış";
+    in-out property <string> mixes: "Karışık çal";
+    in-out property <string> see-all: "Tümünü gör";
+    in-out property <string> play-all: "Tümünü oynat";
+    in-out property <string> popular-artists: "Popüler sanatçılar";
+    in-out property <string> load-more: "Daha fazla yükle";
+    in-out property <string> loading: "Yükleniyor…";
+
+    // ------------------------------------ Now Playing & Detail & Focus & Mini
+    in-out property <string> up-next: "Sıradakiler";
+    in-out property <string> lyrics: "Sözler";
+    in-out property <string> related: "İlgili";
+    in-out property <string> comments: "Yorumlar";
+    in-out property <string> now-playing: "ŞİMDİ ÇALIYOR";
+    in-out property <string> pick-track: "Bir şarkı seçin";
+    in-out property <string> queue-empty: "Sıra boş";
+    in-out property <string> no-up-next: "Sırada şarkı yok.";
+    in-out property <string> clear: "Temizle";
+    in-out property <string> like: "Beğen";
+    in-out property <string> add-to-playlist: "Listeye ekle";
+    in-out property <string> translate: "Çeviri";
+    in-out property <string> collapse: "Küçült";
+    in-out property <string> focus-mode: "ODAK MODU";
+    in-out property <string> mini-player: "Mini Oynatıcı";
+    in-out property <string> always-on-top: "Her zaman üstte";
+    in-out property <string> filter-placeholder: "Listede ara…";
+
+    // ------------------------------------------- Pages, Search, Stats & Actions
+    in-out property <string> play: "Çal";
+    in-out property <string> shuffle: "Karıştır";
+    in-out property <string> save: "Kaydet";
+    in-out property <string> cancel: "İptal";
+    in-out property <string> delete: "Sil";
+    in-out property <string> rename: "Yeniden adlandır";
+    in-out property <string> create-playlist: "Yeni çalma listesi";
+    in-out property <string> privacy-private: "Gizli";
+    in-out property <string> privacy-unlisted: "Liste dışı";
+    in-out property <string> privacy-public: "Herkese açık";
+    in-out property <string> tracks-in-queue: "parça sırada";
+    in-out property <string> no-results: "Sonuç bulunamadı";
+    in-out property <string> create: "Oluştur";
+    in-out property <string> playlist-name-placeholder: "Çalma listesi adı…";
+    in-out property <string> search-prompt: "Şarkı, albüm, sanatçı ara";
+    in-out property <string> search-hint: "Yazmaya başlayın; öneriler anında gelir. Enter ile arayın.";
+    in-out property <string> top-result: "En iyi sonuç";
+    in-out property <string> videos: "Videolar";
+    in-out property <string> playlists: "Çalma listeleri";
+    in-out property <string> popular-songs: "Popüler şarkılar";
+    in-out property <string> album: "Albüm";
+    in-out property <string> listening-stats: "Dinleme İstatistikleri";
+    in-out property <string> stats-total-time: "TOPLAM SÜRE";
+    in-out property <string> stats-total-plays: "DİNLENEN ŞARKI";
+    in-out property <string> stats-unique-artists: "FARKLI SANATÇI";
+    in-out property <string> stats-top-tracks: "En Çok Dinlenen Şarkılar";
+    in-out property <string> stats-top-artists: "En Çok Dinlenen Sanatçılar";
+    in-out property <string> stats-youtube-account: "YouTube Hesabım";
+    in-out property <string> stats-this-app: "Bu Uygulama";
+    in-out property <string> add-to-playlist-title: "Çalma listesine ekle";
+    in-out property <string> loading-playlists: "Listeler yükleniyor…";
+    in-out property <string> no-playlists: "Henüz çalma listen yok.";
+    in-out property <string> shortcuts-title: "Klavye Kısayolları";
+    in-out property <string> stats-for-nerds: "Meraklısı için istatistikler";
+    in-out property <string> download: "İndir";
+    in-out property <string> copy-link: "Bağlantıyı kopyala";
+    in-out property <string> update-available: "Yeni sürüm mevcut";
+    in-out property <string> end-of-track: "Şarkı sonu";
+
+    // ------------------------------------------------------------- Settings Tabs
+    in-out property <string> settings-title: "Ayarlar";
+    in-out property <string> tab-general: "Genel";
+    in-out property <string> tab-playback: "Oynatma";
+    in-out property <string> tab-connections: "Bağlantılar";
+    in-out property <string> tab-privacy: "Gizlilik";
+    in-out property <string> tab-language: "Dil & Konum";
+    in-out property <string> tab-about: "Hakkında";
+    in-out property <string> tab-account: "Hesap";
+    in-out property <string> tab-logs: "Günlük";
+
+    // ----------------------------------------- Settings — General & Appearance
+    in-out property <string> dark-mode: "Gece teması";
+    in-out property <string> theme-preset: "Tema stili";
+    in-out property <string> right-panel: "Sağ panel (\"Şu An Çalıyor\")";
+    in-out property <string> remember-session: "Son oturumu hatırla";
+    in-out property <string> minimize-to-tray: "Kapatınca sistem tepsisine küçült";
+    in-out property <string> start-maximized: "Açılışta tam ekran";
+    in-out property <string> reactive-bg: "Müziğe tepki veren arka plan";
+    in-out property <string> spectrum-vis: "Canlı ses spektrumu";
+    in-out property <string> quality-label: "Kalite";
+    in-out property <string> motion-label: "Hareket";
+    in-out property <string> low: "Düşük";
+    in-out property <string> medium: "Orta";
+    in-out property <string> high: "Yüksek";
+    in-out property <string> motion-calm: "Sakin";
+    in-out property <string> motion-lively: "Canlı";
+    in-out property <string> global-hotkeys: "Sistem geneli kısayollar (Ctrl+Alt+…)";
+
+    // --------------------------------------------- Settings — Playback & DSP
+    in-out property <string> autoplay: "Otomatik oynatma";
+    in-out property <string> loudness-norm: "Ses seviyesi normalizasyonu";
+    in-out property <string> skip-silence: "Sessizliği atla";
+    in-out property <string> audio-quality: "Ses kalitesi";
+    in-out property <string> crossfade: "Çapraz geçiş (Crossfade)";
+    in-out property <string> off: "Kapalı";
+    in-out property <string> equalizer: "15 Bant Ekolayzır";
+    in-out property <string> reset: "Sıfırla";
+    in-out property <string> eq-flat: "Düz";
+    in-out property <string> eq-bass: "Bas";
+    in-out property <string> eq-vocal: "Vokal";
+    in-out property <string> eq-rock: "Rock";
+    in-out property <string> eq-electronic: "Elektronik";
+    in-out property <string> speed-pitch: "Hız, Pitch & Efektler";
+    in-out property <string> speed-label: "Hız";
+    in-out property <string> pitch-label: "Pitch (yarım ton)";
+    in-out property <string> reverb-label: "Yankı (Reverb)";
+    in-out property <string> preset-normal: "Normal";
+    in-out property <string> preset-slowed: "Slowed + Reverb";
+    in-out property <string> preset-nightcore: "Nightcore";
+    in-out property <string> ab-loop: "A-B Tekrar";
+    in-out property <string> set-a: "A Noktası";
+    in-out property <string> set-b: "B Noktası";
+    in-out property <string> clear-ab: "A-B Temizle";
+    in-out property <string> sponsorblock: "SponsorBlock (müzik dışı bölümleri atla)";
+    in-out property <string> sleep-timer: "Uyku zamanlayıcısı";
+    in-out property <string> downloads-folder: "İndirme klasörü";
+    in-out property <string> choose: "Seç";
+    in-out property <string> open-folder: "Aç";
+    in-out property <string> reset-default: "Varsayılana dön";
+
+    // ------------------------------------------------- Settings — Connections
+    in-out property <string> discord-rpc: "Discord Rich Presence";
+    in-out property <string> discord-desc: "Dinlediğin şarkıyı albüm kapağı ve kalan süreyle Discord profilinde göster.";
+    in-out property <string> listenbrainz: "ListenBrainz Scrobbling";
+    in-out property <string> lastfm: "Last.fm Scrobbling";
+    in-out property <string> spotify-import: "Spotify Çalma Listesi İçe Aktar";
+    in-out property <string> spotify-placeholder: "https://open.spotify.com/playlist/…";
+    in-out property <string> import-btn: "İçe aktar";
+    in-out property <string> importing: "Aktarılıyor…";
+
+    // --------------------- Settings — Privacy / Language / Account / About / Logs
+    in-out property <string> restricted-mode: "Kısıtlı mod";
+    in-out property <string> pause-search-history: "Arama geçmişini duraklat";
+    in-out property <string> clear-search-history: "Arama geçmişini temizle";
+    in-out property <string> clear-cache: "Akış önbelleğini temizle";
+    in-out property <string> ui-language: "Uygulama dili";
+    in-out property <string> translation-lang: "Söz çeviri dili";
+    in-out property <string> charts-country: "Listeler ülkesi";
+    in-out property <string> sign-in-google: "Google ile giriş yap";
+    in-out property <string> sign-out: "Çıkış yap";
+    in-out property <string> shortcuts-btn: "Klavye kısayolları (?)";
+    in-out property <string> about-tagline: "Hafif yerel YouTube Music istemcisi (Rust + Slint)";
+    in-out property <string> start-times: "Başlatma Süreleri";
+    in-out property <string> refresh: "Yenile";
+    in-out property <string> copy: "Kopyala";
+    in-out property <string> session-expired-msg: "Oturumunun süresi dolmuş. Kitaplığın için yeniden giriş yap.";
+    in-out property <string> relogin-btn: "Yeniden giriş yap";
+    in-out property <string> lyric-offset: "Söz gecikmesi";
+}

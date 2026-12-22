@@ -1,6 +1,7 @@
 // Search: input with live suggestions, filter chips and sectioned results.
 import { ScrollView, ListView } from "std-widgets.slint";
 import { Theme, App, Src, Icon, Icons, IconButton, Chip, PillButton, SectionHeader, TrackRowItem, CardRow, CardGrid, CardTile } from "theme.slint";
+import { Tr } from "i18n.slint";
 
 export component SearchView inherits Rectangle {
     property <int> tick: App.focus-search-tick;
@@ -68,7 +69,7 @@ export component SearchView inherits Rectangle {
 
             if input.text == "": Text {
                 x: 42px;
-                text: "Şarkı, albüm, sanatçı ara";
+                text: Tr.search-prompt;
                 font-size: 14px;
                 color: Theme.ink-muted;
                 vertical-alignment: center;
@@ -97,7 +98,7 @@ export component SearchView inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
-                for f[i] in ["Tümü", "Şarkılar", "Videolar", "Albümler", "Sanatçılar", "Çalma listeleri", "Topluluk", "Podcast'ler"]: Chip {
+                for f[i] in ["Tümü", Tr.songs, Tr.videos, Tr.albums, Tr.artists, Tr.playlists, "Topluluk", "Podcast'ler"]: Chip {
                     text: f;
                     active: App.search-filter == i;
                     clicked => {
@@ -115,14 +116,14 @@ export component SearchView inherits Rectangle {
                 alignment: start;
                 spacing: 6px;
                 Text {
-                    text: App.search-history.length > 0 ? "Son aramalar" : "Aramaya başla";
+                    text: App.search-history.length > 0 ? "Son aramalar" : Tr.search-prompt;
                     font-size: 18px;
                     font-weight: 500;
                     color: Theme.ink;
                 }
 
                 if App.search-history.length == 0: Text {
-                    text: "Yazmaya başlayın; öneriler anında gelir. Enter ile arayın.";
+                    text: Tr.search-hint;
                     font-size: 13px;
                     color: Theme.muted;
                 }
@@ -161,17 +162,10 @@ export component SearchView inherits Rectangle {
                 alignment: center;
                 spacing: 6px;
                 Text {
-                    text: "Bu filtrede sonuç bulunamadı.";
+                    text: Tr.no-results;
                     font-size: 15px;
                     font-weight: 500;
                     color: Theme.ink;
-                    horizontal-alignment: center;
-                }
-
-                Text {
-                    text: "Başka bir filtre veya arama terimi deneyin.";
-                    font-size: 13px;
-                    color: Theme.muted;
                     horizontal-alignment: center;
                 }
             }
@@ -192,7 +186,7 @@ export component SearchView inherits Rectangle {
                             width: 200px;
                             alignment: start;
                             SectionHeader {
-                                title: "En iyi sonuç";
+                                title: Tr.top-result;
                                 link: false;
                             }
 
@@ -205,7 +199,7 @@ export component SearchView inherits Rectangle {
                         VerticalLayout {
                             alignment: start;
                             SectionHeader {
-                                title: "Şarkılar";
+                                title: Tr.songs;
                                 see-all => {
                                     App.select-filter(1);
                                 }
@@ -227,7 +221,7 @@ export component SearchView inherits Rectangle {
                     if App.search-artists.length > 0: VerticalLayout {
                         spacing: 14px;
                         SectionHeader {
-                            title: "Sanatçılar";
+                            title: Tr.artists;
                             see-all => {
                                 App.select-filter(4);
                             }
@@ -242,7 +236,7 @@ export component SearchView inherits Rectangle {
                     if App.search-albums.length > 0: VerticalLayout {
                         spacing: 14px;
                         SectionHeader {
-                            title: "Albümler";
+                            title: Tr.albums;
                             see-all => {
                                 App.select-filter(3);
                             }
@@ -256,7 +250,7 @@ export component SearchView inherits Rectangle {
                     if App.search-playlists.length > 0: VerticalLayout {
                         spacing: 14px;
                         SectionHeader {
-                            title: "Çalma listeleri";
+                            title: Tr.playlists;
                             see-all => {
                                 App.select-filter(5);
                             }
@@ -269,7 +263,7 @@ export component SearchView inherits Rectangle {
                     }
                     if App.search-videos.length > 0: VerticalLayout {
                         SectionHeader {
-                            title: "Videolar";
+                            title: Tr.videos;
                             see-all => {
                                 App.select-filter(2);
                             }
@@ -291,7 +285,7 @@ export component SearchView inherits Rectangle {
                         alignment: center;
                         padding-top: 4px;
                         PillButton {
-                            text: "Daha fazla yükle";
+                            text: Tr.load-more;
                             clicked => {
                                 App.load-more();
                             }
@@ -317,7 +311,7 @@ export component SearchView inherits Rectangle {
                 if App.search-has-more: HorizontalLayout {
                     alignment: center;
                     PillButton {
-                        text: "Daha fazla yükle";
+                        text: Tr.load-more;
                         clicked => {
                             App.load-more();
                         }
@@ -348,7 +342,7 @@ export component SearchView inherits Rectangle {
                     if App.search-has-more: HorizontalLayout {
                         alignment: center;
                         PillButton {
-                            text: "Daha fazla yükle";
+                            text: Tr.load-more;
                             clicked => {
                                 App.load-more();
                             }

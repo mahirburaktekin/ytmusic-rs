@@ -19,11 +19,14 @@ use crate::buffer::{BufferReader, Interrupt, SharedBuffer};
 use crate::decoder::{self, Chunk, DecCtl, DecEvent, OpenFn, PcmSource, TrackShared};
 use crate::download::{self, DownloadEvent};
 use crate::eq::EqState;
+use crate::fx::SharedFx;
 use crate::output::{AudioOut, OutputFactory};
 use crate::waveform;
 use crate::PlayerConfig;
 
 const TICK: Duration = Duration::from_millis(250);
+/// Tight poll cadence while an A-B loop is active during playback.
+const AB_LOOP_POLL: Duration = Duration::from_millis(25);
 /// Close the audio device after this long without playback.
 const RELEASE_AFTER: Duration = Duration::from_secs(30);
 
@@ -34,9 +37,30 @@ pub(crate) enum Internal {
     Waveform { track: u64, data: Option<Vec<f32>> },
 }
 
+struct PreloadedDecoder {
+    id: u64,
+    ctl: Sender<DecCtl>,
+    chunks: Receiver<Chunk>,
+    interrupt: Arc<Interrupt>,
+    format: Option<(u32, u16)>,
+    duration: Option<Duration>,
+    failed: bool,
+}
+
 struct Preloaded {
     url: String,
+    hint: Option<String>,
     buf: Arc<SharedBuffer>,
+    dec: Option<PreloadedDecoder>,
+}
+
+impl Preloaded {
+    fn cancel(self) {
+        if let Some(d) = self.dec {
+            let _ = d.ctl.send(DecCtl::Stop);
+        }
+        self.buf.cancel();
+    }
 }
 
 enum Media {
@@ -78,22 +102,27 @@ impl Current {
 
     fn open_fn(&self, interrupt: Arc<Interrupt>, allow_seek: Arc<AtomicBool>) -> OpenFn {
         match &self.media {
-            Media::Remote(b) => {
-                let b = b.clone();
-                Box::new(move || {
-                    Ok(Box::new(BufferReader::with_seekable(
-                        b.clone(),
-                        interrupt.clone(),
-                        allow_seek.clone(),
-                    )?) as Box<dyn MediaSource>)
-                })
-            }
+            Media::Remote(b) => remote_open_fn(b.clone(), interrupt, allow_seek),
             Media::File(p) => {
                 let p = p.clone();
                 Box::new(move || Ok(Box::new(File::open(&p)?) as Box<dyn MediaSource>))
             }
         }
     }
+}
+
+fn remote_open_fn(
+    buf: Arc<SharedBuffer>,
+    interrupt: Arc<Interrupt>,
+    allow_seek: Arc<AtomicBool>,
+) -> OpenFn {
+    Box::new(move || {
+        Ok(Box::new(BufferReader::with_seekable(
+            buf.clone(),
+            interrupt.clone(),
+            allow_seek.clone(),
+        )?) as Box<dyn MediaSource>)
+    })
 }
 
 /// Convert YouTube's `loudnessDb` value into a linear gain multiplier.
@@ -123,7 +152,10 @@ pub(crate) struct Engine {
     loudness_enabled: bool,
     gain: Arc<AtomicU32>,
     eq: Arc<EqState>,
+    fx: Arc<SharedFx>,
     crossfade_secs: u8,
+    ab_loop: Option<(Duration, Duration)>,
+    ab_loop_seeking_gen: Option<u64>,
     next_id: u64,
     idle_since: Option<Instant>,
 }
@@ -172,7 +204,10 @@ impl Engine {
             loudness_enabled: true,
             gain: Arc::new(AtomicU32::new(1f32.to_bits())),
             eq: Arc::new(EqState::new()),
+            fx: Arc::new(SharedFx::new()),
             crossfade_secs: 0,
+            ab_loop: None,
+            ab_loop_seeking_gen: None,
             next_id: 1,
             idle_since: None,
         }
@@ -189,7 +224,11 @@ impl Engine {
         loop {
             let now = Instant::now();
             let deadline = if self.state == PlaybackState::Playing {
-                Some(next_tick)
+                if self.ab_loop.is_some() {
+                    Some(next_tick.min(now + AB_LOOP_POLL))
+                } else {
+                    Some(next_tick)
+                }
             } else if self.out.is_some() {
                 self.idle_since.map(|t| t + RELEASE_AFTER)
             } else {
@@ -213,6 +252,7 @@ impl Engine {
             }
             let now = Instant::now();
             if self.state == PlaybackState::Playing {
+                self.check_ab_loop();
                 if !was_playing {
                     next_tick = now + TICK;
                 } else if now >= next_tick {
@@ -238,7 +278,7 @@ impl Engine {
         }
         self.unload();
         for p in self.preloaded.drain(..) {
-            p.buf.cancel();
+            p.cancel();
         }
         if let Some(mut out) = self.out.take() {
             out.release();
@@ -261,6 +301,21 @@ impl Engine {
             let position = c.pending_pos.unwrap_or_else(|| c.shared.position());
             let position = c.duration.map_or(position, |d| position.min(d));
             self.emit(PlayerEvent::Position { position, duration: c.duration });
+        }
+    }
+
+    fn check_ab_loop(&mut self) {
+        let Some((start, end)) = self.ab_loop else { return };
+        if self.ab_loop_seeking_gen.is_some() {
+            return;
+        }
+        let should_loop = self.cur.as_ref().is_some_and(|c| {
+            !c.failed && c.format.is_some() && c.pending_pos.unwrap_or_else(|| c.shared.position()) >= end
+        });
+        if should_loop {
+            if let Some(gen) = self.seek_inner(start) {
+                self.ab_loop_seeking_gen = Some(gen);
+            }
         }
     }
 
@@ -289,6 +344,43 @@ impl Engine {
             let _ = itx.send(Internal::Download { buf: id, ev });
         });
         buf
+    }
+
+    /// Pre-open and pre-buffer PCM packets for a completed preloaded download
+    /// so promoting it on [`PlayerCommand::Load`] transitions with near-0 ms gap.
+    fn warm_preloaded(&mut self, idx: usize) {
+        let Some(p) = self.preloaded.get_mut(idx) else { return };
+        if p.dec.is_some() || p.buf.error().is_some() || p.buf.is_cancelled() {
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let (chunk_tx, chunk_rx) = bounded(decoder::CHUNK_QUEUE);
+        let (ctl_tx, ctl_rx) = unbounded();
+        let interrupt = Arc::new(Interrupt::default());
+        let allow_seek = Arc::new(AtomicBool::new(true));
+        let open = remote_open_fn(p.buf.clone(), interrupt.clone(), allow_seek.clone());
+        let itx = self.itx.clone();
+        decoder::spawn_decoder(
+            open,
+            Some(interrupt.clone()),
+            Some(allow_seek),
+            p.hint.clone(),
+            chunk_tx,
+            ctl_rx,
+            move |ev| {
+                let _ = itx.send(Internal::Decoder { track: id, ev });
+            },
+        );
+        p.dec = Some(PreloadedDecoder {
+            id,
+            ctl: ctl_tx,
+            chunks: chunk_rx,
+            interrupt,
+            format: None,
+            duration: None,
+            failed: false,
+        });
     }
 
     // ------------------------------------------------------------ commands
@@ -332,14 +424,33 @@ impl Engine {
             PlayerCommand::SetCrossfade(secs) => {
                 self.crossfade_secs = secs.min(8);
             }
+            PlayerCommand::SetPlaybackRate { speed, pitch_semitones } => {
+                self.fx.set_playback_rate(speed, pitch_semitones);
+            }
+            PlayerCommand::SetReverb(wet) => {
+                self.fx.set_reverb_wet(wet);
+            }
+            PlayerCommand::SetSkipSilence(enabled) => {
+                self.fx.set_skip_silence(enabled);
+            }
+            PlayerCommand::SetAbLoop { start, end } => {
+                self.ab_loop = match (start, end) {
+                    (Some(s), Some(e)) if e > s => Some((s, e)),
+                    _ => None,
+                };
+                self.ab_loop_seeking_gen = None;
+                if self.state == PlaybackState::Playing {
+                    self.check_ab_loop();
+                }
+            }
             PlayerCommand::Shutdown => {}
         }
     }
 
-    fn unload(&mut self) {
+    fn stop_current(&mut self, detach_out: bool) {
         if let Some(c) = self.cur.take() {
             c.shared.paused.store(true, Ordering::Relaxed);
-            if c.attached {
+            if detach_out && c.attached {
                 if let Some(out) = &mut self.out {
                     out.detach();
                 }
@@ -352,6 +463,12 @@ impl Engine {
         }
     }
 
+    fn unload(&mut self) {
+        self.ab_loop = None;
+        self.ab_loop_seeking_gen = None;
+        self.stop_current(true);
+    }
+
     fn load(
         &mut self,
         url: String,
@@ -361,25 +478,125 @@ impl Engine {
         loudness_db: Option<f32>,
         load_id: u64,
     ) {
-        self.unload();
-        self.emit(PlayerEvent::LoadStarted(load_id));
+        self.ab_loop = None;
+        self.ab_loop_seeking_gen = None;
+
         let loaded_at = Instant::now();
+        let preloaded = if is_remote(&url) {
+            self.preloaded.iter().position(|p| p.url == url).and_then(|i| {
+                let p = self.preloaded.remove(i)?;
+                if p.buf.error().is_none() && !p.buf.is_cancelled() {
+                    Some(p)
+                } else {
+                    p.cancel();
+                    None
+                }
+            })
+        } else {
+            None
+        };
+
+        let gapless_ready = autoplay
+            && self.crossfade_secs == 0
+            && preloaded
+                .as_ref()
+                .and_then(|p| p.dec.as_ref())
+                .is_some_and(|d| !d.failed && d.format.is_some());
+
+        // For gapless pre-buffered handoff (crossfade_secs == 0, pre-warmed decoder ready),
+        // keep the existing open output attached until `out.attach(new_src)` atomically swaps
+        // sources with near-0 ms silence gap.
+        self.stop_current(!gapless_ready);
+        self.emit(PlayerEvent::LoadStarted(load_id));
         let source_kind = if is_remote(&url) { "remote" } else { "local" };
         log::info!(
-            "load #{load_id}: {source_kind} content_length={:?} autoplay={autoplay}",
+            "load #{load_id}: {source_kind} content_length={:?} autoplay={autoplay} gapless={gapless_ready}",
             len
         );
         self.track_norm = loudness_norm(loudness_db);
         self.update_gain();
-        let media = if is_remote(&url) {
-            let buf = match self.preloaded.iter().position(|p| p.url == url) {
-                Some(i) => self.preloaded.remove(i).map(|p| p.buf).filter(|b| b.error().is_none()),
-                None => None,
-            };
-            Media::Remote(buf.unwrap_or_else(|| self.start_download(&url, len, user_agent)))
-        } else {
-            Media::File(file_path(&url))
+
+        let (media, hint, promoted_dec) = match preloaded {
+            Some(p) => {
+                let usable_dec = match p.dec {
+                    Some(d) if !d.failed => Some(d),
+                    Some(d) => {
+                        let _ = d.ctl.send(DecCtl::Stop);
+                        None
+                    }
+                    None => None,
+                };
+                (Media::Remote(p.buf), p.hint, usable_dec)
+            }
+            None if is_remote(&url) => {
+                (Media::Remote(self.start_download(&url, len, user_agent)), ext_hint(&url), None)
+            }
+            None => (Media::File(file_path(&url)), ext_hint(&url), None),
         };
+
+        let buffered = match &media {
+            Media::Remote(b) => b.fraction(),
+            Media::File(_) => 1.0,
+        };
+
+        if let Some(d) = promoted_dec {
+            let id = d.id;
+            let itx = self.itx.clone();
+            let shared = TrackShared::new(self.gain.clone(), move || {
+                let _ = itx.send(Internal::Ended { track: id });
+            });
+            if let Some((rate, _)) = d.format {
+                shared.sample_rate.store(rate, Ordering::Relaxed);
+            }
+            let ready = d.format.is_some();
+            let cur = Current {
+                id,
+                url: url.clone(),
+                media,
+                hint,
+                shared,
+                ctl: d.ctl,
+                chunks: d.chunks,
+                interrupt: d.interrupt,
+                format: d.format,
+                duration: d.duration,
+                want_play: autoplay,
+                attached: false,
+                ended: false,
+                failed: false,
+                pending_pos: None,
+                waveform_started: false,
+                waveform_cancel: Arc::new(AtomicBool::new(false)),
+                loaded_at,
+            };
+            self.cur = Some(cur);
+            self.state = PlaybackState::Stopped;
+            self.emit(PlayerEvent::Buffered(buffered));
+            if ready {
+                if autoplay {
+                    if let Some(c) = &self.cur {
+                        c.shared.paused.store(false, Ordering::Relaxed);
+                    }
+                    if self.ensure_attached() {
+                        self.set_state(PlaybackState::Playing);
+                        self.emit_position();
+                        log::info!(
+                            "gapless handoff #{load_id}: {} us",
+                            loaded_at.elapsed().as_micros()
+                        );
+                    }
+                } else {
+                    self.set_state(PlaybackState::Paused);
+                    self.emit_position();
+                }
+                self.maybe_waveform();
+            } else {
+                self.set_state(PlaybackState::Loading);
+                self.emit(PlayerEvent::Position { position: Duration::ZERO, duration: None });
+            }
+            return;
+        }
+
         let id = self.next_id;
         self.next_id += 1;
         let itx = self.itx.clone();
@@ -394,7 +611,7 @@ impl Engine {
             id,
             url: url.clone(),
             media,
-            hint: ext_hint(&url),
+            hint,
             shared,
             ctl: ctl_tx,
             chunks: chunk_rx,
@@ -424,7 +641,6 @@ impl Engine {
                 let _ = itx.send(Internal::Decoder { track: id, ev });
             },
         );
-        let buffered = cur.remote().map_or(1.0, |b| b.fraction());
         self.cur = Some(cur);
         self.state = PlaybackState::Stopped; // force the Loading event
         self.set_state(PlaybackState::Loading);
@@ -441,10 +657,11 @@ impl Engine {
             return;
         }
         let buf = self.start_download(&url, len, user_agent);
-        self.preloaded.push_back(Preloaded { url, buf });
+        let hint = ext_hint(&url);
+        self.preloaded.push_back(Preloaded { url, hint, buf, dec: None });
         while self.preloaded.len() > self.max_preloaded {
             if let Some(p) = self.preloaded.pop_front() {
-                p.buf.cancel();
+                p.cancel();
             }
         }
     }
@@ -484,6 +701,8 @@ impl Engine {
     }
 
     fn stop(&mut self) {
+        self.ab_loop = None;
+        self.ab_loop_seeking_gen = None;
         let Some(c) = &mut self.cur else { return };
         c.want_play = false;
         c.shared.paused.store(true, Ordering::Relaxed);
@@ -494,9 +713,14 @@ impl Engine {
     }
 
     fn seek(&mut self, to: Duration) {
-        let Some(c) = &mut self.cur else { return };
+        self.ab_loop_seeking_gen = None;
+        let _ = self.seek_inner(to);
+    }
+
+    fn seek_inner(&mut self, to: Duration) -> Option<u64> {
+        let c = self.cur.as_mut()?;
         if c.failed {
-            return;
+            return None;
         }
         let to = c.duration.map_or(to, |d| to.min(d));
         let gen = c.shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
@@ -523,6 +747,7 @@ impl Engine {
         }
         let duration = c.duration;
         self.emit(PlayerEvent::Position { position: to, duration });
+        Some(gen)
     }
 
     /// Route the current source to the output, opening the device if
@@ -541,6 +766,7 @@ impl Engine {
         }
         let src = PcmSource::new(c.shared.clone(), c.chunks.clone(), rate, channels)
             .with_eq(self.eq.clone())
+            .with_fx(self.fx.clone())
             .with_crossfade(self.crossfade_secs, c.duration);
         let out = self.out.as_mut().expect("output");
         match out.attach(src) {
@@ -574,12 +800,26 @@ impl Engine {
             Internal::Decoder { track, ev } => {
                 if self.cur.as_ref().is_some_and(|c| c.id == track) {
                     self.decoder_event(ev);
+                } else {
+                    self.preload_decoder_event(track, ev);
                 }
             }
             Internal::Ended { track } => {
                 let Some(c) = &mut self.cur else { return };
                 if c.id != track || c.ended || !c.shared.ended.load(Ordering::Acquire) {
                     return;
+                }
+                // If an active A-B loop spans to/near EOF, seamlessly loop back to start.
+                if let Some((start, end)) = self.ab_loop {
+                    let pos = c.shared.position();
+                    let at_or_past_end =
+                        pos >= end || c.duration.is_some_and(|d| end >= d && start < d);
+                    if at_or_past_end {
+                        if let Some(gen) = self.seek_inner(start) {
+                            self.ab_loop_seeking_gen = Some(gen);
+                        }
+                        return;
+                    }
                 }
                 c.ended = true;
                 c.shared.paused.store(true, Ordering::Relaxed);
@@ -597,12 +837,47 @@ impl Engine {
         }
     }
 
+    fn preload_decoder_event(&mut self, track: u64, ev: DecEvent) {
+        let Some(p) = self
+            .preloaded
+            .iter_mut()
+            .find(|p| p.dec.as_ref().is_some_and(|d| d.id == track))
+        else {
+            return;
+        };
+        let Some(d) = &mut p.dec else { return };
+        match ev {
+            DecEvent::Ready { rate, channels, duration } => {
+                log::debug!("preloaded decoder ready ({rate} Hz, {channels} ch, duration={duration:?})");
+                d.format = Some((rate, channels));
+                d.duration = duration;
+            }
+            DecEvent::Seeked { .. } => {}
+            DecEvent::Error(e) => {
+                log::debug!("preloaded decoder error: {e}");
+                d.failed = true;
+            }
+        }
+    }
+
     fn download_event(&mut self, buf: u64, ev: DownloadEvent) {
         let is_current = self.cur.as_ref().and_then(|c| c.remote()).is_some_and(|b| b.id() == buf);
         if !is_current {
-            if let DownloadEvent::Error(e) = ev {
-                log::warn!("preload failed: {e}");
-                self.preloaded.retain(|p| p.buf.id() != buf);
+            match ev {
+                DownloadEvent::Done => {
+                    if let Some(idx) = self.preloaded.iter().position(|p| p.buf.id() == buf) {
+                        self.warm_preloaded(idx);
+                    }
+                }
+                DownloadEvent::Error(e) => {
+                    log::warn!("preload failed: {e}");
+                    if let Some(idx) = self.preloaded.iter().position(|p| p.buf.id() == buf) {
+                        if let Some(p) = self.preloaded.remove(idx) {
+                            p.cancel();
+                        }
+                    }
+                }
+                DownloadEvent::Progress(_) => {}
             }
             return;
         }
@@ -654,7 +929,11 @@ impl Engine {
                 }
                 self.maybe_waveform();
             }
-            DecEvent::Seeked { .. } => {}
+            DecEvent::Seeked { gen } => {
+                if self.ab_loop_seeking_gen.is_some_and(|pending| gen >= pending) {
+                    self.ab_loop_seeking_gen = None;
+                }
+            }
             DecEvent::Error(e) => {
                 // A download failure was already reported with its HTTP status.
                 let dl_failed = c.remote().is_some_and(|b| b.error().is_some() || b.is_cancelled());
@@ -1134,4 +1413,165 @@ mod tests {
         assert!(out[350] > 0.5 && out[350] < 0.9, "expected mid fade-out, got {}", out[350]);
         assert!(out[399] < 0.05, "expected fade-out end ~0, got {}", out[399]);
     }
+
+    #[test]
+    fn dsp_commands_execute_cleanly_without_error() {
+        let path = temp_wav("dsp", 1.5);
+        let h = Harness::new(PlayerConfig::default(), NullOut::factory(0.0));
+        // Send DSP commands before loading, during playback, and after reset.
+        h.send(PlayerCommand::SetPlaybackRate { speed: 1.25, pitch_semitones: 2.0 });
+        h.send(PlayerCommand::SetReverb(0.45));
+        h.send(PlayerCommand::SetSkipSilence(true));
+        h.send(PlayerCommand::SetAbLoop {
+            start: Some(Duration::from_millis(500)),
+            end: Some(Duration::from_millis(200)), // invalid (end <= start) -> ignored cleanly
+        });
+        let _ = h.load(&path, true);
+        let ev = h.until(T, |e| *e == PlayerEvent::Ended);
+        assert!(ev.contains(&PlayerEvent::State(PlaybackState::Playing)));
+        assert!(!ev.iter().any(|e| matches!(e, PlayerEvent::Error(_))));
+        // Reset back to defaults cleanly.
+        h.send(PlayerCommand::SetPlaybackRate { speed: 1.0, pitch_semitones: 0.0 });
+        h.send(PlayerCommand::SetReverb(0.0));
+        h.send(PlayerCommand::SetSkipSilence(false));
+        h.send(PlayerCommand::SetAbLoop { start: None, end: None });
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn ab_loop_repeats_and_clears_on_stop_and_load() {
+        let path = temp_wav("abloop", 4.0);
+        let h = Harness::new(PlayerConfig::default(), NullOut::factory(1.0));
+        h.load(&path, true);
+        h.until(T, state(PlaybackState::Playing));
+
+        // Loop [0.2s, 0.7s]: over 1.6s of real-time playback we must see multiple loopbacks
+        // and never end the track.
+        let loop_start = Duration::from_millis(200);
+        let loop_end = Duration::from_millis(700);
+        h.send(PlayerCommand::SetAbLoop { start: Some(loop_start), end: Some(loop_end) });
+
+        let ev = h.collect(Duration::from_millis(1600));
+        assert!(!ev.contains(&PlayerEvent::Ended), "track ended despite active A-B loop: {ev:?}");
+        let loop_resets = ev
+            .iter()
+            .filter(|e| matches!(e, PlayerEvent::Position { position, .. } if *position == loop_start))
+            .count();
+        assert!(
+            loop_resets >= 2,
+            "expected at least 2 A-B loop seeks back to {loop_start:?}, saw {loop_resets} in {ev:?}"
+        );
+
+        // Clearing A-B loop lets playback finish normally.
+        h.send(PlayerCommand::SetAbLoop { start: None, end: None });
+        h.send(PlayerCommand::SetPlaybackRate { speed: 2.0, pitch_semitones: 0.0 });
+        h.until(T, |e| *e == PlayerEvent::Ended);
+
+        // Verify Stop clears active A-B loop state directly.
+        let (evt_tx, _evt_rx) = unbounded();
+        let mut engine = Engine::new(&PlayerConfig::default(), evt_tx, NullOut::factory(0.0));
+        engine.command(PlayerCommand::SetAbLoop {
+            start: Some(Duration::from_secs(1)),
+            end: Some(Duration::from_secs(3)),
+        });
+        assert_eq!(engine.ab_loop, Some((Duration::from_secs(1), Duration::from_secs(3))));
+        engine.command(PlayerCommand::Stop);
+        assert_eq!(engine.ab_loop, None);
+
+        engine.command(PlayerCommand::SetAbLoop {
+            start: Some(Duration::from_secs(1)),
+            end: Some(Duration::from_secs(3)),
+        });
+        engine.command(PlayerCommand::Unload);
+        assert_eq!(engine.ab_loop, None);
+
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn gapless_preloaded_handoff_promotes_warm_decoder() {
+        let (url_a, _) = serve(fixture("tone_moov_end.m4a"), None);
+        let (url_b, log_b) = serve(fixture("tone_faststart.m4a"), None);
+        let h = Harness::new(PlayerConfig::default(), NullOut::factory(0.0));
+        h.send(PlayerCommand::SetCrossfade(0));
+
+        // Preload track B while track A loads and plays.
+        h.send(PlayerCommand::Preload { url: url_b.clone(), content_length: None, user_agent: None });
+        let _ = h.load(&url_a, true);
+        h.until(T, |e| *e == PlayerEvent::Ended);
+        h.until(T, state(PlaybackState::Stopped));
+
+        // Wait briefly for track B's preload download + pre-warmed decoder to finish.
+        let wait_start = Instant::now();
+        while log_b.lock().unwrap().is_empty() && wait_start.elapsed() < T {
+            thread::sleep(Duration::from_millis(10));
+        }
+        thread::sleep(Duration::from_millis(150));
+        let reqs_before = log_b.lock().unwrap().len();
+
+        // Drain any late waveform event from track A before loading track B.
+        let _ = h.collect(Duration::from_millis(50));
+
+        // Load track B: should promote the already-open decoder and play to end with zero extra HTTP requests.
+        let load_b = h.load(&url_b, true);
+        let t_load = Instant::now();
+        let ev_play = h.until(T, state(PlaybackState::Playing));
+        let handoff_ms = t_load.elapsed().as_millis();
+        let b_events: Vec<_> = ev_play
+            .iter()
+            .skip_while(|e| **e != PlayerEvent::LoadStarted(load_b))
+            .collect();
+        assert_eq!(b_events.first(), Some(&&PlayerEvent::LoadStarted(load_b)), "{ev_play:?}");
+        assert!(
+            !b_events.contains(&&PlayerEvent::State(PlaybackState::Loading)),
+            "expected gapless promotion without Loading state, got {b_events:?}"
+        );
+        assert!(handoff_ms < 200, "gapless handoff took too long: {handoff_ms} ms");
+
+        let ev_end = h.until(T, |e| *e == PlayerEvent::Ended);
+        assert!(!ev_end.iter().any(|e| matches!(e, PlayerEvent::Error(_))));
+        assert_eq!(
+            log_b.lock().unwrap().len(),
+            reqs_before,
+            "gapless handoff re-downloaded preloaded track"
+        );
+    }
+
+    #[test]
+    fn skip_silence_ends_trailing_silence_track_early() {
+        let rate = 8_000u32;
+        // 8 s track: 5.5 s audible sine, then 2.5 s silence.
+        // Past 75% (6.0 s), 1.2 s of silence ends the track at ~7.2 s instead of 8.0 s.
+        let total_frames = rate * 8;
+        let audio_frames = rate * 5 + rate / 2;
+        let bytes = wav(rate, 2, total_frames, |i| {
+            if i < audio_frames {
+                0.4 * (i as f32 * 0.08).sin()
+            } else {
+                0.0
+            }
+        });
+        let p = std::env::temp_dir().join(format!("ytm-player-{}-skipsilence.wav", std::process::id()));
+        std::fs::write(&p, bytes).unwrap();
+        let path = p.to_string_lossy().into_owned();
+
+        let h = Harness::new(PlayerConfig::default(), NullOut::factory(0.0));
+        h.send(PlayerCommand::SetSkipSilence(true));
+        let _ = h.load(&path, true);
+        let ev = h.until(T, |e| *e == PlayerEvent::Ended);
+        let final_pos = ev
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                PlayerEvent::Position { position, .. } => Some(*position),
+                _ => None,
+            })
+            .expect("position before Ended");
+        assert!(
+            (Duration::from_millis(7000)..Duration::from_millis(7600)).contains(&final_pos),
+            "expected trailing silence early end around ~7.2s, got {final_pos:?}"
+        );
+        std::fs::remove_file(path).ok();
+    }
 }
+

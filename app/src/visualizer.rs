@@ -15,9 +15,14 @@
 
 use std::cell::RefCell;
 use std::f32::consts::TAU;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode,
+    VecModel,
+};
+use ytm_player::levels::SPECTRUM_BANDS;
 
 use crate::{App, AppWindow};
 
@@ -186,6 +191,9 @@ struct Viz {
     ui: slint::Weak<AppWindow>,
     timer: Timer,
     settings: Settings,
+    spectrum_enabled: bool,
+    spectrum_model: Rc<VecModel<f32>>,
+    spectrum_smooth: [f32; SPECTRUM_BANDS],
     /// quality in use (settings, or Low on battery)
     active_q: Option<Quality>,
     /// off-thread renderer (spawned lazily when enabled, dropped when disabled)
@@ -227,6 +235,8 @@ pub fn install(ui: &AppWindow) {
     // YTM_VIZ_DEMO=1: synthetic levels and "always playing" (screenshots and
     // cost measurements without an audio device or network).
     let demo = std::env::var_os("YTM_VIZ_DEMO").is_some();
+    let spectrum_model = Rc::new(VecModel::from(vec![0.0_f32; SPECTRUM_BANDS]));
+    ui.global::<App>().set_spectrum(ModelRc::from(spectrum_model.clone()));
     let viz = Viz {
         ui: ui.as_weak(),
         timer: Timer::default(),
@@ -235,6 +245,9 @@ pub fn install(ui: &AppWindow) {
             quality: Quality::Medium,
             intensity: 1.0,
         },
+        spectrum_enabled: false,
+        spectrum_model,
+        spectrum_smooth: [0.0; SPECTRUM_BANDS],
         active_q: None,
         worker: None,
         has_frame: false,
@@ -276,6 +289,15 @@ pub fn set_settings(s: Settings) {
         if v.settings != s {
             v.settings = s;
             v.active_q = None;
+            v.update();
+        }
+    });
+}
+
+pub fn set_spectrum_enabled(on: bool) {
+    with(|v| {
+        if v.spectrum_enabled != on {
+            v.spectrum_enabled = on;
             v.update();
         }
     });
@@ -332,7 +354,18 @@ fn palette(cover: Option<[f32; 3]>, night: bool) -> ([[f32; 3]; 5], f32) {
 
 impl Viz {
     fn should_run(&self) -> bool {
-        self.settings.enabled && self.window_ok && (self.playing || self.activity > 0.01)
+        (self.settings.enabled || self.spectrum_enabled)
+            && self.window_ok
+            && (self.playing || self.activity > 0.01)
+    }
+
+    fn zero_spectrum(&mut self) {
+        for i in 0..SPECTRUM_BANDS {
+            if self.spectrum_smooth[i] != 0.0 {
+                self.spectrum_smooth[i] = 0.0;
+                self.spectrum_model.set_row_data(i, 0.0);
+            }
+        }
     }
 
     fn quality(&mut self) -> Quality {
@@ -355,21 +388,35 @@ impl Viz {
     fn update(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         if !self.settings.enabled {
-            self.timer.stop();
-            ytm_player::levels::set_enabled(false);
             ui.global::<App>().set_viz_on(false);
             ui.global::<App>().set_viz(Image::default());
             self.worker = None; // shut down background worker & free its buffers
             self.has_frame = false;
+        } else {
+            if self.worker.is_none() {
+                self.worker = Some(RenderWorker::spawn());
+            }
+            if !self.has_frame {
+                // first frame (also when paused): a calm resting gradient
+                let q = self.quality();
+                self.active_q = Some(q);
+                self.draw_sync();
+            }
+            ui.global::<App>().set_viz_on(true);
+        }
+
+        let any_enabled = self.settings.enabled || self.spectrum_enabled;
+        ytm_player::levels::set_enabled(any_enabled && self.playing && self.window_ok);
+
+        if !any_enabled {
+            self.timer.stop();
             self.active_q = None;
             self.activity = 0.0;
             self.last = None;
+            self.zero_spectrum();
             return;
         }
-        if self.worker.is_none() {
-            self.worker = Some(RenderWorker::spawn());
-        }
-        ytm_player::levels::set_enabled(self.playing && self.window_ok);
+
         if self.should_run() {
             let q = self.quality();
             if self.active_q != Some(q) || !self.timer.running() {
@@ -378,14 +425,10 @@ impl Viz {
         } else {
             self.timer.stop();
             self.last = None;
+            if !self.spectrum_enabled {
+                self.zero_spectrum();
+            }
         }
-        if !self.has_frame {
-            // first frame (also when paused): a calm resting gradient
-            let q = self.quality();
-            self.active_q = Some(q);
-            self.draw_sync();
-        }
-        ui.global::<App>().set_viz_on(true);
     }
 
     fn start(&mut self, q: Quality) {
@@ -441,53 +484,80 @@ impl Viz {
             self.start(q);
         }
 
-        let raw = if self.demo {
-            demo_levels(self.t0.elapsed().as_secs_f32())
-        } else if self.playing {
-            let l = ytm_player::levels::levels();
-            [l.bass, l.mid, l.treble]
-        } else {
-            [0.0; 3]
-        };
         let target_act = if self.playing { 1.0 } else { 0.0 };
         self.activity += (target_act - self.activity) * ease(dt, 0.35);
-        #[allow(clippy::needless_range_loop)] // three parallel arrays
-        for b in 0..3 {
-            // auto gain: slowly decaying peak (≈3 s), with a floor against noise
-            self.peak[b] = (self.peak[b] * (-dt / 3.0).exp()).max(raw[b]).max(0.02);
-            let norm = (raw[b] / self.peak[b]).clamp(0.0, 1.0);
-            let tau = if norm > self.smooth[b] { 0.07 } else { 0.30 };
-            self.smooth[b] += (norm - self.smooth[b]) * ease(dt, tau);
-        }
-        let energy = (self.smooth[0] + self.smooth[1] + self.smooth[2]) / 3.0;
-        for (i, p) in self.phase.iter_mut().enumerate() {
-            let k = 0.35 + 0.65 * self.activity + 0.8 * energy * self.settings.intensity;
-            *p = (*p + dt * BLOBS[i].speed * k * self.activity.max(0.05)) % TAU;
+
+        if self.settings.enabled {
+            let raw = if self.demo {
+                demo_levels(self.t0.elapsed().as_secs_f32())
+            } else if self.playing {
+                let l = ytm_player::levels::levels();
+                [l.bass, l.mid, l.treble]
+            } else {
+                [0.0; 3]
+            };
+            #[allow(clippy::needless_range_loop)] // three parallel arrays
+            for b in 0..3 {
+                // auto gain: slowly decaying peak (≈3 s), with a floor against noise
+                self.peak[b] = (self.peak[b] * (-dt / 3.0).exp()).max(raw[b]).max(0.02);
+                let norm = (raw[b] / self.peak[b]).clamp(0.0, 1.0);
+                let tau = if norm > self.smooth[b] { 0.07 } else { 0.30 };
+                self.smooth[b] += (norm - self.smooth[b]) * ease(dt, tau);
+            }
+            let energy = (self.smooth[0] + self.smooth[1] + self.smooth[2]) / 3.0;
+            for (i, p) in self.phase.iter_mut().enumerate() {
+                let k = 0.35 + 0.65 * self.activity + 0.8 * energy * self.settings.intensity;
+                *p = (*p + dt * BLOBS[i].speed * k * self.activity.max(0.05)) % TAU;
+            }
+
+            let scrolling = self.pause_until.is_some_and(|until| now < until);
+            if let Some(worker) = &self.worker {
+                // 1. Present the most recent off-thread frame (unless actively mid-scroll).
+                if !scrolling {
+                    if let Ok(buf) = worker.done_rx.try_recv() {
+                        ui.global::<App>().set_viz(Image::from_rgba8(buf));
+                        self.has_frame = true;
+                    }
+                }
+                // 2. Kick off the next full-quality frame on the background CPU core.
+                let (w, h, _, n) = q.params();
+                let _ = worker.job_tx.try_send(RenderJob {
+                    w,
+                    h,
+                    blobs: self.build_blobs(n),
+                    count: n,
+                });
+            }
         }
 
-        let scrolling = self.pause_until.is_some_and(|until| now < until);
-        if let Some(worker) = &self.worker {
-            // 1. Present the most recent off-thread frame (unless actively mid-scroll).
-            if !scrolling {
-                if let Ok(buf) = worker.done_rx.try_recv() {
-                    ui.global::<App>().set_viz(Image::from_rgba8(buf));
-                    self.has_frame = true;
-                }
+        // Update persistent 20-band spectrum model in-place (zero per-frame allocations).
+        let raw_spec = if self.spectrum_enabled && self.playing {
+            if self.demo {
+                demo_spectrum(self.t0.elapsed().as_secs_f32())
+            } else {
+                ytm_player::levels::spectrum()
             }
-            // 2. Kick off the next full-quality frame on the background CPU core.
-            let (w, h, _, n) = q.params();
-            let _ = worker.job_tx.try_send(RenderJob {
-                w,
-                h,
-                blobs: self.build_blobs(n),
-                count: n,
-            });
+        } else {
+            [0.0; SPECTRUM_BANDS]
+        };
+        for (i, &target) in raw_spec.iter().enumerate() {
+            let cur = self.spectrum_smooth[i];
+            let tau = if target > cur { 0.045 } else { 0.16 };
+            let mut next = cur + (target - cur) * ease(dt, tau);
+            if next < 0.002 {
+                next = 0.0;
+            }
+            if (next - cur).abs() > 0.001 || (next == 0.0 && cur != 0.0) {
+                self.spectrum_smooth[i] = next;
+                self.spectrum_model.set_row_data(i, next);
+            }
         }
 
         if !self.playing && self.activity <= 0.01 {
-            // eased to rest: keep the last frame, stop the timer
+            // eased to rest: keep the last frame, zero spectrum, stop the timer
             self.activity = 0.0;
             self.smooth = [0.0; 3];
+            self.zero_spectrum();
             self.timer.stop();
             self.last = None;
         }
@@ -522,6 +592,14 @@ fn demo_levels(t: f32) -> [f32; 3] {
         0.15 + 0.1 * (t * 3.1).sin().abs(),
         0.05 + 0.04 * (t * 7.3).sin().abs(),
     ]
+}
+
+fn demo_spectrum(t: f32) -> [f32; SPECTRUM_BANDS] {
+    std::array::from_fn(|i| {
+        let f = i as f32 / SPECTRUM_BANDS as f32;
+        let wave = (t * (3.0 + f * 5.0) + i as f32 * 0.45).sin().abs();
+        (0.15 + 0.75 * wave * (1.0 - 0.35 * f)).clamp(0.0, 1.0)
+    })
 }
 
 #[derive(Clone, Copy)]

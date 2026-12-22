@@ -107,6 +107,26 @@ pub struct Prefs {
     pub sponsorblock_categories: Vec<String>,
     /// Left navigation sidebar width in logical pixels (clamped to 170..=360).
     pub sidebar_width: f32,
+    /// Interface language code (one of the 12 supported locales, default `"tr"`).
+    pub ui_lang: String,
+    /// Visual theme preset (`"apple"`, `"oled"`, `"midnight"`, `"paper"`, `"rose"`).
+    pub theme_preset: String,
+    /// Enable the 20-band live audio spectrum visualizer.
+    pub spectrum_enabled: bool,
+    /// Playback speed multiplier (`0.5..=2.0`, default `1.0`).
+    pub playback_speed: f32,
+    /// Pitch shift in semitones (`-6.0..=6.0`, default `0.0`).
+    pub pitch_semitones: f32,
+    /// Stereo reverb wet mix (`0.0..=1.0`, default `0.0`).
+    pub reverb_wet: f32,
+    /// Skip leading/trailing silence automatically.
+    pub skip_silence: bool,
+    /// Enable Discord Rich Presence IPC updates.
+    pub discord_rpc: bool,
+    /// ListenBrainz + Last.fm scrobbler configuration.
+    pub scrobble: crate::scrobble::ScrobbleConfig,
+    /// Enable OS-level global media hotkeys (`Ctrl+Alt+...` on Windows).
+    pub global_hotkeys: bool,
 }
 
 pub const SIDEBAR_WIDTH_DEFAULT: f32 = 230.0;
@@ -148,6 +168,16 @@ impl Default for Prefs {
             sponsorblock: true,
             sponsorblock_categories: crate::sponsorblock::default_categories(),
             sidebar_width: SIDEBAR_WIDTH_DEFAULT,
+            ui_lang: "tr".to_owned(),
+            theme_preset: "apple".to_owned(),
+            spectrum_enabled: true,
+            playback_speed: 1.0,
+            pitch_semitones: 0.0,
+            reverb_wet: 0.0,
+            skip_silence: false,
+            discord_rpc: true,
+            scrobble: crate::scrobble::ScrobbleConfig::default(),
+            global_hotkeys: true,
         }
     }
 }
@@ -434,6 +464,16 @@ mod tests {
         assert_eq!(prefs.local_dir, None);
         assert!(!prefs.lyrics_translate);
         assert_eq!(prefs.translate_lang, "tr");
+        assert_eq!(prefs.ui_lang, "tr");
+        assert_eq!(prefs.theme_preset, "apple");
+        assert!(prefs.spectrum_enabled);
+        assert_eq!(prefs.playback_speed, 1.0);
+        assert_eq!(prefs.pitch_semitones, 0.0);
+        assert_eq!(prefs.reverb_wet, 0.0);
+        assert!(!prefs.skip_silence);
+        assert!(prefs.discord_rpc);
+        assert_eq!(prefs.scrobble, crate::scrobble::ScrobbleConfig::default());
+        assert!(prefs.global_hotkeys);
     }
 
     #[test]
@@ -466,6 +506,24 @@ mod tests {
             sponsorblock: false,
             sponsorblock_categories: vec!["intro".to_owned()],
             sidebar_width: 264.0,
+            ui_lang: "en".to_owned(),
+            theme_preset: "midnight".to_owned(),
+            spectrum_enabled: false,
+            playback_speed: 0.85,
+            pitch_semitones: -2.0,
+            reverb_wet: 0.45,
+            skip_silence: true,
+            discord_rpc: false,
+            scrobble: crate::scrobble::ScrobbleConfig {
+                lb_enabled: true,
+                lb_token: "tok123".to_owned(),
+                lb_server: "https://lb.example.org".to_owned(),
+                lastfm_enabled: true,
+                lastfm_api_key: "key".to_owned(),
+                lastfm_api_secret: "sec".to_owned(),
+                lastfm_session_key: "sk".to_owned(),
+            },
+            global_hotkeys: false,
         };
         let json = serde_json::to_string_pretty(&prefs).expect("serialize Prefs");
         let back: Prefs = serde_json::from_str(&json).expect("deserialize Prefs");
@@ -505,6 +563,16 @@ mod tests {
         assert_eq!(partial.eq_preset, "flat");
         assert_eq!(partial.local_dir, None);
         assert_eq!(partial.sidebar_width, SIDEBAR_WIDTH_DEFAULT);
+        assert_eq!(partial.ui_lang, "tr");
+        assert_eq!(partial.theme_preset, "apple");
+        assert!(partial.spectrum_enabled);
+        assert_eq!(partial.playback_speed, 1.0);
+        assert_eq!(partial.pitch_semitones, 0.0);
+        assert_eq!(partial.reverb_wet, 0.0);
+        assert!(!partial.skip_silence);
+        assert!(partial.discord_rpc);
+        assert_eq!(partial.scrobble, crate::scrobble::ScrobbleConfig::default());
+        assert!(partial.global_hotkeys);
         assert_eq!(clamp_sidebar_width(80.0), SIDEBAR_WIDTH_MIN);
         assert_eq!(clamp_sidebar_width(900.0), SIDEBAR_WIDTH_MAX);
         assert_eq!(clamp_sidebar_width(f32::NAN), SIDEBAR_WIDTH_DEFAULT);

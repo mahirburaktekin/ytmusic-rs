@@ -1,0 +1,229 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (defaults to v<workspace version> from Cargo.toml)"
+        required: false
+        type: string
+      publish_release:
+        description: "Create or update a GitHub Release after building"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve release version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute release tag and version
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            CARGO_VER="$(awk -F'"' '/^version[[:space:]]*=[[:space:]]*"/ { print $2; exit }' Cargo.toml)"
+            TAG="v${CARGO_VER}"
+          fi
+          VERSION="${TAG#v}"
+          VERSION="${VERSION#V}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag=${TAG}, version=${VERSION}"
+
+  build-windows:
+    name: Windows (x86_64)
+    needs: prepare
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows
+
+      - name: Build release binary
+        run: cargo build --release --package ytmusic-rs
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force stage | Out-Null
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\ytmusic-rs.exe stage\
+          Copy-Item README.md stage\
+          $zip = "dist\ytmusic-rs-portable-$($env:RELEASE_TAG)-windows-x86_64.zip"
+          Compress-Archive -Path stage\* -DestinationPath $zip -Force
+          if (-not (Test-Path $zip)) {
+            throw "Expected portable archive not found: $zip"
+          }
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DMyAppVersion=$env:RELEASE_VERSION" "/DMyAppTag=$env:RELEASE_TAG" "/Odist" installer/ytmusic-rs.iss
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          $setup = "dist\ytmusic-rs-setup-$($env:RELEASE_TAG)-windows-x86_64.exe"
+          if (-not (Test-Path $setup)) {
+            throw "Expected installer executable not found: $setup"
+          }
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          path: |
+            dist/ytmusic-rs-portable-${{ needs.prepare.outputs.tag }}-windows-x86_64.zip
+            dist/ytmusic-rs-setup-${{ needs.prepare.outputs.tag }}-windows-x86_64.exe
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux (x86_64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libdbus-1-dev \
+            libfontconfig1-dev \
+            pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-linux
+
+      - name: Build release binary
+        run: cargo build --release --package ytmusic-rs
+
+      - name: Package Linux tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p stage dist
+          cp target/release/ytmusic-rs stage/
+          cp README.md stage/
+          chmod +x stage/ytmusic-rs
+          tar -czf "dist/ytmusic-rs-${RELEASE_TAG}-linux-x86_64.tar.gz" -C stage ytmusic-rs README.md
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: dist/ytmusic-rs-${{ needs.prepare.outputs.tag }}-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  build-macos:
+    name: macOS (aarch64)
+    needs: prepare
+    runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos
+
+      - name: Build release binary
+        run: cargo build --release --package ytmusic-rs
+
+      - name: Package macOS tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p stage dist
+          cp target/release/ytmusic-rs stage/
+          cp README.md stage/
+          chmod +x stage/ytmusic-rs
+          tar -czf "dist/ytmusic-rs-${RELEASE_TAG}-macos-aarch64.tar.gz" -C stage ytmusic-rs README.md
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-aarch64
+          path: dist/ytmusic-rs-${{ needs.prepare.outputs.tag }}-macos-aarch64.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, build-windows, build-linux, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        working-directory: release-artifacts
+        run: |
+          set -euo pipefail
+          sha256sum ytmusic-rs-* | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: ytmusic-rs ${{ needs.prepare.outputs.tag }}
+          generate_release_notes: true
+          prerelease: ${{ contains(needs.prepare.outputs.tag, '-') }}
+          fail_on_unmatched_files: true
+          files: release-artifacts/*

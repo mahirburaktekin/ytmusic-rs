@@ -148,6 +148,16 @@ pub enum PlayerCommand {
     SetEq { enabled: bool, bands_db: [f32; 15] },
     /// Set track transition fade duration in seconds (`0..=8`, `0` disables).
     SetCrossfade(u8),
+    /// Set playback speed (`0.5..=2.0`) and pitch shift in semitones (`-6.0..=6.0`).
+    /// Effective rate is `speed * 2^(pitch_semitones / 12.0)`, clamped to `0.5..=2.2`.
+    SetPlaybackRate { speed: f32, pitch_semitones: f32 },
+    /// Set stereo reverb wet mix (`0.0..=1.0`, `0.0` bypasses reverb).
+    SetReverb(f32),
+    /// Enable or disable leading/trailing silence skipping.
+    SetSkipSilence(bool),
+    /// Configure an A-B repeat loop; when both `Some(s)` and `Some(e)` with
+    /// `e > s`, playback seamlessly loops back to `s` on reaching `e`.
+    SetAbLoop { start: Option<Duration>, end: Option<Duration> },
     Shutdown,
 }
 

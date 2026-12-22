@@ -83,14 +83,74 @@ impl Controller {
 
     pub(super) fn seek_lyric(&mut self, idx: i32) {
         if let Some(&ms) = self.synced.get(idx.max(0) as usize) {
-            self.seek_to(std::time::Duration::from_millis(ms as u64));
+            let target_ms = (ms as i64 - self.lyric_offset_ms).max(0) as u64;
+            self.seek_to(std::time::Duration::from_millis(target_ms));
         }
+    }
+
+    fn spawn_lrclib_fallback(&self) {
+        let Some(t) = self.current.as_ref() else { return };
+        let video_id = t.video_id.clone();
+        if video_id.starts_with("file://") {
+            return;
+        }
+        let title = t.title.clone();
+        let artist = t.artist_line();
+        let duration_secs = self
+            .duration
+            .map(|d| d.as_secs().min(u32::MAX as u64) as u32)
+            .or(t.duration_secs);
+        let _ = std::thread::Builder::new()
+            .name("ytm-lrclib".into())
+            .spawn(move || {
+                let ext = crate::lyrics_ext::fetch_lrclib(&title, &artist, duration_secs);
+                let _ = slint::invoke_from_event_loop(move || {
+                    super::dispatch(move |c| c.on_lrclib_lyrics(video_id, ext));
+                });
+            });
+    }
+
+    pub(super) fn on_lrclib_lyrics(
+        &mut self,
+        video_id: String,
+        ext: Option<crate::lyrics_ext::ExtLyrics>,
+    ) {
+        if self.current_id() != Some(video_id.as_str()) {
+            return;
+        }
+        let Some(ext) = ext.filter(|e| !e.lines.is_empty()) else {
+            if self.lyrics_lines.is_empty() {
+                self.with_app(|a| a.set_lyrics_note("Bu şarkı için söz bulunamadı.".into()));
+            }
+            return;
+        };
+        self.last_line = -2;
+        self.last_lyric_progress = -1.0;
+        self.synced = ext
+            .lines
+            .iter()
+            .map(|l| l.start_ms.min(u32::MAX as u64) as u32)
+            .collect();
+        self.lyrics_lines = ext.lines.iter().map(|l| l.text.clone()).collect();
+        let lines = strings(ext.lines.iter().map(|l| l.text.as_str()));
+        let src = ext.source;
+        self.ext_lyrics = ext.lines;
+        self.with_app(|a| {
+            a.set_lyrics(lines);
+            a.set_lyrics_synced(true);
+            a.set_lyrics_source(src.into());
+            a.set_lyrics_note(SharedString::new());
+        });
+        self.update_position_ui();
+        self.request_translation();
     }
 
     pub(super) fn apply_lyrics(&mut self, l: Option<Lyrics>) {
         self.last_line = -2;
+        self.last_lyric_progress = -1.0;
         match l {
             Some(l) if !l.synced.is_empty() => {
+                self.ext_lyrics.clear();
                 self.synced = l.synced.iter().map(|s| s.start_ms).collect();
                 self.lyrics_lines = l.synced.iter().map(|s| s.text.clone()).collect();
                 let lines = strings(l.synced.iter().map(|s| s.text.as_str()));
@@ -105,6 +165,7 @@ impl Controller {
                 self.request_translation();
             }
             Some(l) if !l.text.trim().is_empty() => {
+                self.ext_lyrics.clear();
                 self.synced.clear();
                 self.lyrics_lines = l.text.lines().map(str::to_owned).collect();
                 let lines = strings(l.text.lines());
@@ -114,19 +175,30 @@ impl Controller {
                     a.set_lyrics_synced(false);
                     a.set_lyrics_source(src.into());
                     a.set_lyric_line(-1);
+                    a.set_lyric_progress(0.0);
+                    a.set_lyric_sung(SharedString::new());
+                    a.set_lyric_unsung(SharedString::new());
                     a.set_lyrics_note(SharedString::new());
                 });
                 self.request_translation();
+                // Try upgrading unsynced plain lyrics to time-synced karaoke via LRCLib.
+                self.spawn_lrclib_fallback();
             }
             _ => {
+                self.ext_lyrics.clear();
                 self.synced.clear();
                 self.clear_translation();
                 self.with_app(|a| {
                     a.set_lyrics(ModelRc::default());
                     a.set_lyrics_synced(false);
                     a.set_lyrics_source(SharedString::new());
-                    a.set_lyrics_note("Bu şarkı için söz bulunamadı.".into());
+                    a.set_lyric_line(-1);
+                    a.set_lyric_progress(0.0);
+                    a.set_lyric_sung(SharedString::new());
+                    a.set_lyric_unsung(SharedString::new());
+                    a.set_lyrics_note("LRCLib sözleri aranıyor…".into());
                 });
+                self.spawn_lrclib_fallback();
             }
         }
     }
@@ -161,14 +233,16 @@ impl Controller {
 
     pub(super) fn on_lyrics_error(&mut self, video_id: &str) {
         if self.current_id() == Some(video_id) {
+            self.ext_lyrics.clear();
             self.synced.clear();
             self.clear_translation();
             self.with_app(|a| {
                 a.set_lyrics(ModelRc::default());
                 a.set_lyrics_synced(false);
                 a.set_lyrics_source(SharedString::new());
-                a.set_lyrics_note("Sözler yüklenemedi.".into());
+                a.set_lyrics_note("LRCLib sözleri aranıyor…".into());
             });
+            self.spawn_lrclib_fallback();
         }
     }
 

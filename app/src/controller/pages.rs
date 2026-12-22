@@ -11,6 +11,9 @@ use super::{Controller, Lib, PageData, Pending, Route, Watch, S_PAGE_TRACKS, V_I
 impl Controller {
     pub(super) fn clear_page(&mut self, kicker: &str) {
         self.page = PageData::default();
+        self.all_page_tracks.clear();
+        self.filtered_track_indices.clear();
+        self.page_filter.clear();
         let empty = self.track_model(S_PAGE_TRACKS, &[]);
         self.with_app(|a| {
             a.set_page(PageHeader { kicker: kicker.to_uppercase().into(), cover: 8, ..Default::default() });
@@ -18,9 +21,47 @@ impl Controller {
             a.set_page_saved(false);
             a.set_page_can_save(false);
             a.set_artist_subscribed(false);
+            a.set_page_filter(SharedString::new());
             a.set_page_tracks(empty);
             a.set_page_sections(ModelRc::default());
         });
+    }
+
+    pub(super) fn set_page_tracks_unfiltered(&mut self, tracks: Vec<Track>) {
+        self.all_page_tracks = tracks;
+        self.apply_page_filter();
+    }
+
+    pub(super) fn set_page_filter(&mut self, query: String) {
+        self.page_filter = query;
+        let q = self.page_filter.clone();
+        self.with_app(|a| a.set_page_filter(q.into()));
+        self.apply_page_filter();
+    }
+
+    pub(super) fn apply_page_filter(&mut self) {
+        let q = self.page_filter.trim().to_lowercase();
+        let mut indices = Vec::with_capacity(self.all_page_tracks.len());
+        let mut filtered = Vec::with_capacity(self.all_page_tracks.len());
+        for (i, t) in self.all_page_tracks.iter().enumerate() {
+            let matches = if q.is_empty() {
+                true
+            } else {
+                t.title.to_lowercase().contains(&q)
+                    || t.artist_line().to_lowercase().contains(&q)
+                    || t.album
+                        .as_ref()
+                        .is_some_and(|a| a.name.to_lowercase().contains(&q))
+            };
+            if matches {
+                indices.push(i);
+                filtered.push(t.clone());
+            }
+        }
+        self.filtered_track_indices = indices;
+        let m = self.track_model(S_PAGE_TRACKS, &filtered);
+        self.page.tracks = filtered;
+        self.with_app(|a| a.set_page_tracks(m));
     }
 
     pub(super) fn clear_grid(&mut self, title: &str) {
@@ -250,12 +291,10 @@ impl Controller {
                     .is_some_and(|pid| self.user_playlists.iter().any(|u| u.id == pid));
                 self.page.shuffle_id = al.audio_playlist_id.clone();
                 self.page.saved = saved;
-                let m = self.track_model(S_PAGE_TRACKS, &al.tracks);
-                self.page.tracks = al.tracks;
+                self.set_page_tracks_unfiltered(al.tracks);
                 self.with_app(|a| {
                     a.set_page_can_save(can_save);
                     a.set_page_saved(saved);
-                    a.set_page_tracks(m);
                 });
                 self.prefetch_page_tracks(3);
             }
@@ -271,11 +310,9 @@ impl Controller {
                     self.page.playlist_id = Some(pid);
                     self.page.owned = false;
                     self.page.continuation = p.continuation;
-                    let m = self.track_model(S_PAGE_TRACKS, &p.tracks);
-                    self.page.tracks = p.tracks;
+                    self.set_page_tracks_unfiltered(p.tracks);
                     self.with_app(|a| {
                         a.set_page_owned(false);
-                        a.set_page_tracks(m);
                         a.set_list_subtitle(sub.into());
                     });
                 } else {
@@ -305,13 +342,11 @@ impl Controller {
                     self.page.owned = p.owned;
                     self.page.saved = saved;
                     self.page.continuation = p.continuation;
-                    let m = self.track_model(S_PAGE_TRACKS, &p.tracks);
-                    self.page.tracks = p.tracks;
+                    self.set_page_tracks_unfiltered(p.tracks);
                     self.with_app(|a| {
                         a.set_page_owned(p.owned);
                         a.set_page_can_save(!p.owned);
                         a.set_page_saved(saved);
-                        a.set_page_tracks(m);
                     });
                 }
                 self.prefetch_page_tracks(3);
@@ -336,8 +371,7 @@ impl Controller {
                 self.page.shuffle_id = ar.shuffle_playlist_id.clone();
                 self.page.radio_id = ar.radio_playlist_id.clone();
                 let top: Vec<Track> = ar.top_songs.iter().take(5).cloned().collect();
-                let m = self.track_model(S_PAGE_TRACKS, &top);
-                self.page.tracks = top;
+                self.set_page_tracks_unfiltered(top);
                 let mut sections = Vec::new();
                 let mk = |title: &str, items: Vec<ShelfItem>| CoreShelf {
                     title: title.into(),
@@ -362,17 +396,14 @@ impl Controller {
                 let subscribed = ar.subscribed;
                 self.with_app(|a| {
                     a.set_artist_subscribed(subscribed);
-                    a.set_page_tracks(m);
                     a.set_page_sections(s);
                 });
             }
             Response::Tracks(t) => {
-                let m = self.track_model(S_PAGE_TRACKS, &t);
                 let total: u32 = t.iter().filter_map(|x| x.duration_secs).sum();
                 let sub = format!("{} şarkı · {} dk", t.len(), total / 60);
-                self.page.tracks = t;
+                self.set_page_tracks_unfiltered(t);
                 self.with_app(|a| {
-                    a.set_page_tracks(m);
                     a.set_list_subtitle(sub.into());
                 });
             }
@@ -412,13 +443,21 @@ impl Controller {
     pub(super) fn apply_more(&mut self, p: Playlist) {
         self.page.loading_more = false;
         self.page.continuation = p.continuation;
-        self.page.tracks.extend(p.tracks);
-        let tracks = self.page.tracks.clone();
-        if let Some((m, data)) = self.row_models.get_mut(&S_PAGE_TRACKS) {
-            for t in &tracks[data.len()..] {
-                m.push(track_row(t));
+        let old_len = self.all_page_tracks.len();
+        self.all_page_tracks.extend(p.tracks);
+        if self.page_filter.trim().is_empty() {
+            let new_len = self.all_page_tracks.len();
+            self.filtered_track_indices.extend(old_len..new_len);
+            self.page.tracks.extend(self.all_page_tracks[old_len..].iter().cloned());
+            let tracks = self.page.tracks.clone();
+            if let Some((m, data)) = self.row_models.get_mut(&S_PAGE_TRACKS) {
+                for t in &tracks[data.len()..] {
+                    m.push(track_row(t));
+                }
+                *data = tracks;
             }
-            *data = tracks;
+        } else {
+            self.apply_page_filter();
         }
     }
 

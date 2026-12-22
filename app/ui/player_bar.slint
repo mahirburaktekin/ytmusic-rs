@@ -3,6 +3,7 @@
 // Center: compact transport (30px white play/pause) + sleek progress bar
 // Right: sleep timer + red (#FA435C) volume slider + queue panel toggle + fullscreen karaoke button.
 import { Theme, App, Icon, Icons, IconButton, Cover } from "theme.slint";
+import { Tr } from "i18n.slint";
 
 component ProgressScrubber inherits Rectangle {
     // -1 while not dragging
@@ -44,6 +45,35 @@ component ProgressScrubber inherits Rectangle {
             border-radius: parent.border-radius;
             background: Theme.night ? #DDDDDD : Theme.accent;
         }
+
+        // A-B Loop range highlight
+        if App.ab-a-frac >= 0.0 && App.ab-b-frac > App.ab-a-frac: Rectangle {
+            x: parent.width * clamp(App.ab-a-frac, 0.0, 1.0);
+            y: 0;
+            width: parent.width * (clamp(App.ab-b-frac, 0.0, 1.0) - clamp(App.ab-a-frac, 0.0, 1.0));
+            height: parent.height;
+            background: Theme.accent.with-alpha(0.55);
+        }
+    }
+
+    // A-B Loop marker A
+    if App.ab-a-frac >= 0.0: Rectangle {
+        x: max(0px, min(parent.width - 3px, parent.width * clamp(App.ab-a-frac, 0.0, 1.0) - 1.5px));
+        y: (parent.height - 12px) / 2;
+        width: 3px;
+        height: 12px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    // A-B Loop marker B
+    if App.ab-b-frac >= 0.0: Rectangle {
+        x: max(0px, min(parent.width - 3px, parent.width * clamp(App.ab-b-frac, 0.0, 1.0) - 1.5px));
+        y: (parent.height - 12px) / 2;
+        width: 3px;
+        height: 12px;
+        border-radius: 1.5px;
+        background: Theme.accent;
     }
 
     // Circular scrub thumb
@@ -138,7 +168,7 @@ export component PlayerBar inherits Rectangle {
                     pb-title := Text {
                         width: parent.width;
                         height: parent.height;
-                        text: App.has-track ? App.np-title : "Çalan bir şey yok";
+                        text: App.has-track ? App.np-title : Tr.pick-track;
                         font-size: 13px;
                         font-weight: 600;
                         color: App.has-track && pb-title-ta.has-hover ? Theme.accent : Theme.ink-primary;
@@ -495,6 +525,30 @@ export component PlayerBar inherits Rectangle {
                     mouse-cursor: pointer;
                     clicked => {
                         App.right-panel-open = !App.right-panel-open;
+                    }
+                }
+            }
+
+            // Mini Player toggle button (Ctrl+M)
+            Rectangle {
+                y: (parent.height - 32px) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 8px;
+                background: App.mini-mode ? Theme.apple-red.with-alpha(0.16) : (mpta.has-hover ? Theme.hover : transparent);
+                animate background { duration: 100ms; easing: ease-out; }
+
+                Icon {
+                    commands: Icons.mini-player;
+                    tint: App.mini-mode ? Theme.apple-red : (mpta.has-hover ? Theme.ink-primary : Theme.ink-secondary);
+                    width: 16px;
+                    height: 16px;
+                }
+
+                mpta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        App.toggle-mini-mode();
                     }
                 }
             }
