@@ -138,6 +138,7 @@ pub struct Strings {
     pub remember_session: &'static str,
     pub minimize_to_tray: &'static str,
     pub start_maximized: &'static str,
+    pub launch_at_startup: &'static str,
     pub reactive_bg: &'static str,
     pub spectrum_vis: &'static str,
     pub quality_label: &'static str,
@@ -366,6 +367,7 @@ pub fn apply_to_ui(ui: &crate::AppWindow, code: &str) {
     tr.set_remember_session(SharedString::from(s.remember_session));
     tr.set_minimize_to_tray(SharedString::from(s.minimize_to_tray));
     tr.set_start_maximized(SharedString::from(s.start_maximized));
+    tr.set_launch_at_startup(SharedString::from(s.launch_at_startup));
     tr.set_reactive_bg(SharedString::from(s.reactive_bg));
     tr.set_spectrum_vis(SharedString::from(s.spectrum_vis));
     tr.set_quality_label(SharedString::from(s.quality_label));
@@ -543,6 +545,7 @@ const TR: Strings = Strings {
     remember_session: "Son oturumu hatırla",
     minimize_to_tray: "Kapatınca sistem tepsisine küçült",
     start_maximized: "Açılışta tam ekran",
+    launch_at_startup: "Bilgisayar açılışında başlat",
     reactive_bg: "Müziğe tepki veren arka plan",
     spectrum_vis: "Canlı ses spektrumu",
     quality_label: "Kalite",
@@ -717,6 +720,7 @@ const EN: Strings = Strings {
     remember_session: "Remember last session",
     minimize_to_tray: "Minimize to system tray on close",
     start_maximized: "Start maximized",
+    launch_at_startup: "Launch at startup",
     reactive_bg: "Music-reactive background",
     spectrum_vis: "Live audio spectrum",
     quality_label: "Quality",
@@ -891,6 +895,7 @@ const ES: Strings = Strings {
     remember_session: "Recordar última sesión",
     minimize_to_tray: "Minimizar a la bandeja al cerrar",
     start_maximized: "Iniciar maximizado",
+    launch_at_startup: "Iniciar con el sistema",
     reactive_bg: "Fondo reactivo a la música",
     spectrum_vis: "Espectro de audio en vivo",
     quality_label: "Calidad",
@@ -1065,6 +1070,7 @@ const DE: Strings = Strings {
     remember_session: "Letzte Sitzung merken",
     minimize_to_tray: "Beim Schließen in den Tray minimieren",
     start_maximized: "Maximiert starten",
+    launch_at_startup: "Beim Systemstart öffnen",
     reactive_bg: "Musikreaktiver Hintergrund",
     spectrum_vis: "Live-Audiospektrum",
     quality_label: "Qualität",
@@ -1239,6 +1245,7 @@ const FR: Strings = Strings {
     remember_session: "Mémoriser la dernière session",
     minimize_to_tray: "Réduire dans la zone de notification",
     start_maximized: "Démarrer maximisé",
+    launch_at_startup: "Lancer au démarrage",
     reactive_bg: "Arrière-plan réactif à la musique",
     spectrum_vis: "Spectre audio en direct",
     quality_label: "Qualité",
@@ -1413,6 +1420,7 @@ const PT: Strings = Strings {
     remember_session: "Lembrar última sessão",
     minimize_to_tray: "Minimizar para a bandeja ao fechar",
     start_maximized: "Iniciar maximizado",
+    launch_at_startup: "Iniciar com o sistema",
     reactive_bg: "Fundo reativo à música",
     spectrum_vis: "Espectro de áudio ao vivo",
     quality_label: "Qualidade",
@@ -1587,6 +1595,7 @@ const RU: Strings = Strings {
     remember_session: "Запоминать последнюю сессию",
     minimize_to_tray: "Сворачивать в трей при закрытии",
     start_maximized: "Запускать на весь экран",
+    launch_at_startup: "Запускать при старте системы",
     reactive_bg: "Фон в ритме музыки",
     spectrum_vis: "Живой спектр звука",
     quality_label: "Качество",
@@ -1761,6 +1770,7 @@ const JA: Strings = Strings {
     remember_session: "前回のセッションを記憶",
     minimize_to_tray: "閉じる時にシステムトレイへ格納",
     start_maximized: "起動時に最大化",
+    launch_at_startup: "システム起動時に自動起動",
     reactive_bg: "音楽連動の背景",
     spectrum_vis: "リアルタイム音声スペクトラム",
     quality_label: "品質",
@@ -1935,6 +1945,7 @@ const KO: Strings = Strings {
     remember_session: "마지막 세션 기억",
     minimize_to_tray: "닫을 때 시스템 트레이로 최소화",
     start_maximized: "최대화 상태로 시작",
+    launch_at_startup: "컴퓨터 시작 시 자동 실행",
     reactive_bg: "음악 반응형 배경",
     spectrum_vis: "실시간 오디오 스펙트럼",
     quality_label: "품질",
@@ -2109,6 +2120,7 @@ const ZH: Strings = Strings {
     remember_session: "记住上次会话",
     minimize_to_tray: "关闭时最小化到系统托盘",
     start_maximized: "启动时最大化窗口",
+    launch_at_startup: "开机自动启动",
     reactive_bg: "音乐律动背景",
     spectrum_vis: "实时音频频谱",
     quality_label: "画质",
@@ -2283,6 +2295,7 @@ const IT: Strings = Strings {
     remember_session: "Ricorda ultima sessione",
     minimize_to_tray: "Riduci nella barra di sistema alla chiusura",
     start_maximized: "Avvia a schermo intero",
+    launch_at_startup: "Avvia all'accensione",
     reactive_bg: "Sfondo reattivo alla musica",
     spectrum_vis: "Spettro audio dal vivo",
     quality_label: "Qualità",
@@ -2457,6 +2470,7 @@ const AR: Strings = Strings {
     remember_session: "تذكّر الجلسة الأخيرة",
     minimize_to_tray: "التصغير إلى شريط المهام عند الإغلاق",
     start_maximized: "البدء بملء الشاشة",
+    launch_at_startup: "التشغيل عند بدء النظام",
     reactive_bg: "خلفية متفاعلة مع الموسيقى",
     spectrum_vis: "طيف صوتي حي",
     quality_label: "الجودة",
@@ -2530,7 +2544,7 @@ const AR: Strings = Strings {
 #[cfg(test)]
 impl Strings {
     /// Return every `(field_name, value)` pair for completeness verification.
-    fn all_fields(&self) -> [(&'static str, &'static str); 160] {
+    fn all_fields(&self) -> [(&'static str, &'static str); 161] {
         [
             ("search_placeholder", self.search_placeholder),
             ("discover", self.discover),
@@ -2627,6 +2641,7 @@ impl Strings {
             ("remember_session", self.remember_session),
             ("minimize_to_tray", self.minimize_to_tray),
             ("start_maximized", self.start_maximized),
+            ("launch_at_startup", self.launch_at_startup),
             ("reactive_bg", self.reactive_bg),
             ("spectrum_vis", self.spectrum_vis),
             ("quality_label", self.quality_label),
@@ -2734,7 +2749,7 @@ mod tests {
         for meta in LANGUAGES {
             let table = strings(meta.code);
             let fields = table.all_fields();
-            assert_eq!(fields.len(), 160);
+            assert_eq!(fields.len(), 161);
 
             let mut seen = HashSet::with_capacity(fields.len());
             for (name, value) in fields {

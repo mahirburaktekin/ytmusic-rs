@@ -433,6 +433,7 @@ export global App {
     in property <bool> restricted-mode: false;
     in property <bool> minimize-to-tray: false;
     in property <bool> start-maximized: true;
+    in property <bool> launch-at-startup: true;
     in-out property <length> sidebar-width: 230px;
     // music-reactive background (see src/visualizer.rs)
     in property <image> viz;
@@ -463,6 +464,7 @@ export global App {
     callback toggle-restricted-mode();
     callback toggle-minimize-to-tray();
     callback toggle-start-maximized();
+    callback toggle-launch-at-startup();
     callback save-sidebar-width(float);
     callback user-scrolled();
     callback toggle-viz();

@@ -583,6 +583,8 @@ impl Controller {
         let restricted_mode = self.prefs.restricted_mode;
         let minimize_to_tray = self.prefs.minimize_to_tray;
         let start_maximized = self.prefs.start_maximized;
+        let launch_at_startup = self.prefs.launch_at_startup;
+        crate::autostart::sync(launch_at_startup);
         let sidebar_width = crate::config::clamp_sidebar_width(self.prefs.sidebar_width);
         let spectrum_enabled = self.prefs.spectrum_enabled;
         crate::visualizer::set_spectrum_enabled(spectrum_enabled);
@@ -654,6 +656,7 @@ impl Controller {
             a.set_restricted_mode(restricted_mode);
             a.set_minimize_to_tray(minimize_to_tray);
             a.set_start_maximized(start_maximized);
+            a.set_launch_at_startup(launch_at_startup);
             a.set_sidebar_width(sidebar_width);
             a.set_audio_quality(audio_quality.as_str().into());
             a.set_crossfade_secs(crossfade_secs as i32);
@@ -1222,6 +1225,7 @@ pub fn install(ui: &AppWindow, req_tx: Sender<Envelope<Request>>, player_tx: Sen
     a.on_toggle_restricted_mode(|| dispatch(|c| c.toggle_restricted_mode()));
     a.on_toggle_minimize_to_tray(|| dispatch(|c| c.toggle_minimize_to_tray()));
     a.on_toggle_start_maximized(|| dispatch(|c| c.toggle_start_maximized()));
+    a.on_toggle_launch_at_startup(|| dispatch(|c| c.toggle_launch_at_startup()));
     a.on_save_sidebar_width(|w| dispatch(move |c| c.save_sidebar_width(w)));
     a.on_user_scrolled(crate::visualizer::notify_scroll);
     a.on_toggle_viz(|| dispatch(|c| c.toggle_viz()));

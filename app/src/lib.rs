@@ -4,6 +4,7 @@
 //! `ytm-core` types (see [`Backend`]), so the real InnerTube client and audio
 //! engine can be plugged in without touching the UI.
 
+mod autostart;
 mod backdrop;
 mod config;
 pub use config::init_log;

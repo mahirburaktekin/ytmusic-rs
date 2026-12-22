@@ -661,6 +661,12 @@ export component SettingsPopup inherits PopupWindow {
                                 }
 
                                 ToggleRow {
+                                    label: Tr.launch-at-startup;
+                                    checked: App.launch-at-startup;
+                                    toggled => { App.toggle-launch-at-startup(); }
+                                }
+
+                                ToggleRow {
                                     label: Tr.global-hotkeys;
                                     checked: App.global-hotkeys;
                                     toggled => { App.toggle-global-hotkeys(); }

@@ -82,6 +82,15 @@ impl Controller {
         self.with_app(|a| a.set_start_maximized(on));
     }
 
+    /// Settings toggle: launch automatically when the operating system starts.
+    pub(super) fn toggle_launch_at_startup(&mut self) {
+        self.prefs.launch_at_startup = !self.prefs.launch_at_startup;
+        let on = self.prefs.launch_at_startup;
+        self.save_prefs();
+        crate::autostart::sync(on);
+        self.with_app(|a| a.set_launch_at_startup(on));
+    }
+
     /// Persist user-dragged left sidebar width (clamped to a safe range).
     pub(super) fn save_sidebar_width(&mut self, width: f32) {
         let clamped = crate::config::clamp_sidebar_width(width);

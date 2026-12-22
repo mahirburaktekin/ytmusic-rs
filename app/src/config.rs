@@ -87,6 +87,8 @@ pub struct Prefs {
     pub minimize_to_tray: bool,
     /// Open the window maximized (full screen, taskbar stays visible) on launch.
     pub start_maximized: bool,
+    /// Automatically launch ytmusic-rs when signing into the OS (default: on).
+    pub launch_at_startup: bool,
     /// Music-reactive background on/off, quality ("low"/"medium"/"high")
     /// and reaction strength ("low"/"medium"/"high").
     pub viz_enabled: bool,
@@ -155,6 +157,7 @@ impl Default for Prefs {
             pause_search_history: false,
             minimize_to_tray: false,
             start_maximized: true,
+            launch_at_startup: true,
             viz_enabled: true,
             viz_quality: "medium".to_owned(),
             viz_intensity: "medium".to_owned(),
@@ -457,6 +460,7 @@ mod tests {
         assert!(!prefs.pause_search_history);
         assert!(!prefs.minimize_to_tray);
         assert!(prefs.start_maximized);
+        assert!(prefs.launch_at_startup);
         assert_eq!(prefs.crossfade_secs, 0);
         assert!(!prefs.eq_enabled);
         assert_eq!(prefs.eq_bands, vec![0.0; 15]);
@@ -491,6 +495,7 @@ mod tests {
             pause_search_history: true,
             minimize_to_tray: true,
             start_maximized: false,
+            launch_at_startup: false,
             viz_enabled: false,
             viz_quality: "high".to_owned(),
             viz_intensity: "low".to_owned(),
@@ -557,6 +562,7 @@ mod tests {
         assert!(!partial.pause_search_history);
         assert!(!partial.minimize_to_tray);
         assert!(partial.start_maximized, "older prefs.json without the field opens maximized");
+        assert!(partial.launch_at_startup);
         assert_eq!(partial.crossfade_secs, 0);
         assert!(!partial.eq_enabled);
         assert_eq!(partial.eq_bands, vec![0.0; 15]);
